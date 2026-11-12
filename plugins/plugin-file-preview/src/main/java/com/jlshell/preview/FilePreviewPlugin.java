@@ -85,7 +85,21 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
         active = false;
         registrations.forEach(Registration::close); registrations.clear();
         if (executor != null) executor.shutdownNow();
-        SwingUtilities.invokeLater(() -> new ArrayList<>(views).forEach(PreviewPane::close));
+        Runnable cleanup = () -> new ArrayList<>(views).forEach(PreviewPane::close);
+        if (SwingUtilities.isEventDispatchThread()) cleanup.run();
+        else {
+            // Finish view cleanup before the host closes this plugin's class loader.
+            var finished = new FutureTask<Void>(cleanup, null);
+            SwingUtilities.invokeLater(finished);
+            boolean interrupted = false;
+            try {
+                while (true) {
+                    try { finished.get(); break; }
+                    catch (InterruptedException stopping) { interrupted = true; }
+                }
+            } catch (ExecutionException error) { throw new IllegalStateException("插件窗口清理失败", error.getCause()); }
+            finally { if (interrupted) Thread.currentThread().interrupt(); }
+        }
     }
     private final class PreviewPane extends JPanel implements AutoCloseable {
         private final JComponent body;

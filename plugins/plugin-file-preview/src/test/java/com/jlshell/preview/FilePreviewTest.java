@@ -135,6 +135,25 @@ class FilePreviewTest {
             });
         } finally { plugin.deactivate(); }
     }
+    @Test void deactivationWaitsForEventThreadBeforeReturning() throws Exception {
+        HostExtensions host = proxy(HostExtensions.class, (method, args) -> com.jlshell.plugin.api.lifecycle.Registration.noop());
+        ProgramPluginContext context = proxy(ProgramPluginContext.class, (method, args) -> host);
+        var plugin = new FilePreviewPlugin(); plugin.activate(context);
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        SwingUtilities.invokeLater(() -> {
+            blocked.countDown();
+            try { release.await(); } catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue(blocked.await(2, TimeUnit.SECONDS));
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var stopped = workers.submit(plugin::deactivate);
+            try { assertThrows(TimeoutException.class, () -> stopped.get(150, TimeUnit.MILLISECONDS)); }
+            finally { release.countDown(); }
+            stopped.get(2, TimeUnit.SECONDS);
+        } finally { release.countDown(); }
+    }
+
     private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea findEditor(java.awt.Component component) {
         if (component instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area) return area;
         if (component instanceof java.awt.Container container) for (var child : container.getComponents()) {
