@@ -92,7 +92,11 @@ class SwingToolWindowMaximizeTest {
                 else assertTrue(panel.getWidth() >= 340 && panel.getWidth() <= resized.get() + 4,
                         "A constrained display may clamp the restored tool width: " + panel.getSize());
                 workbench.moveTool("plugin:test.editor", ToolDockState.Anchor.BOTTOM_RIGHT); frame.validate();
-                assertTrue(plugin.editor.getHeight() >= 620, "Bottom dock must also honor the plugin's preferred height");
+                int screenHeight = frame.getGraphicsConfiguration().getBounds().height;
+                if (screenHeight >= 900)
+                    assertTrue(plugin.editor.getHeight() >= 620, "Bottom dock must honor the plugin's preferred height when the display can fit it");
+                else
+                    assertTrue(plugin.editor.getHeight() >= 360, "A constrained display must still honor the plugin's minimum height");
                 captureDrag(frame, "plugin-declared-size");
             }).get(15, TimeUnit.SECONDS);
         } finally {
