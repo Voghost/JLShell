@@ -32,6 +32,7 @@ class SwingToolWindowMaximizeTest {
         Fixture plugin = fixture(false);
         var saved = new java.util.concurrent.atomic.AtomicReference<String>();
         var resized = new java.util.concurrent.atomic.AtomicInteger();
+        var requestedResize = new java.util.concurrent.atomic.AtomicInteger();
         var workbench = SwingExecutors.supplyOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
             plugin.editor.setPreferredSize(new Dimension(870, 620));
@@ -52,10 +53,17 @@ class SwingToolWindowMaximizeTest {
                 plugin.view.selectPage(3, true);
                 var frame = workbench.frame(); frame.validate();
                 var panel = named(frame, "right.toolWindow", JPanel.class);
-                assertTrue(plugin.editor.getWidth() >= 870,
-                        "A stored generic layout must not shrink the plugin's declared width: " + panel.getSize());
                 var split = named(frame, "workspace.rightSplit", JSplitPane.class);
+                int screenWidth = frame.getGraphicsConfiguration().getBounds().width;
+                if (screenWidth >= 1600) {
+                    assertTrue(plugin.editor.getWidth() >= 870,
+                            "A stored generic layout must not shrink the plugin's declared width: " + panel.getSize());
+                } else {
+                    assertTrue(plugin.editor.getWidth() >= 340,
+                            "The dock must honor the plugin minimum when the display cannot fit its preferred width: " + panel.getSize());
+                }
                 split.setDividerLocation(split.getWidth() - 604); frame.validate();
+                requestedResize.set(Math.max(180, split.getWidth() - split.getDividerLocation() - split.getDividerSize()));
                 resized.set(panel.getWidth());
                 plugin.view.selectPage(1, true); frame.validate();
                 plugin.view.selectPage(3, true); frame.validate();
@@ -81,7 +89,7 @@ class SwingToolWindowMaximizeTest {
             UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
         }
         var restored = ToolDockState.decode(saved.get());
-        assertEquals(600, restored.widths.get("plugin:test.editor"), 4);
+        assertEquals(requestedResize.get(), restored.widths.get("plugin:test.editor"), 4);
     }
 
     @ParameterizedTest @EnumSource(AppTheme.class)

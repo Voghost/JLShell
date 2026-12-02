@@ -96,7 +96,9 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         this.session = session; this.service = service; this.i18n = i18n;
         setName("sftp.browser"); setMinimumSize(new Dimension(260, 260));
         local = new Browser(false); remote = new Browser(true);
-        extensionRegistration = com.jlshell.plugin.loader.HostExtensionRegistry.browser(session.sessionId().toString(),
+        extensionRegistration = session == null
+                ? com.jlshell.plugin.api.lifecycle.Registration.noop()
+                : com.jlshell.plugin.loader.HostExtensionRegistry.browser(session.sessionId().toString(),
                 new com.jlshell.plugin.loader.HostExtensionRegistry.FileBrowser() {
                     public CompletableFuture<Void> navigate(boolean isRemote,String directory,List<String> selection) {
                         CompletableFuture<Void> result = new CompletableFuture<>();
@@ -678,10 +680,11 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 }));
             }
             var context = new com.jlshell.plugin.api.host.HostExtensions.FileSelection(
-                    session.sessionId().toString(),path,selected.stream().map(e -> fileRef(e,isRemote)).toList());
+                    session == null ? null : session.sessionId().toString(),path,selected.stream().map(e -> fileRef(e,isRemote)).toList());
             var pluginRows = new java.util.LinkedHashMap<String, java.util.List<IdeaListPopup.Row>>();
             var pluginNames = new java.util.HashMap<String, String>();
-            for(var contribution : com.jlshell.plugin.loader.HostExtensionRegistry.fileContributions(session.sessionId().toString())) {
+            for(var contribution : com.jlshell.plugin.loader.HostExtensionRegistry.fileContributions(
+                    session == null ? null : session.sessionId().toString())) {
                 var action = contribution.value();
                 try {
                     if (!action.visible().test(context)) continue;
@@ -972,7 +975,8 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     }
     private CompletableFuture<Void> openPreview(com.jlshell.plugin.api.host.HostExtensions.FileRef file) {
         CompletableFuture<JComponent> content = null;
-        for(var provider : com.jlshell.plugin.loader.HostExtensionRegistry.previews(session.sessionId().toString())) {
+        for(var provider : com.jlshell.plugin.loader.HostExtensionRegistry.previews(
+                session == null ? null : session.sessionId().toString())) {
             try {
                 if(provider.accepts().test(file)) {
                     content=com.jlshell.terminal.support.SwingExecutors.supplyOnEdtAsync(() -> provider.create().apply(file)).thenCompose(java.util.function.Function.identity());
