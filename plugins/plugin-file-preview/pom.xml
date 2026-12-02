@@ -1,0 +1,37 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent><groupId>com.jlshell.plugins</groupId><artifactId>jlshell-plugins-parent</artifactId><version>0.1.0.RELEASE</version></parent>
+    <artifactId>plugin-file-preview</artifactId>
+    <version>1.0.0</version>
+    <name>JLShell File Preview</name>
+    <properties>
+        <plugin-api.version>2.1.0</plugin-api.version>
+        <program-api.version>2.1.0</program-api.version>
+        <jlshell.plugin.id>com.jlshell.file-preview</jlshell.plugin.id>
+        <jlshell.plugin.version>1.0.0</jlshell.plugin.version>
+        <jlshell.plugin.scope>PROGRAM</jlshell.plugin.scope>
+    </properties>
+    <dependencies>
+        <dependency><groupId>net.oomn.jlshell</groupId><artifactId>plugin-api</artifactId><scope>provided</scope></dependency>
+        <dependency><groupId>net.oomn.jlshell</groupId><artifactId>program-api</artifactId><scope>provided</scope></dependency>
+        <dependency><groupId>com.fifesoft</groupId><artifactId>rsyntaxtextarea</artifactId><version>4.0.1</version></dependency>
+        <dependency><groupId>io.github.java-diff-utils</groupId><artifactId>java-diff-utils</artifactId><version>4.15</version></dependency>
+        <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-jpeg</artifactId><version>3.15.0</version></dependency>
+        <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-bmp</artifactId><version>3.15.0</version></dependency>
+        <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-tiff</artifactId><version>3.15.0</version></dependency>
+        <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-webp</artifactId><version>3.15.0</version></dependency>
+        <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
+    </dependencies>
+    <build><plugins>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>
+            <executions><execution><id>default</id><configuration>
+                <transformers combine.children="append">
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/LICENSE</resource></transformer>
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/NOTICE</resource></transformer>
+                </transformers>
+            </configuration></execution></executions>
+        </plugin>
+        <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><configuration><argLine>-Djava.awt.headless=true</argLine></configuration></plugin>
+    </plugins></build>
+</project>
