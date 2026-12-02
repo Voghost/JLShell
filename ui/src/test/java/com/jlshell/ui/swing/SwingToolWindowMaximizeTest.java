@@ -72,7 +72,7 @@ class SwingToolWindowMaximizeTest {
                 var split = named(frame, "workspace.rightSplit", JSplitPane.class);
                 plugin.view.selectPage(1, true); frame.validate();
                 plugin.view.selectPage(3, true); frame.validate();
-                int capacity = Math.max(180, split.getWidth() - 280 - 240);
+                int capacity = Math.max(180, split.getWidth() - 280 - 248);
                 assertEquals(Math.min(resized.get(), capacity), panel.getWidth(), 4);
                 // A small window clamps the actual dock; it must not overwrite the requested width.
                 frame.setSize(900, 700); frame.validate();
@@ -85,7 +85,7 @@ class SwingToolWindowMaximizeTest {
             SwingExecutors.runOnEdtAsync(() -> {
                 var frame = workbench.frame(); frame.validate();
                 var split = named(frame, "workspace.rightSplit", JSplitPane.class);
-                int capacity = Math.max(180, split.getWidth() - 280 - 240);
+                int capacity = Math.max(180, split.getWidth() - 280 - 248);
                 plugin.view.selectPage(3, true); frame.validate();
                 assertEquals(Math.min(resized.get(), capacity), named(frame, "right.toolWindow", JPanel.class).getWidth(), 4);
                 workbench.moveTool("plugin:test.editor", ToolDockState.Anchor.BOTTOM_RIGHT); frame.validate();
