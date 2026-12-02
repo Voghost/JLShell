@@ -6,6 +6,7 @@ import java.awt.event.*;
 
 /** Rounded popup for interactive Swing content (trees must receive ordinary mouse events). */
 public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
+    private final Runnable onClose;
     private JWindow window;
     private Component invoker;
     private Window owner;
@@ -26,7 +27,12 @@ public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
     };
 
     public IdeaComponentPopup(JComponent content) {
+        this(content, () -> {});
+    }
+
+    public IdeaComponentPopup(JComponent content, Runnable onClose) {
         super(new BorderLayout());
+        this.onClose = onClose;
         setOpaque(false); setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
         add(content); super.setVisible(false);
     }
@@ -80,5 +86,6 @@ public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
         if (owner != null) owner.removeComponentListener(ownerChanges);
         if (invoker != null) invoker.removeHierarchyListener(invokerChanges);
         super.setVisible(false); previous.dispose(); invoker = null; owner = null;
+        onClose.run();
     }
 }

@@ -7,6 +7,7 @@ import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleSupplier;
 
 import com.jediterm.terminal.HyperlinkStyle;
 import com.jediterm.terminal.TerminalColor;
@@ -27,7 +28,8 @@ import javax.swing.KeyStroke;
  */
 public class JlshellSettingsProvider extends DefaultSettingsProvider {
 
-    private final AtomicReference<FontProfile> fontProfile;
+    private final AtomicReference<TerminalFont> font;
+    private final DoubleSupplier defaultFontSize;
     private final AtomicReference<TerminalColorScheme> colorScheme;
     private final AtomicReference<ColorPalette> colorPalette;
     private final TerminalColor defaultForeground;
@@ -62,7 +64,14 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     public JlshellSettingsProvider(FontProfile fontProfile, TerminalColorScheme colorScheme,
                                    TerminalRuntimeSettings runtimeSettings,
                                    ShortcutRegistry shortcutRegistry) {
-        this.fontProfile = new AtomicReference<>(fontProfile);
+        this(fontProfile, colorScheme, runtimeSettings, shortcutRegistry, null);
+    }
+
+    public JlshellSettingsProvider(FontProfile fontProfile, TerminalColorScheme colorScheme,
+                                   TerminalRuntimeSettings runtimeSettings, ShortcutRegistry shortcutRegistry,
+                                   DoubleSupplier defaultFontSize) {
+        this.font = new AtomicReference<>(new TerminalFont(fontProfile, fontProfile));
+        this.defaultFontSize = defaultFontSize;
         this.colorScheme = new AtomicReference<>(colorScheme);
         this.colorPalette = new AtomicReference<>(buildPalette(colorScheme));
         this.defaultForeground = new ThemeColor(() -> this.colorScheme.get().foreground());
@@ -183,9 +192,30 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     // ── 以下为原有方法，保持不变 ──
 
     public void updateFontProfile(FontProfile updatedFontProfile) {
-        fontProfile.set(updatedFontProfile);
+        font.updateAndGet(previous -> new TerminalFont(updatedFontProfile, previous.configured() == previous.effective()
+                ? updatedFontProfile : atSize(updatedFontProfile, previous.effective().size())));
         synchronized (fallbackFonts) { fallbackFonts.clear(); }
     }
+
+    void zoomFont(int steps) {
+        font.updateAndGet(previous -> new TerminalFont(previous.configured(),
+                atSize(previous.configured(), Math.clamp(previous.effective().size() + steps, 8, 32))));
+    }
+
+    void resetFontSize() {
+        font.updateAndGet(previous -> {
+            FontProfile configured = previous.configured();
+            if (defaultFontSize != null) configured = atSize(configured, defaultFontSize.getAsDouble());
+            return new TerminalFont(configured, configured);
+        });
+    }
+
+    private static FontProfile atSize(FontProfile profile, double size) {
+        return profile.size() == size ? profile : new FontProfile(profile.family(), size,
+                profile.ligaturesEnabled(), profile.lineSpacing(), profile.chineseFamily());
+    }
+
+    private record TerminalFont(FontProfile configured, FontProfile effective) {}
 
     public void updateColorScheme(TerminalColorScheme updatedColorScheme) {
         colorScheme.set(updatedColorScheme);
@@ -239,12 +269,12 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
 
     @Override
     public Font getTerminalFont() {
-        FontProfile profile = fontProfile.get();
+        FontProfile profile = font.get().effective();
         return new Font(profile.family(), Font.PLAIN, Math.max(1, (int) Math.round(profile.size())));
     }
 
     public Font getTerminalFontFor(int codePoint, int style) {
-        var key = new FallbackFontKey(fontProfile.get(), codePoint, style);
+        var key = new FallbackFontKey(font.get().effective(), codePoint, style);
         synchronized (fallbackFonts) {
             return fallbackFonts.computeIfAbsent(key,
                     value -> TerminalFontResolver.resolve(value.profile(), value.codePoint(), value.style()));
@@ -260,12 +290,12 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
 
     @Override
     public float getTerminalFontSize() {
-        return (float) fontProfile.get().size();
+        return (float) font.get().effective().size();
     }
 
     @Override
     public float getLineSpacing() {
-        return (float) fontProfile.get().lineSpacing();
+        return (float) font.get().effective().lineSpacing();
     }
 
     @Override

@@ -4,7 +4,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.jlshell.terminal.support.SwingExecutors;
-import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.support.PluginOpenTiming;
 import com.jlshell.ui.view.PluginsTabView;
@@ -15,7 +14,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.slf4j.LoggerFactory;
 import javax.swing.*;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -45,7 +43,7 @@ class PluginOpenTimingSmokeTest {
                     assertTrue(SwingUtilities.isEventDispatchThread());
                     return new JLabel("Plugin content");
                 });
-                return SwingPluginPage.prepare(tab, new I18nService(Locale.ENGLISH), null);
+                return SwingPluginPage.prepare(tab);
             }).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> {
                 page[0] = prepared.factory().get();

@@ -11,7 +11,9 @@ import com.jlshell.ui.model.WorkspacePage;
 import com.jlshell.ui.model.WorkspaceTabs;
 import com.jlshell.plugin.api.lifecycle.Registration;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
@@ -46,7 +48,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     private java.util.function.Supplier<SwingSftpBrowser> filesFactory;
     private SwingSftpBrowser files;
     private java.awt.Component fileComponent;
-    private final ThemeService themes;
     private TerminalWorkspaceView terminalView;
     private final String terminalSettingsLabel;
     private final WorkspaceTabs model;
@@ -127,7 +128,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     SwingSessionView(WorkspaceTabs model, ThemeService themes, String monitoringTitle,
                      TerminalWorkspaceView terminalView, String terminalSettingsLabel, I18nService i18n) {
         super(new BorderLayout());
-        this.themes = themes;
         this.i18n = i18n;
         this.model = model;
         this.monitoringTitle = monitoringTitle;
@@ -210,6 +210,28 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         return "";
     }
 
+    Icon pluginToolIcon(String key) {
+        int index = toolIndex(key);
+        return index >= 3 && pageTabs.get(index).getProperties().get(PluginsTabView.TOOL_ICON) instanceof Icon icon
+                ? icon : null;
+    }
+
+    private WorkspacePage closableTool(String key) {
+        int index = key == null ? -1 : toolIndex(key);
+        return index >= 3 && pageTabs.get(index).isClosable() ? pageTabs.get(index) : null;
+    }
+
+    boolean canCloseTool(String key) { return closableTool(key) != null; }
+
+    void closeTool(String key) {
+        WorkspacePage tab = closableTool(key);
+        if (tab == null || !model.pages().contains(tab)) return;
+        followingToolSelection = true;
+        try { model.remove(tab); }
+        finally { followingToolSelection = false; }
+        tab.closed();
+    }
+
     java.awt.Component toolComponent(String key) {
         int index = toolIndex(key);
         if (index == 0) return monitoring;
@@ -227,6 +249,12 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
 
     /** 底部工具窗只保留会话监控；文件和插件页交由右侧工具窗显示。 */
     public JPanel toolWindow() { return monitoring; }
+
+    JComponent monitorSummary() { return status == null ? null : status.summary(); }
+
+    void restoreMonitorSummary() {
+        if (status != null) status.restoreSummary();
+    }
 
     java.awt.Component rightToolWindow() { return rightHost; }
 
@@ -342,7 +370,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         });
         for (int index = 2; index < model.pages().size(); index++) {
             WorkspacePage tab = model.pages().get(index);
-            preparedPages.computeIfAbsent(tab, key -> SwingPluginPage.prepare(key, i18n, themes));
+            preparedPages.computeIfAbsent(tab, SwingPluginPage::prepare);
         }
         List<WorkspacePage> tabs = List.copyOf(model.pages());
         var prepared = new java.util.IdentityHashMap<>(preparedPages);
@@ -354,7 +382,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             pageTabs = tabs;
             pageTitles = pages.stream().map(Page::title).toList();
             pagePluginIds = pages.stream().map(Page::pluginId).toList();
-            pluginPages.forEach((tab, page) -> { int index = tabs.indexOf(tab); if (index >= 0) page.updateTitle(pageTitles.get(index)); });
             // 使用不可变页面快照。
             nativePrepared = prepared;
             pluginPages.entrySet().removeIf(entry -> {
@@ -420,6 +447,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         if (status != null) { monitoring.remove(status); status.close(); }
         status = monitorFactory.get();
         monitoring.add(status, BorderLayout.CENTER);
+        toolPagesChanged.run();
         revalidate();
     }
 

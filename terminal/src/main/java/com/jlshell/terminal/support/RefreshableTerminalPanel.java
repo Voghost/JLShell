@@ -8,6 +8,7 @@ import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseWheelEvent;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -25,6 +26,7 @@ import com.jediterm.terminal.TextStyle;
 import com.jediterm.terminal.model.StyleState;
 import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jediterm.terminal.ui.TerminalAction;
+import com.jediterm.terminal.ui.TerminalActionPresentation;
 import com.jediterm.terminal.ui.TerminalActionProvider;
 import com.jediterm.terminal.ui.TerminalPanel;
 import com.jediterm.terminal.ui.settings.SettingsProvider;
@@ -48,7 +50,8 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             Map.entry("Page Up",      "terminal.action.pageUp"),
             Map.entry("Page Down",    "terminal.action.pageDown"),
             Map.entry("Line Up",      "terminal.action.lineUp"),
-            Map.entry("Line Down",    "terminal.action.lineDown")
+            Map.entry("Line Down",    "terminal.action.lineDown"),
+            Map.entry("Reset Font Size", "terminal.action.resetFontSize")
     );
 
     private final JlshellSettingsProvider jlshellSettings;
@@ -63,6 +66,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     private final javax.swing.Timer scrollTimer = new javax.swing.Timer(7, event -> advanceScroll());
     private final java.util.function.LongSupplier scrollClock;
     private final TerminalWheelInput wheelInput;
+    private double zoomWheelRemainder;
     private com.jediterm.terminal.model.TerminalLine scrollAnchor;
     private int scrollExtent;
     private int scrollOrigin;
@@ -110,6 +114,33 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     ) {
         this(settingsProvider, terminalTextBuffer, styleState, jlshellSettings, i18n,
                 new TerminalWheelInput(System.getProperty("os.name", "").startsWith("Mac")));
+    }
+
+    @Override
+    protected void processMouseWheelEvent(MouseWheelEvent event) {
+        if (jlshellSettings == null || !event.isControlDown() || event.isShiftDown() || event.isAltDown() || event.isMetaDown()) {
+            zoomWheelRemainder = 0;
+            super.processMouseWheelEvent(event);
+            return;
+        }
+        // Intercept before JediTerm can forward the gesture to an application using mouse reporting.
+        event.consume();
+        stopScrolling();
+        int phase = event.getScrollType();
+        if (phase == 2 || phase == 4) {
+            zoomWheelRemainder = 0;
+            return;
+        }
+        double rotation = event.getPreciseWheelRotation();
+        if (!Double.isFinite(rotation) || rotation == 0) return;
+        // JBR reports touch updates in logical pixels. Accumulate before applying a whole point.
+        zoomWheelRemainder -= phase == 3 ? rotation * event.getScrollAmount() / 16 : rotation;
+        int steps = (int) zoomWheelRemainder;
+        zoomWheelRemainder -= steps;
+        if (steps != 0) {
+            jlshellSettings.zoomFont(steps);
+            refreshVisuals();
+        }
     }
 
     RefreshableTerminalPanel(SettingsProvider settingsProvider, TerminalTextBuffer terminalTextBuffer,
@@ -260,12 +291,64 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         if (event.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) { stopScrollTimer(); scrolling.freeze(); }
         int pixels = event.getButton() == java.awt.event.MouseEvent.BUTTON1 ? scrollingPixels() : 0;
         event.translatePoint(0, pixels);
-        try { super.processMouseEvent(event); } finally { event.translatePoint(0, -pixels); }
+        var buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try { super.processMouseEvent(event); }
+        finally { buffer.unlock(); event.translatePoint(0, -pixels); }
     }
     @Override protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
         // Match hit testing to the fractional viewport, without snapping the text under the pointer.
         int pixels = scrollingPixels(); event.translatePoint(0, pixels);
-        try { super.processMouseMotionEvent(event); } finally { event.translatePoint(0, -pixels); }
+        var buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try { super.processMouseMotionEvent(event); }
+        finally { buffer.unlock(); event.translatePoint(0, -pixels); }
+    }
+
+    @Override protected void processFocusEvent(java.awt.event.FocusEvent event) {
+        // JediTerm checks the hovered hyperlink on focus loss; getStyleAt can create rows.
+        var buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try { super.processFocusEvent(event); }
+        finally { buffer.unlock(); }
+    }
+
+    @Override protected void clearBuffer(boolean keepLastLine) {
+        var buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try { super.clearBuffer(keepLastLine); }
+        finally { buffer.unlock(); }
+    }
+
+    @Override public java.util.List<TerminalAction> getActions() {
+        // The menu and keyboard invoke actions outside mouse-event dispatch. Guard selection
+        // reads too: reading a missing screen row is a mutation in JediTerm's line storage.
+        var actions = new java.util.ArrayList<>(super.getActions().stream().map(action -> new TerminalAction(action.getPresentation()) {
+            @Override public boolean matches(KeyEvent event) { return action.matches(event); }
+            @Override public boolean isEnabled(KeyEvent event) {
+                var buffer = getTerminalTextBuffer();
+                buffer.lock();
+                try { return action.isEnabled(event); }
+                finally { buffer.unlock(); }
+            }
+            @Override public boolean actionPerformed(KeyEvent event) {
+                var buffer = getTerminalTextBuffer();
+                buffer.lock();
+                try { return action.actionPerformed(event); }
+                finally { buffer.unlock(); }
+            }
+        }.withMnemonicKey(action.getMnemonicKeyCode()).separatorBefore(action.isSeparated())
+                .withHidden(action.isHidden())).toList());
+        if (jlshellSettings != null) {
+            actions.add(new TerminalAction(new TerminalActionPresentation("Reset Font Size", java.util.List.of()), event -> {
+                stopScrolling();
+                zoomWheelRemainder = 0;
+                jlshellSettings.resetFontSize();
+                refreshVisuals();
+                return true;
+            }).separatorBefore(true));
+        }
+        return actions;
     }
 
     private int scrollingPixels() {

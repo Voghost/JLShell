@@ -142,25 +142,16 @@ public final class SwingWorkbench implements AutoCloseable {
     };
 
     public java.util.concurrent.CompletableFuture<Void> firstPaint() { return firstPaint; }
-    private final JSplitPane vertical = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
+    private final ResizeSplitPane vertical = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
     private final JPanel toolDock = new IslandPanel(new BorderLayout(), "canvas");
     private final JPanel dockBody = new JPanel(new BorderLayout());
-    private final JLabel dockTitle = new JLabel() {
-        protected void paintComponent(Graphics graphics) {
-            Graphics2D g = (Graphics2D) graphics.create();
-            try {
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g.setColor(UIManager.getColor("JLShell.formRaised"));
-                g.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
-            } finally { g.dispose(); }
-            super.paintComponent(graphics);
-        }
-    };
-    private final JPanel toolNavigationHost = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+    private final JPanel bottomLeftSummary = new JPanel(new BorderLayout());
+    private final JLabel bottomLeftTitle = new DockTitle("workspace.bottomLeftToolTitle");
+    private final Map<ToolDockState.Anchor, JButton> toolCloseButtons = new EnumMap<>(ToolDockState.Anchor.class);
     private final JPanel rightDockContainer = new JPanel(new BorderLayout());
     private final JPanel rightToolDock = new IslandPanel(new BorderLayout(), "canvas");
     private final JPanel rightDockBody = new JPanel(new BorderLayout());
-    private final JLabel rightDockTitle = new JLabel();
+    private final JLabel rightDockTitle = new DockTitle("workspace.rightToolTitle");
     private final JButton toolConnection = new ChevronButton();
     private final JPanel rightToolNavigationHost = new JPanel();
     private final JPanel leftBottomStripe = stripeColumn();
@@ -169,7 +160,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel rightRail = new JPanel(new BorderLayout());
     private final JButton toolStripe;
     private final JButton projectStripe;
-    private final JSplitPane mainSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final ResizeSplitPane mainSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private final JPanel horizontalDock = new JPanel(new BorderLayout());
     private final JPanel workspaceCards = new JPanel(new CardLayout());
     private final JPanel maximizedWorkspace = new JPanel(new BorderLayout());
@@ -203,12 +194,10 @@ public final class SwingWorkbench implements AutoCloseable {
     private int dropStripeIndex=-1;
     private Cursor toolDragCursor;
     private final ToolDockState toolLayout;
-    private final boolean hasSavedToolLayout;
-    private final java.util.Map<SwingSessionView, java.util.Set<String>> closedBottomTools = new java.util.WeakHashMap<>();
     private String rightKey = "files", bottomLeftKey = "monitor", bottomRightKey;
     private final JPanel bottomRightBody = new JPanel(new BorderLayout());
-    private final JLabel bottomRightConnection = new JLabel();
-    private final JPanel bottomRightNavigation = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+    private final JPanel bottomRightSummary = new JPanel(new BorderLayout());
+    private final JLabel bottomRightTitle = new DockTitle("workspace.bottomRightToolTitle");
     private final JPanel bottomRightDock = new IslandPanel(new BorderLayout(), "canvas");
     private final JSplitPane bottomSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private boolean layingOutTools;
@@ -233,6 +222,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private Component toolWindowOwner;
     private static final int MIN_MONITOR_DOCK_HEIGHT = 96;
     private int dockHeight = 112;
+    private int rightDockWidth = 380;
     private boolean rightToolWindowVisible;
     private Component rightToolWindowOwner;
     private int rightToolPageIndex = -1;
@@ -287,10 +277,10 @@ public final class SwingWorkbench implements AutoCloseable {
         if (!SwingUtilities.isEventDispatchThread()) throw new IllegalStateException("Workbench requires EDT");
         this.actions = actions;
         this.texts = Map.copyOf(texts);
-        hasSavedToolLayout=texts.get(ToolDockState.SETTING)!=null && !texts.get(ToolDockState.SETTING).isBlank();
         toolLayout = ToolDockState.decode(texts.get(ToolDockState.SETTING));
         sidebarWidth = toolLayout.sidebar;
         dockHeight = toolLayout.height;
+        rightDockWidth = toolLayout.width;
         toolWindowVisible = toolLayout.leftVisible;
         bottomRightWindowVisible = toolLayout.bottomRightVisible;
         rightToolWindowVisible = toolLayout.rightVisible;
@@ -1563,8 +1553,6 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private void showDockedTool(String key) {
         if (key == null) return;
-        Component active = tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
-        if (active instanceof SwingSessionView session) closedBottomTools.computeIfAbsent(session, ignored -> new java.util.HashSet<>()).remove(key);
         ToolDockState.Anchor anchor = toolLayout.anchor(key);
         if (rightToolMaximized && anchor != ToolDockState.Anchor.RIGHT) rightToolMaximized = false;
         switch (anchor) {
@@ -1576,9 +1564,9 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void restoreDefaultLayout() {
-        closedBottomTools.clear();
         toolLayout.positions.clear(); toolLayout.sidebar = 280; toolLayout.height = 112; toolLayout.width = 380; toolLayout.bottomPercent = 50;
-        sidebarWidth = 280; dockHeight = 112;
+        toolLayout.widths.clear(); toolLayout.heights.clear();
+        sidebarWidth = 280; dockHeight = 112; rightDockWidth = 380;
         bottomLeftKey = "monitor"; bottomRightKey = null; rightKey = "files";
         rightToolWindowVisible = false; toolWindowVisible = true; bottomRightWindowVisible = false;
         rightToolMaximized = false;
@@ -1707,12 +1695,11 @@ public final class SwingWorkbench implements AutoCloseable {
         if (SwingTheme.isCurrent(theme, accent, family, fontSize)) return;
         SwingTheme.install(theme, accent, family, fontSize);
         SwingTheme.update(frame);
+        SwingDialogChrome.refreshPreviews();
         root.setBackground(SwingTheme.color("frame"));
         status.applyTheme();
         connectionName.setForeground(SwingTheme.color("secondary"));
         for (JMenu menu : mainMenus) SwingTheme.update(menu);
-        dockTitle.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
-        dockTitle.setForeground(SwingTheme.color("secondary"));
         updateTreeRowHeight();
         updateHeaderMenuVisibility();
         frame.revalidate(); frame.repaint();
@@ -1809,22 +1796,60 @@ public final class SwingWorkbench implements AutoCloseable {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4));
-        dockTitle.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
-        dockTitle.setForeground(SwingTheme.color("secondary"));
-        dockTitle.setName("monitor.connectionLabel");
-        toolNavigationHost.setOpaque(false);
-        header.add(toolNavigationHost, BorderLayout.CENTER);
+        header.add(bottomHeaderContent(bottomLeftTitle, bottomLeftSummary), BorderLayout.CENTER);
         JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 1)); tools.setOpaque(false);
-        tools.add(dockTitle);
         JButton hide = button(WorkbenchIcon.Kind.HIDE, "workspace.hideTools", this::toggleToolWindow);
         hide.setName("workspace.hideBottomLeft"); tools.add(hide);
+        addToolCloseButton(tools, ToolDockState.Anchor.BOTTOM_LEFT);
         header.add(tools, BorderLayout.EAST);
+        installToolDrag(bottomLeftTitle, () -> bottomLeftKey);
         installToolDrag(header, () -> bottomLeftKey);
         toolDock.add(header, BorderLayout.NORTH);
         dockBody.setOpaque(false);
         dockBody.setBorder(BorderFactory.createEmptyBorder(2, 4, 4, 4));
         toolDock.add(dockBody);
         toolDock.setMinimumSize(new Dimension(0, MIN_MONITOR_DOCK_HEIGHT));
+    }
+
+    private JPanel bottomHeaderContent(JLabel title, JPanel summary) {
+        JPanel content = new JPanel(new BorderLayout(8, 0));
+        content.setOpaque(false);
+        summary.setOpaque(false);
+        content.add(title, BorderLayout.WEST);
+        content.add(summary, BorderLayout.CENTER);
+        return content;
+    }
+
+    private void addToolCloseButton(JPanel actions, ToolDockState.Anchor anchor) {
+        JButton close = button(WorkbenchIcon.Kind.CLOSE, "tab.close", () -> {
+            if (tabViews.get(viewTabs.get(tabs.getSelectedComponent())) instanceof SwingSessionView session) {
+                session.closeTool(dockSelection(anchor));
+            }
+        });
+        close.setName("workspace.closeTool." + anchor.name());
+        close.setVisible(false);
+        actions.add(close);
+        toolCloseButtons.put(anchor, close);
+    }
+
+    private static final class DockTitle extends JLabel {
+        DockTitle(String name) {
+            setName(name);
+            putClientProperty("html.disable", true);
+            setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        }
+
+        @Override protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(SwingTheme.color("frame"));
+                g.fillRoundRect(0, 2, getWidth(), getHeight() - 4, 8, 8);
+            } finally {
+                g.dispose();
+            }
+            super.paintComponent(graphics);
+        }
     }
 
     private void buildRightToolDock() {
@@ -1846,8 +1871,6 @@ public final class SwingWorkbench implements AutoCloseable {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
         header.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4));
-        rightDockTitle.setFont(rightDockTitle.getFont().deriveFont(Font.BOLD));
-        rightDockTitle.setName("workspace.rightToolTitle");
         JPanel labels = new JPanel();
         labels.setLayout(new BoxLayout(labels, BoxLayout.X_AXIS));
         labels.setOpaque(false);
@@ -1875,7 +1898,10 @@ public final class SwingWorkbench implements AutoCloseable {
         maximizeToolButton = button(WorkbenchIcon.Kind.MAXIMIZE, "workspace.maximizeTool", this::toggleMaximizedTool);
         maximizeToolButton.setName("workspace.maximizeTool");
         headerActions.add(maximizeToolButton);
-        headerActions.add(button(WorkbenchIcon.Kind.HIDE, "workspace.hideTools", this::toggleRightToolWindow));
+        JButton hideRight = button(WorkbenchIcon.Kind.HIDE, "workspace.hideTools", this::toggleRightToolWindow);
+        hideRight.setName("workspace.hideRightTool");
+        headerActions.add(hideRight);
+        addToolCloseButton(headerActions, ToolDockState.Anchor.RIGHT);
         header.add(headerActions, BorderLayout.EAST);
         rightToolDock.add(header, BorderLayout.NORTH);
         rightDockBody.setOpaque(false);
@@ -1890,13 +1916,13 @@ public final class SwingWorkbench implements AutoCloseable {
         bottomRightDock.setName("workspace.bottomRightDock");
         JPanel otherHeader = new JPanel(new BorderLayout()); otherHeader.setOpaque(false);
         otherHeader.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4));
-        bottomRightNavigation.setOpaque(false); otherHeader.add(bottomRightNavigation, BorderLayout.CENTER);
+        otherHeader.add(bottomHeaderContent(bottomRightTitle, bottomRightSummary), BorderLayout.CENTER);
         JPanel otherActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 1)); otherActions.setOpaque(false);
-        bottomRightConnection.setForeground(SwingTheme.color("secondary"));
-        bottomRightConnection.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
-        otherActions.add(bottomRightConnection);
         JButton hide = button(WorkbenchIcon.Kind.HIDE, "workspace.hideTools", () -> hideDock(ToolDockState.Anchor.BOTTOM_RIGHT));
-        hide.setName("workspace.hideBottomRight"); otherActions.add(hide); otherHeader.add(otherActions, BorderLayout.EAST);
+        hide.setName("workspace.hideBottomRight"); otherActions.add(hide);
+        addToolCloseButton(otherActions, ToolDockState.Anchor.BOTTOM_RIGHT);
+        otherHeader.add(otherActions, BorderLayout.EAST);
+        installToolDrag(bottomRightTitle, () -> bottomRightKey);
         installToolDrag(otherHeader, () -> bottomRightKey);
         bottomRightDock.add(otherHeader, BorderLayout.NORTH);
         bottomRightBody.setOpaque(false); bottomRightDock.add(bottomRightBody);
@@ -1910,14 +1936,18 @@ public final class SwingWorkbench implements AutoCloseable {
             }
         });
         vertical.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, event -> {
-            if (!layingOutTools && vertical.getBottomComponent() != null && vertical.getHeight() > 0) {
+            if (!layingOutTools && !vertical.isLayingOut() && vertical.getBottomComponent() != null && vertical.getHeight() > 0) {
                 toolLayout.height = Math.max(96, vertical.getHeight() - vertical.getDividerLocation() - 4);
+                if (toolWindowVisible && bottomLeftKey != null) toolLayout.heights.put(bottomLeftKey, toolLayout.height);
+                if (bottomRightWindowVisible && bottomRightKey != null) toolLayout.heights.put(bottomRightKey, toolLayout.height);
                 dockHeight = toolLayout.height; saveLayoutTimer.restart();
             }
         });
         mainSplit.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, event -> {
-            if (!layingOutTools && rightToolWindowVisible && !rightToolMaximized && mainSplit.getWidth() > 0) {
+            if (!layingOutTools && !mainSplit.isLayingOut() && rightToolWindowVisible && !rightToolMaximized && mainSplit.getWidth() > 0) {
                 toolLayout.width = Math.max(180, mainSplit.getWidth() - mainSplit.getDividerLocation() - 4);
+                rightDockWidth = toolLayout.width;
+                if (rightKey != null) toolLayout.widths.put(rightKey, toolLayout.width);
                 saveLayoutTimer.restart();
             }
         });
@@ -1948,7 +1978,7 @@ public final class SwingWorkbench implements AutoCloseable {
         Component bottom=vertical.getBottomComponent();
         return new ToolDropGeometry(new Rectangle(0,0,workspaceCards.getWidth(),workspaceCards.getHeight()),
                 dockBounds(bottom),bottom==bottomSplit?dockBounds(toolDock):null,bottom==bottomSplit?dockBounds(bottomRightDock):null,
-                dockBounds(rightToolDock),toolLayout.width);
+                dockBounds(rightToolDock),rightDockWidth);
     }
 
     private JPanel stripeHost(ToolDockState.Anchor anchor) {
@@ -2008,11 +2038,11 @@ public final class SwingWorkbench implements AutoCloseable {
         if(Boolean.TRUE.equals(component.getClientProperty("jlshell.toolDrag")))return;
         component.putClientProperty("jlshell.toolDrag",true);
         MouseAdapter drag=new MouseAdapter(){
-            Point start;boolean dragging,stripeDrop,tabDrop;int generation,index;ToolDropGeometry.Target target; JPanel tabHost;
+            Point start;boolean dragging,stripeDrop;int generation,index;ToolDropGeometry.Target target;
             public void mousePressed(MouseEvent event){if(SwingUtilities.isLeftMouseButton(event)){
                 if(toolDragSource!=null)cancelToolDrag();
                 start=event.getLocationOnScreen();generation=dockDragGeneration;
-                dragging=false;stripeDrop=false;tabDrop=false;target=null;tabHost=null;
+                dragging=false;stripeDrop=false;target=null;
             }}
             public void mouseDragged(MouseEvent event){
                 if(generation!=dockDragGeneration||start==null||key.get()==null||start.distance(event.getLocationOnScreen())<8)return;
@@ -2029,25 +2059,6 @@ public final class SwingWorkbench implements AutoCloseable {
                 dragging=true;
                 if(component instanceof AbstractButton button){button.getModel().setArmed(false);button.getModel().setPressed(false);}
                 Point screen=event.getLocationOnScreen(),point=new Point(screen);SwingUtilities.convertPointFromScreen(point,workspaceCards);
-                tabDrop=false;
-                if(component instanceof AbstractButton && component.getParent() instanceof JPanel host
-                        && (host==toolNavigationHost || host==bottomRightNavigation)) {
-                    Point local=new Point(screen);SwingUtilities.convertPointFromScreen(local,host);
-                    if(host.contains(local)) {
-                        tabDrop=true;tabHost=host;index=host.getComponentCount();
-                        for(int i=0;i<host.getComponentCount();i++) {
-                            Component child=host.getComponent(i);
-                            if(local.x<child.getX()+child.getWidth()/2){index=i;break;}
-                        }
-                        for(int i=0;i<host.getComponentCount();i++) if(host.getComponent(i) instanceof JComponent child) {
-                            child.putClientProperty("jlshell.tabInsertion",i==index ? "before" : index==host.getComponentCount()&&i==index-1 ? "after" : null);child.repaint();
-                        }
-                        target=null;clearStripeDrop();dockPreview.setVisible(false);
-                        toolDragFeedback.show(screen,((AbstractButton)component).getText(),toolIcon(draggingToolKey),"",false);
-                        return;
-                    }
-                }
-                clearTabInsertion(tabHost);tabHost=null;
                 Point right=new Point(screen);SwingUtilities.convertPointFromScreen(right,rightRail);
                 Point left=new Point(screen);SwingUtilities.convertPointFromScreen(left,leftRail);
                 ToolDockState.Anchor stripe=rightRail.contains(right)?(right.y>rightRail.getHeight()/2?ToolDockState.Anchor.BOTTOM_RIGHT:ToolDockState.Anchor.RIGHT)
@@ -2065,35 +2076,12 @@ public final class SwingWorkbench implements AutoCloseable {
                     frame.getLayeredPane().add(dockPreview,JLayeredPane.DRAG_LAYER);dockPreview.repaint();}
             }
             public void mouseReleased(MouseEvent event){
-                String tool=draggingToolKey;clearTabInsertion(tabHost);endToolDrag();
-                if(generation==dockDragGeneration&&dragging&&tabDrop&&tabHost!=null) reorderBottomTab(tool,tabHost,index);
-                else if(generation==dockDragGeneration&&dragging&&target!=null&&(stripeDrop||target.anchor()!=toolLayout.anchor(tool)))commitToolDrop(tool,target,index);
-                start=null;dragging=false;target=null;tabHost=null;tabDrop=false;
+                String tool=draggingToolKey;endToolDrag();
+                if(generation==dockDragGeneration&&dragging&&target!=null&&(stripeDrop||target.anchor()!=toolLayout.anchor(tool)))commitToolDrop(tool,target,index);
+                start=null;dragging=false;target=null;
             }
         };
         component.addMouseListener(drag);component.addMouseMotionListener(drag);
-    }
-
-    private void clearTabInsertion(JPanel host) {
-        if(host==null)return;
-        for(Component component:host.getComponents()) if(component instanceof JComponent child){child.putClientProperty("jlshell.tabInsertion",null);child.repaint();}
-    }
-
-    private void reorderBottomTab(String key,JPanel host,int index) {
-        Component active=tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
-        if(!(active instanceof SwingSessionView session))return;
-        ToolDockState.Anchor anchor=host==toolNavigationHost?ToolDockState.Anchor.BOTTOM_LEFT:ToolDockState.Anchor.BOTTOM_RIGHT;
-        List<String> peers=new ArrayList<>(tools(session,anchor));
-        int old=peers.indexOf(key);if(old<0)return;
-        peers.remove(old);if(index>old)index--;
-        peers.add(Math.max(0,Math.min(index,peers.size())),key);
-        List<String> order=new ArrayList<>(toolLayout.positions.keySet());
-        for(var location:ToolDockState.Anchor.values())for(String peer:tools(session,location))if(!order.contains(peer))order.add(peer);
-        int next=0;for(int i=0;i<order.size();i++)if(peers.contains(order.get(i)))order.set(i,peers.get(next++));
-        var positions=new LinkedHashMap<String,ToolDockState.Anchor>();
-        for(String tool:order)positions.put(tool,toolLayout.anchor(tool));
-        toolLayout.positions.clear();toolLayout.positions.putAll(positions);
-        syncToolWindow();persistToolLayout();
     }
 
     void cancelToolDrag() { dockDragGeneration++; endToolDrag(); }
@@ -2117,7 +2105,6 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private void endToolDrag() {
         Toolkit.getDefaultToolkit().removeAWTEventListener(toolDragEventListener);
-        clearTabInsertion(toolNavigationHost);clearTabInsertion(bottomRightNavigation);
         toolDragFeedback.close();clearStripeDrop();
         if(draggedStripeButton!=null){draggedStripeButton.putClientProperty("jlshell.draggingTool",false);draggedStripeButton.repaint();}
         draggedStripeButton=null;draggingToolKey=null;
@@ -2148,13 +2135,9 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void toggleDockedTool(String key) {
-        Component active = tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
-        if (active instanceof SwingSessionView session && closedBottomTools.getOrDefault(session, java.util.Set.of()).contains(key)) {
-            showDockedTool(key); return;
-        }
         ToolDockState.Anchor anchor = toolLayout.anchor(key);
         if (dockVisible(anchor) && key.equals(dockSelection(anchor)) && (!rightToolMaximized || anchor == ToolDockState.Anchor.RIGHT)) hideDock(anchor);
-        else { showDockedTool(key); persistToolLayout(); }
+        else showDockedTool(key);
     }
 
     private void toggleMaximizedTool() {
@@ -2166,6 +2149,13 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void updateRightDockWidth(boolean open) {
+        boolean previous = layingOutTools;
+        layingOutTools = true;
+        try { layoutRightDockWidth(open); }
+        finally { layingOutTools = previous; }
+    }
+
+    private void layoutRightDockWidth(boolean open) {
         int railWidth = 0; // Stripes belong to the outer shell, outside all editor/tool splitters.
         if (open && rightToolMaximized) {
             if (rightDockContainer.getParent() != maximizedWorkspace) {
@@ -2201,7 +2191,7 @@ public final class SwingWorkbench implements AutoCloseable {
         mainSplit.setDividerSize(open ? 4 : 0);
         mainSplit.setEnabled(open);
         int availableToolWidth = Math.max(180, mainSplit.getWidth() - (sidebarVisible ? sidebarWidth : 0) - 240 - railWidth);
-        int contentWidth = open ? Math.min(availableToolWidth, Math.max(180, toolLayout.width - railWidth)) : 0;
+        int contentWidth = open ? Math.min(availableToolWidth, Math.max(180, rightDockWidth - railWidth)) : 0;
         // 关闭的是文件/插件内容区；导航轨道始终留在最右侧，供用户再次打开工具窗。
         rightDockContainer.setPreferredSize(new Dimension(rightDockContainerWidth(contentWidth, railWidth), 0));
         if (open && mainSplit.getWidth() > 0) {
@@ -2258,7 +2248,8 @@ public final class SwingWorkbench implements AutoCloseable {
         if (toolWindowOwner == null) return;
         if (toolDock.getHeight() > 0) dockHeight = Math.max(MIN_MONITOR_DOCK_HEIGHT, toolDock.getHeight());
         dockBody.removeAll();
-        toolNavigationHost.removeAll(); bottomRightBody.removeAll(); bottomRightNavigation.removeAll();
+        bottomRightBody.removeAll();
+        bottomLeftSummary.removeAll(); bottomRightSummary.removeAll();
         toolWindowOwner = null;
     }
 
@@ -2269,11 +2260,6 @@ public final class SwingWorkbench implements AutoCloseable {
             var options=session.toolOptions(key);
             if(options!=null) {
                 toolLayout.positions.put(key,ToolDockState.Anchor.valueOf(options.anchor().name()));
-                if(!hasSavedToolLayout) {
-                    toolLayout.width=Math.max(180,Math.min(1600,options.preferredWidth()));
-                    toolLayout.height=Math.max(96,Math.min(1200,options.preferredHeight()));
-                    dockHeight=toolLayout.height;
-                }
             }
         }
         List<String> ordered = new ArrayList<>(toolLayout.positions.keySet());
@@ -2284,86 +2270,50 @@ public final class SwingWorkbench implements AutoCloseable {
     private Icon toolIcon(String key) {
         Component active = tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
         if (active instanceof SwingSessionView session && key != null && key.startsWith("plugin:")) {
+            Icon pageIcon = session.pluginToolIcon(key);
+            if (pageIcon != null) return pageIcon;
             for (Component child : session.toolNavigation().getComponents()) if (child instanceof JToggleButton source
                     && (key.equals(source.getClientProperty("jlshell.pluginKey"))
                     || source.getClientProperty("jlshell.pageIndex") instanceof Integer index && index >= 0
                     && key.equals(session.toolKey(index)))) return source.getIcon();
+            return PluginIcons.icon(session.toolTitle(key), null, 18, true);
         }
         return new WorkbenchIcon("monitor".equals(key) ? WorkbenchIcon.Kind.MONITOR : "files".equals(key)
                 ? WorkbenchIcon.Kind.FOLDER : WorkbenchIcon.Kind.PLUGIN);
     }
 
-    private String fillBottom(SwingSessionView session, ToolDockState.Anchor anchor, String selected,
-                              JPanel navigation, JPanel body) {
-        List<String> keys = tools(session, anchor).stream()
-                .filter(key -> !closedBottomTools.getOrDefault(session, java.util.Set.of()).contains(key)).toList();
-        if (!keys.contains(selected)) selected = keys.isEmpty() ? null : keys.getFirst();
-        navigation.removeAll();
-        for (String key : keys) {
-            JToggleButton button = new JToggleButton(session.toolTitle(key), toolIcon(key)) {
-                private boolean closing;
-                @Override protected void processMouseEvent(MouseEvent event) {
-                    if (event.getID() == MouseEvent.MOUSE_PRESSED && SwingUtilities.isLeftMouseButton(event)
-                            && event.getX() >= getWidth() - 24) { closing = true; event.consume(); return; }
-                    if (closing && event.getID() == MouseEvent.MOUSE_RELEASED) {
-                        closing = false; event.consume();
-                        if (contains(event.getPoint()) && event.getX() >= getWidth() - 24) closeBottomTool(session, anchor, key);
-                        return;
-                    }
-                    super.processMouseEvent(event);
-                }
-                @Override protected void paintComponent(Graphics graphics) {
-                    Graphics2D g=(Graphics2D)graphics.create();
-                    try {
-                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                        if(isSelected() || getModel().isRollover()) {
-                            Color fg=SwingTheme.color("secondary");
-                            g.setColor(new Color(fg.getRed(),fg.getGreen(),fg.getBlue(),isSelected()?38:20));
-                            g.fillRoundRect(0,1,getWidth()-1,getHeight()-2,7,7);
-                            if(isSelected()){g.setColor(new Color(fg.getRed(),fg.getGreen(),fg.getBlue(),60));g.drawRoundRect(0,1,getWidth()-1,getHeight()-2,7,7);}
-                        }
-                        super.paintComponent(graphics);
-                        new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE).paintIcon(this,graphics,getWidth()-21,(getHeight()-16)/2);
-                        Object insertion=getClientProperty("jlshell.tabInsertion");
-                        if(insertion!=null){Color accent=UIManager.getColor("Component.focusColor");g.setColor(accent!=null?accent:SwingTheme.color("secondary"));int x="before".equals(insertion)?0:getWidth()-2;g.fillRoundRect(x,3,2,getHeight()-6,2,2);}
-                    } finally {g.dispose();}
-                }
-            };
-            button.setName("workspace.tool." + key); button.setContentAreaFilled(false);button.setBorderPainted(false);
-            button.setBorder(BorderFactory.createEmptyBorder(5,9,5,25));button.setForeground(SwingTheme.color("secondary"));
-            button.setSelected(key.equals(selected)); button.setFocusable(false);
-            button.addActionListener(event -> showDockedTool(key));
-            installToolDrag(button, () -> key);
-            button.addMouseListener(new MouseAdapter() {
-                private boolean shown;
-                @Override public void mousePressed(MouseEvent event) { shown=false; if(event.isPopupTrigger()){showMenu(event);shown=true;} }
-                @Override public void mouseReleased(MouseEvent event) { if(!shown && event.isPopupTrigger())showMenu(event);shown=false; }
-                private void showMenu(MouseEvent event) {
-                    var rows = new ArrayList<com.jlshell.ui.swing.idea.IdeaListPopup.Row>();
-                    rows.add(com.jlshell.ui.swing.idea.IdeaListPopup.Row.action(text("tab.close"),new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE),null,null,()->closeBottomTool(session,anchor,key)));
-                    for (var destination : ToolDockState.Anchor.values()) {
-                        String title=text(destination == ToolDockState.Anchor.RIGHT ? "workspace.moveToolRight"
-                                : destination == ToolDockState.Anchor.BOTTOM_LEFT ? "workspace.moveToolBottomLeft" : "workspace.moveToolBottomRight");
-                        rows.add(new com.jlshell.ui.swing.idea.IdeaListPopup.Row(title,null,null,null,null,destination!=anchor,List.of(),()->moveTool(key,destination)));
-                    }
-                    new com.jlshell.ui.swing.idea.IdeaListPopup(rows,220,false,"",com.jlshell.ui.swing.idea.IdeaListPopup.Style.CONTEXT).show(button,event.getX(),event.getY());
-                }
-            });
-            navigation.add(button);
-        }
-        Component content = selected == null || !dockVisible(anchor) ? null : session.toolComponent(selected);
-        if (content instanceof SwingSftpBrowser browser) browser.setBottomDocked(true);
-        if (body.getComponentCount() != 1 || content == null || body.getComponent(0) != content) {
-            body.removeAll(); if (content != null) { body.add(content, BorderLayout.CENTER); content.setVisible(true); }
-        }
-        navigation.revalidate(); body.revalidate(); body.repaint();
-        return selected;
+    private void updateDockTitle(JLabel title, SwingSessionView session, String key) {
+        String name = key == null ? "" : session.toolTitle(key);
+        title.setText(name);
+        title.setIcon(key == null ? null : toolIcon(key));
+        title.setToolTipText(key == null ? null : name + " · " + tabs.getTitleAt(tabs.getSelectedIndex()));
     }
 
-    private void closeBottomTool(SwingSessionView session, ToolDockState.Anchor anchor, String key) {
-        closedBottomTools.computeIfAbsent(session, ignored -> new java.util.HashSet<>()).add(key);
-        boolean empty = tools(session, anchor).stream().allMatch(closedBottomTools.get(session)::contains);
-        if (empty) hideDock(anchor); else { syncToolWindow(); persistToolLayout(); }
+    private String fillBottom(SwingSessionView session, ToolDockState.Anchor anchor, String selected,
+                              JLabel title, JPanel summary, JPanel body) {
+        List<String> keys = tools(session, anchor);
+        if (!keys.contains(selected)) selected = keys.isEmpty() ? null : keys.getFirst();
+        updateDockTitle(title, session, selected);
+        toolCloseButtons.get(anchor).setVisible(session.canCloseTool(selected));
+
+        Component content = selected == null || !dockVisible(anchor) ? null : session.toolComponent(selected);
+        JComponent headerDetails = content != null && "monitor".equals(selected) ? session.monitorSummary() : null;
+        if (content instanceof SwingSftpBrowser browser) {
+            browser.setBottomDocked(true);
+            headerDetails = browser.bottomToolbar();
+        }
+        if ((summary.getComponentCount() == 0 ? null : summary.getComponent(0)) != headerDetails) {
+            summary.removeAll();
+            if (headerDetails != null) summary.add(headerDetails);
+        }
+        if ((body.getComponentCount() == 0 ? null : body.getComponent(0)) != content) {
+            body.removeAll();
+            if (content != null) {
+                body.add(content, BorderLayout.CENTER);
+                content.setVisible(true);
+            }
+        }
+        return selected;
     }
 
     private void publishPluginLayout(Component component, ToolDockState.Anchor anchor, boolean maximized) {
@@ -2387,10 +2337,8 @@ public final class SwingWorkbench implements AutoCloseable {
                 releaseToolWindow(); vertical.setBottomComponent(null); vertical.setDividerSize(0);
             } else {
                 toolWindowOwner = view;
-                dockTitle.setText(tabs.getTitleAt(tabs.getSelectedIndex()));
-                bottomRightConnection.setText(dockTitle.getText());
-                bottomLeftKey = fillBottom(session, ToolDockState.Anchor.BOTTOM_LEFT, bottomLeftKey, toolNavigationHost, dockBody);
-                bottomRightKey = fillBottom(session, ToolDockState.Anchor.BOTTOM_RIGHT, bottomRightKey, bottomRightNavigation, bottomRightBody);
+                bottomLeftKey = fillBottom(session, ToolDockState.Anchor.BOTTOM_LEFT, bottomLeftKey, bottomLeftTitle, bottomLeftSummary, dockBody);
+                bottomRightKey = fillBottom(session, ToolDockState.Anchor.BOTTOM_RIGHT, bottomRightKey, bottomRightTitle, bottomRightSummary, bottomRightBody);
                 boolean leftOpen = toolWindowVisible && bottomLeftKey != null;
                 boolean rightOpen = bottomRightWindowVisible && bottomRightKey != null;
                 Component bottom = !leftOpen ? bottomRightDock : !rightOpen ? toolDock : bottomSplit;
@@ -2398,12 +2346,14 @@ public final class SwingWorkbench implements AutoCloseable {
                 boolean open = leftOpen || rightOpen;
                 vertical.setBottomComponent(open ? bottom : null); vertical.setDividerSize(open ? 4 : 0);
                 if (open) {
+                    int leftHeight = leftOpen ? preferredToolSize(session, bottomLeftKey, dockBody, false) : 0;
+                    int rightHeight = rightOpen ? preferredToolSize(session, bottomRightKey, bottomRightBody, false) : 0;
+                    dockHeight = Math.max(leftHeight, rightHeight);
                     vertical.setDividerLocation(Math.max(150, vertical.getHeight() - dockHeight - 4));
                     vertical.doLayout();
                     if (bottom == bottomSplit) bottomSplit.setDividerLocation(toolLayout.bottomPercent / 100.0);
                 }
             }
-            toolStripe.setSelected(toolWindowVisible);
             syncRightToolWindow(); root.revalidate(); root.repaint();
         } finally { layingOutTools = false; }
     }
@@ -2450,6 +2400,7 @@ public final class SwingWorkbench implements AutoCloseable {
         Component view = tabViews.get(id);
         if (!(view instanceof SwingSessionView session)) {
             rightToolWindowOwner = null; rightToolWindowVisible = false;
+            toolCloseButtons.get(ToolDockState.Anchor.RIGHT).setVisible(false);
             rightToolNavigationHost.removeAll(); leftBottomStripe.removeAll(); rightBottomStripe.removeAll();
             rightDockBody.removeAll(); rightDockContainer.setVisible(false);
             updateRightDockWidth(false); return;
@@ -2462,18 +2413,20 @@ public final class SwingWorkbench implements AutoCloseable {
         if (!keys.contains(rightKey)) rightKey = keys.isEmpty() ? null : keys.getFirst();
         rightToolPageIndex = rightKey == null ? -1 : session.toolIndex(rightKey);
         boolean open = rightToolWindowVisible && rightKey != null;
+        toolCloseButtons.get(ToolDockState.Anchor.RIGHT).setVisible(open && session.canCloseTool(rightKey));
         if (open) {
-            rightDockTitle.setText(session.toolTitle(rightKey));
+            updateDockTitle(rightDockTitle, session, rightKey);
             toolConnection.setText(tabs.getTitleAt(tabs.getSelectedIndex()));
             toolConnection.setToolTipText(toolConnection.getText() + " · " + tabConnectionSummaries.getOrDefault(id, ""));
             Component content = session.toolComponent(rightKey);
+            if ("monitor".equals(rightKey)) session.restoreMonitorSummary();
             if (content instanceof SwingSftpBrowser browser) browser.setBottomDocked(false);
             if (rightDockBody.getComponentCount() != 1 || content == null || rightDockBody.getComponent(0) != content) {
                 rightDockBody.removeAll(); if (content != null) { rightDockBody.add(content); content.setVisible(true); }
             }
+            rightDockWidth = preferredToolSize(session, rightKey, rightDockBody, true);
         } else rightDockBody.removeAll();
         updateRightDockWidth(open);
-        if (open && !rightToolMaximized) mainSplit.setDividerLocation(Math.max(240, mainSplit.getWidth() - toolLayout.width - mainSplit.getDividerSize()));
         rebuildStripe(session, ToolDockState.Anchor.RIGHT, rightToolNavigationHost);
         rebuildStripe(session, ToolDockState.Anchor.BOTTOM_LEFT, leftBottomStripe);
         rebuildStripe(session, ToolDockState.Anchor.BOTTOM_RIGHT, rightBottomStripe);
@@ -2482,6 +2435,24 @@ public final class SwingWorkbench implements AutoCloseable {
         publishPluginLayout(rightDockBody,ToolDockState.Anchor.RIGHT,rightToolMaximized);
         publishPluginLayout(dockBody,ToolDockState.Anchor.BOTTOM_LEFT,false);
         publishPluginLayout(bottomRightBody,ToolDockState.Anchor.BOTTOM_RIGHT,false);
+    }
+
+    private int preferredToolSize(SwingSessionView session, String key, JPanel body, boolean horizontal) {
+        Component content = body.getComponentCount() == 1 ? body.getComponent(0) : null;
+        Insets insets = body.getInsets();
+        int chrome = horizontal ? insets.left + insets.right : insets.top + insets.bottom;
+        Container dock = body.getParent();
+        if (!horizontal && dock != null && dock.getLayout() instanceof BorderLayout border) {
+            Component header = border.getLayoutComponent(BorderLayout.NORTH);
+            if (header != null) chrome += header.getPreferredSize().height;
+        }
+        if (content instanceof SwingPluginPage page) {
+            Dimension pageSize = page.getPreferredSize(), viewSize = page.viewContent().getPreferredSize();
+            chrome += Math.max(0, horizontal ? pageSize.width - viewSize.width : pageSize.height - viewSize.height);
+            content = page.viewContent();
+        }
+        return toolLayout.preferredSize(key, session.toolOptions(key), content, horizontal,
+                chrome);
     }
 
     private com.jlshell.ui.swing.idea.IdeaListPopup popupMenu(List<SwingMenuBridge.Item> specs) {

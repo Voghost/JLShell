@@ -103,7 +103,7 @@ public class JlshellJediTermWidget extends JediTermWidget {
             StyleState styleState
     ) {
         styleState.setDefaultStyle(activeSettingsProvider().defaultTextStyle());
-        return super.createTerminal(terminalDisplay, terminalTextBuffer, styleState);
+        return new LockedJediTerminal(terminalDisplay, terminalTextBuffer, styleState);
     }
 
     // ── 自定义滚动条：主题色、细宽度、圆角 thumb ──────────────────────

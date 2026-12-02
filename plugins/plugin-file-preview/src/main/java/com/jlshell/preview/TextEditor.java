@@ -35,10 +35,19 @@ final class TextEditor extends JPanel implements AutoCloseable {
         super(new BorderLayout(0, 8));
         this.file = file; this.store = store; this.executor = executor;
         editor = CodeEditors.create(file.name(), true);
-        var toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
-        toolbar.add(save); toolbar.add(compare); toolbar.add(reload); toolbar.add(encoding);
+        save.putClientProperty("jlshell.primary", true);
+        status.putClientProperty("JLShell.secondaryForeground", true);
+        status.setForeground(CodeEditors.color("secondary", "Label.foreground"));
+        var toolbar = new JPanel(new BorderLayout(16, 0));
+        var actions = Box.createHorizontalBox();
+        actions.add(save); actions.add(Box.createHorizontalStrut(8));
+        actions.add(compare); actions.add(Box.createHorizontalStrut(8)); actions.add(reload);
+        toolbar.add(actions, BorderLayout.WEST);
+        encoding.getAccessibleContext().setAccessibleName("文件编码");
+        encoding.setToolTipText("文件编码");
+        toolbar.add(encoding, BorderLayout.EAST);
         add(toolbar, BorderLayout.NORTH);
-        add(new RTextScrollPane(editor));
+        add(CodeEditors.scroll(editor));
         add(status, BorderLayout.SOUTH);
         apply(original, content);
         editor.getDocument().addDocumentListener(new DocumentListener() {
@@ -85,8 +94,8 @@ final class TextEditor extends JPanel implements AutoCloseable {
     }
     private void reload(Charset charset) {
         if (busy || closed) return;
-        if (dirty() && JOptionPane.showConfirmDialog(this, "重新加载会放弃当前修改，是否继续？", "重新加载",
-                JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+        if (dirty() && PreviewDialog.show(this, "重新加载会放弃当前修改，是否继续？", "重新加载",
+                JOptionPane.QUESTION_MESSAGE, "重新加载", "继续编辑") != 0) {
             loading = true; encoding.setSelectedItem(content.charset().name()); loading = false; return;
         }
         setBusy(true, "正在加载…");
@@ -132,9 +141,10 @@ final class TextEditor extends JPanel implements AutoCloseable {
             highlight(before, change.oldStart(), change.oldCount(), new Color(215, 75, 75, 65));
             highlight(after, change.newStart(), change.newCount(), new Color(50, 180, 110, 65));
         }
-        var left = new RTextScrollPane(before);
-        var right = new RTextScrollPane(after);
+        var left = CodeEditors.scroll(before);
+        var right = CodeEditors.scroll(after);
         var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, titled("原始内容", left), titled("修改后", right));
+        split.setBorder(BorderFactory.createEmptyBorder());
         split.setResizeWeight(0.5); split.setDividerLocation(0.5);
         final boolean[] adjusting = {false};
         left.getVerticalScrollBar().addAdjustmentListener(event -> syncScroll(left, right, adjusting));
@@ -146,9 +156,8 @@ final class TextEditor extends JPanel implements AutoCloseable {
         var screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         body.setPreferredSize(new Dimension(Math.min(1100, Math.max(480, screen.width - 120)),
                 Math.min(650, Math.max(300, screen.height - 160))));
-        Object[] options = saving ? new Object[]{"确认保存", "继续编辑"} : new Object[]{"返回编辑"};
-        int choice = JOptionPane.showOptionDialog(this, body, "修改对比 · " + file.name(),
-                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[options.length - 1]);
+        String[] options = saving ? new String[]{"确认保存", "继续编辑"} : new String[]{"返回编辑"};
+        int choice = PreviewDialog.show(this, body, "修改对比 · " + file.name(), JOptionPane.PLAIN_MESSAGE, options);
         return saving && choice == 0;
     }
     private static JPanel titled(String title, JComponent body) {
@@ -193,7 +202,13 @@ final class TextEditor extends JPanel implements AutoCloseable {
     private void failure(Throwable error) {
         while ((error instanceof CompletionException || error instanceof ExecutionException) && error.getCause() != null) error = error.getCause();
         status.setText("操作失败 · " + error.getMessage());
-        JOptionPane.showMessageDialog(this, error.getMessage(), "文件操作失败", JOptionPane.ERROR_MESSAGE);
+        JTextArea message = new JTextArea(Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
+        message.setEditable(false);
+        message.setOpaque(false);
+        message.setLineWrap(true);
+        message.setWrapStyleWord(true);
+        message.setColumns(34);
+        PreviewDialog.show(this, message, "文件操作失败", JOptionPane.ERROR_MESSAGE, "确定");
     }
     @Override public void close() {
         if (closed) return;

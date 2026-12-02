@@ -27,6 +27,63 @@ class SwingToolWindowMaximizeTest {
     @BeforeAll static void toolkit() throws Exception {
     }
 
+    @org.junit.jupiter.api.Test
+    void usesPluginPreferredWidthWithSavedLayoutAndRemembersItsOwnResize() throws Exception {
+        Fixture plugin = fixture(false);
+        var saved = new java.util.concurrent.atomic.AtomicReference<String>();
+        var resized = new java.util.concurrent.atomic.AtomicInteger();
+        var workbench = SwingExecutors.supplyOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
+            plugin.editor.setPreferredSize(new Dimension(870, 620));
+            plugin.editor.setMinimumSize(new Dimension(340, 360));
+            Runnable noop = () -> {};
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
+                    connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {},
+                    (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()),
+                    (key, value) -> { if (ToolDockState.SETTING.equals(key)) saved.set(value); }, noop);
+            var view = new SwingWorkbench(actions, Map.of(ToolDockState.SETTING, "1|280|112|380"));
+            view.addTab("first", "Server", plugin.view, noop);
+            view.frame().setSize(1800, 1000); view.show();
+            return view;
+        }).get(10, TimeUnit.SECONDS);
+        try {
+            SwingExecutors.runOnEdtAsync(() -> {
+                plugin.view.selectPage(3, true);
+                var frame = workbench.frame(); frame.validate();
+                var panel = named(frame, "right.toolWindow", JPanel.class);
+                assertTrue(plugin.editor.getWidth() >= 870,
+                        "A stored generic layout must not shrink the plugin's declared width: " + panel.getSize());
+                var split = named(frame, "workspace.rightSplit", JSplitPane.class);
+                split.setDividerLocation(split.getWidth() - 604); frame.validate();
+                resized.set(panel.getWidth());
+                plugin.view.selectPage(1, true); frame.validate();
+                plugin.view.selectPage(3, true); frame.validate();
+                assertEquals(resized.get(), panel.getWidth(), 4);
+                // A small window clamps the actual dock; it must not overwrite the requested width.
+                frame.setSize(900, 700); frame.validate();
+            }).get(15, TimeUnit.SECONDS);
+            SwingExecutors.runOnEdtAsync(() -> {
+                var frame = workbench.frame(); frame.validate();
+                assertTrue(named(frame, "right.toolWindow", JPanel.class).getWidth() < 600);
+                frame.setSize(1800, 1000); frame.validate();
+            }).get(10, TimeUnit.SECONDS);
+            SwingExecutors.runOnEdtAsync(() -> {
+                var frame = workbench.frame(); frame.validate();
+                plugin.view.selectPage(3, true); frame.validate();
+                assertEquals(resized.get(), named(frame, "right.toolWindow", JPanel.class).getWidth(), 4);
+                workbench.moveTool("plugin:test.editor", ToolDockState.Anchor.BOTTOM_RIGHT); frame.validate();
+                assertTrue(plugin.editor.getHeight() >= 620, "Bottom dock must also honor the plugin's preferred height");
+                captureDrag(frame, "plugin-declared-size");
+            }).get(15, TimeUnit.SECONDS);
+        } finally {
+            SwingExecutors.runOnEdtAsync(workbench::close).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+        }
+        var restored = ToolDockState.decode(saved.get());
+        assertEquals(600, restored.widths.get("plugin:test.editor"), 4);
+    }
+
     @ParameterizedTest @EnumSource(AppTheme.class)
     void fillsWorkspaceRestoresLayoutAndRetainsPluginEditorAcrossSessionSwitches(AppTheme theme) throws Exception {
         Fixture first = fixture(false);
@@ -336,19 +393,22 @@ class SwingToolWindowMaximizeTest {
                 } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
                 workbench.moveTool(fixture.view.toolKey(3), ToolDockState.Anchor.BOTTOM_LEFT); frame.validate();
                 assertTrue(fixture.files.isShowing()); assertTrue(fixture.editor.isShowing());
-                JToggleButton monitor = named(frame, "workspace.tool.monitor", JToggleButton.class);
-                JToggleButton plugin = named(frame, "workspace.tool." + fixture.view.toolKey(3), JToggleButton.class);
-                assertEquals(monitor.getFont(), plugin.getFont());
-                assertNotNull(monitor.getIcon()); assertNotNull(plugin.getIcon());
-                int closeX=plugin.getWidth()-12, closeY=plugin.getHeight()/2;
-                plugin.dispatchEvent(new java.awt.event.MouseEvent(plugin,java.awt.event.MouseEvent.MOUSE_PRESSED,System.currentTimeMillis(),0,closeX,closeY,1,false,java.awt.event.MouseEvent.BUTTON1));
-                plugin.dispatchEvent(new java.awt.event.MouseEvent(plugin,java.awt.event.MouseEvent.MOUSE_RELEASED,System.currentTimeMillis(),0,closeX,closeY,1,false,java.awt.event.MouseEvent.BUTTON1));
+                JLabel activeTitle = named(frame, "workspace.bottomLeftToolTitle", JLabel.class);
+                assertEquals(fixture.view.toolTitle(fixture.view.toolKey(3)), activeTitle.getText());
+                assertNotNull(activeTitle.getIcon());
+                var close = named(frame, "workspace.closeTool.BOTTOM_LEFT", JButton.class);
+                var hide = named(frame, "workspace.hideBottomLeft", JButton.class);
+                assertTrue(close.isShowing());
+                assertSame(hide.getParent(), close.getParent());
+                assertTrue(close.getX() > hide.getX());
+                named(frame, "workspace.stripe.monitor", JButton.class).doClick();
                 frame.validate();
-                assertFalse(fixture.editor.isShowing(), "Closing one tool tab must show the remaining monitor");
-                assertTrue(named(frame,"workspace.tool.monitor",JToggleButton.class).isShowing());
+                assertFalse(fixture.editor.isShowing(), "Switching to the monitor must hide the active plugin");
+                assertEquals(fixture.view.toolTitle("monitor"), activeTitle.getText());
+                assertFalse(close.isShowing());
                 named(frame,"workspace.stripe."+fixture.view.toolKey(3),JButton.class).doClick(); frame.validate();
-                assertTrue(fixture.editor.isShowing(), "A closed tool tab must reopen from its stripe");
-                assertEquals("unsaved text", fixture.editor.getText(), "Closing the tool tab must retain its contents");
+                assertTrue(fixture.editor.isShowing(), "The plugin must reopen from its stripe");
+                assertEquals("unsaved text", fixture.editor.getText(), "Switching tools must retain their contents");
                 var state = ToolDockState.decode(saved.get());
                 assertEquals(ToolDockState.Anchor.BOTTOM_LEFT, state.anchor(fixture.view.toolKey(3)));
                 assertEquals(ToolDockState.Anchor.RIGHT, state.anchor("plugins"));
@@ -374,7 +434,11 @@ class SwingToolWindowMaximizeTest {
                     assertEquals(.7,restoredDivider.getDividerLocation()/(double)(restoredDivider.getWidth()-restoredDivider.getDividerSize()),.02,
                             "Reopening must restore the saved left/right bottom proportion");
                     assertTrue(restoredFixture.files.isShowing(), "重新创建工作台后文件恢复到底部右区");
-                    named(restarted.frame(), "workspace.tool." + restoredFixture.view.toolKey(3), JToggleButton.class).doClick();
+                    assertTrue(restoredFixture.editor.isShowing(), "恢复布局时应显示上次选中的工具");
+                    String pluginStripe = "workspace.stripe." + restoredFixture.view.toolKey(3);
+                    named(restarted.frame(), pluginStripe, JButton.class).doClick();
+                    restarted.frame().validate(); assertFalse(restoredFixture.editor.isShowing());
+                    named(restarted.frame(), pluginStripe, JButton.class).doClick();
                     restarted.frame().validate(); assertTrue(restoredFixture.editor.isShowing());
                     assertTrue(restoredFixture.files.isShowing());
                 } finally { restarted.close(); }

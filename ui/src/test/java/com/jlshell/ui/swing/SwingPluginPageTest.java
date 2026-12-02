@@ -2,14 +2,12 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.support.SwingExecutors;
 import com.jlshell.ui.model.WorkspacePage;
-import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.theme.AppTheme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import javax.swing.*;
 import java.awt.*;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,7 +29,7 @@ class SwingPluginPageTest {
             var content = new JPanel(new BorderLayout()); content.add(list, BorderLayout.NORTH);
             content.add(editor); content.add(button, BorderLayout.SOUTH);
             var tab = new WorkspacePage("Plugin"); tab.setContent(() -> content);
-            var prepared = SwingPluginPage.prepare(tab, new I18nService(Locale.ENGLISH), null);
+            var prepared = SwingPluginPage.prepare(tab);
             var page = prepared.factory().get();
             JFrame frame = new JFrame(); frame.add(page); frame.setSize(480, 560); frame.setVisible(true);
             try {
@@ -65,7 +63,7 @@ class SwingPluginPageTest {
         var tab = new WorkspacePage("Plugin"); tab.setContent(() -> {
             assertTrue(SwingUtilities.isEventDispatchThread()); return new NativePage(closes);
         });
-        var prepared = SwingPluginPage.prepare(tab, new I18nService(Locale.ENGLISH), null);
+        var prepared = SwingPluginPage.prepare(tab);
         SwingExecutors.runOnEdtAsync(() -> {
             var page = prepared.factory().get(); page.close(); page.close(); assertEquals(1, closes.get());
         }).get(10, TimeUnit.SECONDS);

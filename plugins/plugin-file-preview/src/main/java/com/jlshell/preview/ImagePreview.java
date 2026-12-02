@@ -71,6 +71,7 @@ final class ImagePreview extends JPanel implements AutoCloseable {
         button(toolbar, "+", () -> changeZoom(1.25));
         toolbar.add(scale);
         add(toolbar, BorderLayout.NORTH);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
         add(scroll);
         scroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent event) { if (fit) refresh(); }
@@ -95,6 +96,7 @@ final class ImagePreview extends JPanel implements AutoCloseable {
     }
     private final class Canvas extends JPanel {
         @Override protected void paintComponent(Graphics graphics) {
+            setBackground(CodeEditors.color("formBackground", "Panel.background"));
             super.paintComponent(graphics);
             if (image == null) return;
             var g = (Graphics2D) graphics.create();
@@ -103,9 +105,11 @@ final class ImagePreview extends JPanel implements AutoCloseable {
             Rectangle visible = g.getClipBounds().intersection(new Rectangle(x, y, width, height));
             int firstRow = Math.max(0, (visible.y - y) / 12 * 12);
             int firstCol = Math.max(0, (visible.x - x) / 12 * 12);
+            Color tile = CodeEditors.color("formRaised", "Panel.background");
+            Color alternate = CodeEditors.color("formBorder", "controlShadow");
             for (int row = firstRow; row < Math.min(height, visible.y + visible.height - y); row += 12) {
                 for (int col = firstCol; col < Math.min(width, visible.x + visible.width - x); col += 12) {
-                    g.setColor((row / 12 + col / 12) % 2 == 0 ? new Color(190, 190, 190) : new Color(235, 235, 235));
+                    g.setColor((row / 12 + col / 12) % 2 == 0 ? tile : alternate);
                     g.fillRect(x + col, y + row, Math.min(12, width - col), Math.min(12, height - row));
                 }
             }

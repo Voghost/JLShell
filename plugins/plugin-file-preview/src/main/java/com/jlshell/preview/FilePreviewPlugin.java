@@ -109,8 +109,8 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
             @Override public void windowClosing(WindowEvent event) {
                 if (body instanceof TextEditor editor) {
                     if (editor.busy()) return;
-                    if (editor.dirty() && JOptionPane.showConfirmDialog(PreviewPane.this, "放弃未保存的修改并关闭？",
-                            "关闭文件", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+                    if (editor.dirty() && PreviewDialog.show(PreviewPane.this, "放弃未保存的修改并关闭？",
+                            "关闭文件", JOptionPane.QUESTION_MESSAGE, "放弃修改", "继续编辑") != 0) return;
                 }
                 window.dispose();
             }
@@ -120,6 +120,9 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
             this.body = body;
             setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
             var path = new JLabel((file.remote() ? "SFTP  ·  " : "本地  ·  ") + file.path());
+            path.putClientProperty("JLShell.secondaryForeground", true);
+            path.putClientProperty("html.disable", true);
+            path.setForeground(CodeEditors.color("secondary", "Label.foreground"));
             path.setToolTipText(file.path()); add(path, BorderLayout.NORTH); add(body);
         }
         @Override public void addNotify() {

@@ -253,7 +253,7 @@ public final class TerminalWorkspaceView {
         if (disconnected) return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Disconnected"));
         if (!java.util.Set.of("cpu", "mem", "ip", "os", "disk").contains(type))
             return java.util.concurrent.CompletableFuture.failedFuture(new IllegalArgumentException("Unknown metric"));
-        return sshSession.execute(new CommandRequest(buildDetailCmd(type), java.time.Duration.ofSeconds(10), false, null))
+        return sshSession.execute(new CommandRequest("LC_ALL=C; export LC_ALL; " + buildDetailCmd(type), java.time.Duration.ofSeconds(10), false, null))
                 .thenApply(output -> {
                     if (output.exitCode() != null && output.exitCode() != 0 && (output.stdout() == null || output.stdout().isBlank()))
                         throw new IllegalStateException(output.stderr());
@@ -566,15 +566,14 @@ public final class TerminalWorkspaceView {
                         + "echo \"Architecture: $(uname -m)\"; "
                         + "echo \"Kernel: $(uname -r)\")";
             case "cpu":
-                return "echo \"Load average: $(cat /proc/loadavg 2>/dev/null | awk '{print $1, $2, $3}' || uptime)\"; "
+                return "if test -r /proc/loadavg; then awk '{print \"Load average: \" $1, $2, $3}' /proc/loadavg; "
+                        + "else echo \"Load average: $(sysctl -n vm.loadavg 2>/dev/null)\"; fi; "
                         + "lscpu 2>/dev/null || (echo \"Model name: $(sysctl -n machdep.cpu.brand_string 2>/dev/null)\"; "
-                        + "echo \"CPU(s): $(sysctl -n hw.logicalcpu 2>/dev/null)\"); "
+                        + "echo \"CPU(s): $(sysctl -n hw.logicalcpu 2>/dev/null)\"; echo \"Architecture: $(uname -m)\"); "
                         + "echo '---PROCESSES---'; " + buildProcessCommand("cpu");
             case "mem":
-                return "free -h 2>/dev/null || (echo \"Total: $(sysctl -n hw.memsize 2>/dev/null | awk '{print int($1/1073741824)\" GB\"}')\"; "
-                        + "vm_stat 2>/dev/null); "
-                        + "echo \"---SWAP---\"; "
-                        + "swapon --show 2>/dev/null || echo \"Swap: $(sysctl -n vm.swapusage 2>/dev/null || echo N/A)\"; "
+                return "free -k 2>/dev/null || (echo \"Total: $(sysctl -n hw.memsize 2>/dev/null | awk '{print $1\" B\"}')\"; "
+                        + "echo \"Swap: $(sysctl -n vm.swapusage 2>/dev/null)\"); "
                         + "echo '---PROCESSES---'; " + buildProcessCommand("mem");
             case "disk":
                 return "df -Pk 2>/dev/null || df -k 2>/dev/null";

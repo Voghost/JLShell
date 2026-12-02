@@ -5,6 +5,7 @@ import java.awt.*;
 import java.io.File;
 import javax.swing.*;
 import org.fife.ui.rsyntaxtextarea.*;
+import org.fife.ui.rtextarea.RTextScrollPane;
 
 final class CodeEditors {
     private CodeEditors() {}
@@ -15,15 +16,57 @@ final class CodeEditors {
         editor.setAntiAliasingEnabled(true);
         editor.setTabSize(4);
         editor.setEditable(editable);
-        theme(editor);
+        editor.putClientProperty("jlshell.ideaForm", false);
         return editor;
     }
+
+    static RTextScrollPane scroll(RSyntaxTextArea editor) {
+        var scroll = new RTextScrollPane(editor) {
+            @Override public void updateUI() {
+                super.updateUI();
+                setBorder(BorderFactory.createLineBorder(color("formBorder", "controlShadow")));
+                if (getViewport() != null && getViewport().getView() instanceof RSyntaxTextArea area) {
+                    Font font = area.getFont();
+                    SwingUtilities.invokeLater(() -> {
+                        if (isDisplayable()) {
+                            area.setFont(font);
+                            theme(area);
+                        }
+                    });
+                }
+            }
+        };
+        theme(editor);
+        return scroll;
+    }
+
+    static Color color(String key, String fallback) {
+        Color color = UIManager.getColor("JLShell." + key);
+        return color == null ? UIManager.getColor(fallback) : color;
+    }
+
     static void theme(RSyntaxTextArea editor) {
-        Color background = UIManager.getColor("Panel.background");
-        boolean dark = background != null && background.getRed() + background.getGreen() + background.getBlue() < 384;
-        String name = dark ? "dark.xml" : "default.xml";
+        Color background = color("formBackground", "TextArea.background");
+        boolean dark = background.getRed() + background.getGreen() + background.getBlue() < 384;
+        String name = dark ? "dark.xml" : "idea.xml";
         try (var input = RSyntaxTextArea.class.getResourceAsStream("/org/fife/ui/rsyntaxtextarea/themes/" + name)) {
-            if (input != null) Theme.load(input).apply(editor);
+            if (input == null) return;
+            Theme palette = Theme.load(input, editor.getFont());
+            palette.bgColor = background;
+            palette.caretColor = UIManager.getColor("TextArea.foreground");
+            palette.selectionBG = color("popupSelection", "TextArea.selectionBackground");
+            palette.selectionFG = palette.caretColor;
+            palette.useSelectionFG = true;
+            palette.currentLineHighlight = color("formRaised", "Panel.background");
+            palette.gutterBackgroundColor = background;
+            palette.gutterBorderColor = color("border", "controlShadow");
+            palette.lineNumberColor = color("secondary", "Label.foreground");
+            palette.currentLineNumberColor = color("formLink", "Label.foreground");
+            palette.foldIndicatorBG = background;
+            palette.foldIndicatorFG = palette.lineNumberColor;
+            palette.foldIndicatorArmedFG = palette.currentLineNumberColor;
+            palette.apply(editor);
+            editor.setForeground(palette.caretColor);
         } catch (java.io.IOException error) { /* Keep the editor's usable default theme. */ }
     }
     static void font(RSyntaxTextArea editor, FontSpec spec) {

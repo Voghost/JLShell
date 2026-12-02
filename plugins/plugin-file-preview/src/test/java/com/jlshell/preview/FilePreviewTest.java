@@ -128,9 +128,22 @@ class FilePreviewTest {
             var pane = provider.get().create().apply(ref(path)).get(10, TimeUnit.SECONDS);
             assertInstanceOf(AutoCloseable.class, pane);
             SwingUtilities.invokeAndWait(() -> {
-                assertNotNull(findEditor(pane));
-                assertTrue(findEditor(pane).isEditable());
-                assertEquals("text/json", findEditor(pane).getSyntaxEditingStyle());
+                var editor = findEditor(pane);
+                assertNotNull(editor);
+                assertTrue(editor.isEditable());
+                assertEquals("text/json", editor.getSyntaxEditingStyle());
+                assertEquals(UIManager.getColor("TextArea.background"), editor.getBackground());
+                var oldBackground = UIManager.get("JLShell.formBackground");
+                try {
+                    var dark = new java.awt.Color(25, 26, 28);
+                    UIManager.put("JLShell.formBackground", dark);
+                    CodeEditors.theme(editor);
+                    assertEquals(dark, editor.getBackground());
+                    var scroll = (org.fife.ui.rtextarea.RTextScrollPane) SwingUtilities.getAncestorOfClass(
+                            org.fife.ui.rtextarea.RTextScrollPane.class, editor);
+                    assertEquals(dark, scroll.getGutter().getBackground());
+                    assertEquals("{\"hello\":true}", editor.getText());
+                } finally { UIManager.put("JLShell.formBackground", oldBackground); }
                 assertDoesNotThrow(((AutoCloseable) pane)::close);
             });
         } finally { plugin.deactivate(); }
