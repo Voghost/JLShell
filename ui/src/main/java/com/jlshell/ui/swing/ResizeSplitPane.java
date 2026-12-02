@@ -13,9 +13,19 @@ import java.awt.event.MouseEvent;
 final class ResizeSplitPane extends JSplitPane {
     private Window cursorWindow;
     private Cursor previousCursor;
+    private boolean layingOut;
 
     ResizeSplitPane(int orientation) { super(orientation); }
     ResizeSplitPane(int orientation, Component first, Component second) { super(orientation, first, second); }
+
+    boolean isLayingOut() { return layingOut; }
+
+    @Override public void doLayout() {
+        boolean previous = layingOut;
+        layingOut = true;
+        try { super.doLayout(); }
+        finally { layingOut = previous; }
+    }
 
     @Override public void updateUI() {
         restoreWindowCursor();

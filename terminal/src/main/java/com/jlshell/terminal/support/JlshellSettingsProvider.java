@@ -7,6 +7,7 @@ import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleSupplier;
 
 import com.jediterm.terminal.HyperlinkStyle;
 import com.jediterm.terminal.TerminalColor;
@@ -27,11 +28,18 @@ import javax.swing.KeyStroke;
  */
 public class JlshellSettingsProvider extends DefaultSettingsProvider {
 
-    private final AtomicReference<FontProfile> fontProfile;
+    private final AtomicReference<TerminalFont> font;
+    private final DoubleSupplier defaultFontSize;
     private final AtomicReference<TerminalColorScheme> colorScheme;
     private final AtomicReference<ColorPalette> colorPalette;
+    private final TerminalColor defaultForeground;
+    private final TerminalColor defaultBackground;
     private final AtomicReference<TerminalRuntimeSettings> runtimeSettings;
     private final ShortcutRegistry shortcutRegistry;
+    private com.jlshell.terminal.service.TerminalHighlightService highlights;
+    public void setHighlights(com.jlshell.terminal.service.TerminalHighlightService highlights) { this.highlights = highlights; }
+    public com.jlshell.terminal.service.TerminalHighlightService highlights() { return highlights; }
+
 
     // 可变的 KeyStroke 列表引用，用于 refreshActions() 时原地更新
     private final List<KeyStroke> copyStrokes;
@@ -56,9 +64,18 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     public JlshellSettingsProvider(FontProfile fontProfile, TerminalColorScheme colorScheme,
                                    TerminalRuntimeSettings runtimeSettings,
                                    ShortcutRegistry shortcutRegistry) {
-        this.fontProfile = new AtomicReference<>(fontProfile);
+        this(fontProfile, colorScheme, runtimeSettings, shortcutRegistry, null);
+    }
+
+    public JlshellSettingsProvider(FontProfile fontProfile, TerminalColorScheme colorScheme,
+                                   TerminalRuntimeSettings runtimeSettings, ShortcutRegistry shortcutRegistry,
+                                   DoubleSupplier defaultFontSize) {
+        this.font = new AtomicReference<>(new TerminalFont(fontProfile, fontProfile));
+        this.defaultFontSize = defaultFontSize;
         this.colorScheme = new AtomicReference<>(colorScheme);
         this.colorPalette = new AtomicReference<>(buildPalette(colorScheme));
+        this.defaultForeground = new ThemeColor(() -> this.colorScheme.get().foreground());
+        this.defaultBackground = new ThemeColor(() -> this.colorScheme.get().background());
         this.runtimeSettings = new AtomicReference<>(
                 runtimeSettings == null ? TerminalRuntimeSettings.defaults() : runtimeSettings);
         this.shortcutRegistry = shortcutRegistry;
@@ -175,8 +192,30 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     // ── 以下为原有方法，保持不变 ──
 
     public void updateFontProfile(FontProfile updatedFontProfile) {
-        fontProfile.set(updatedFontProfile);
+        font.updateAndGet(previous -> new TerminalFont(updatedFontProfile, previous.configured() == previous.effective()
+                ? updatedFontProfile : atSize(updatedFontProfile, previous.effective().size())));
+        synchronized (fallbackFonts) { fallbackFonts.clear(); }
     }
+
+    void zoomFont(int steps) {
+        font.updateAndGet(previous -> new TerminalFont(previous.configured(),
+                atSize(previous.configured(), Math.clamp(previous.effective().size() + steps, 8, 32))));
+    }
+
+    void resetFontSize() {
+        font.updateAndGet(previous -> {
+            FontProfile configured = previous.configured();
+            if (defaultFontSize != null) configured = atSize(configured, defaultFontSize.getAsDouble());
+            return new TerminalFont(configured, configured);
+        });
+    }
+
+    private static FontProfile atSize(FontProfile profile, double size) {
+        return profile.size() == size ? profile : new FontProfile(profile.family(), size,
+                profile.ligaturesEnabled(), profile.lineSpacing(), profile.chineseFamily());
+    }
+
+    private record TerminalFont(FontProfile configured, FontProfile effective) {}
 
     public void updateColorScheme(TerminalColorScheme updatedColorScheme) {
         colorScheme.set(updatedColorScheme);
@@ -196,17 +235,31 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     }
 
     public TextStyle defaultTextStyle() {
-        return new TextStyle(toTerminalColor(colorScheme.get().foreground()), toTerminalColor(colorScheme.get().background()));
+        return new TextStyle(defaultForeground, defaultBackground);
     }
 
     @Override
     public com.jediterm.terminal.TerminalColor getDefaultBackground() {
-        return toTerminalColor(colorScheme.get().background());
+        return defaultBackground;
     }
 
     @Override
     public com.jediterm.terminal.TerminalColor getDefaultForeground() {
-        return toTerminalColor(colorScheme.get().foreground());
+        return defaultForeground;
+    }
+
+    /** Keep default colors live in existing screen/history cells; explicit remote RGB stays literal. */
+    private static final class ThemeColor extends TerminalColor {
+        ThemeColor(java.util.function.Supplier<Color> color) {
+            super(() -> {
+                Color value = color.get();
+                return new com.jediterm.core.Color(value.getRed(), value.getGreen(), value.getBlue());
+            });
+        }
+        // JediTerm's supplier constructor ignores the supplier in equals/hashCode. Distinguish
+        // foreground from background so style merging and inverse text retain their semantics.
+        @Override public boolean equals(Object other) { return this == other; }
+        @Override public int hashCode() { return System.identityHashCode(this); }
     }
 
     @Override
@@ -216,22 +269,33 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
 
     @Override
     public Font getTerminalFont() {
-        FontProfile profile = fontProfile.get();
+        FontProfile profile = font.get().effective();
         return new Font(profile.family(), Font.PLAIN, Math.max(1, (int) Math.round(profile.size())));
     }
 
     public Font getTerminalFontFor(int codePoint, int style) {
-        return TerminalFontResolver.resolve(fontProfile.get(), codePoint, style);
+        var key = new FallbackFontKey(font.get().effective(), codePoint, style);
+        synchronized (fallbackFonts) {
+            return fallbackFonts.computeIfAbsent(key,
+                    value -> TerminalFontResolver.resolve(value.profile(), value.codePoint(), value.style()));
+        }
     }
+
+    private record FallbackFontKey(FontProfile profile, int codePoint, int style) {}
+    private final java.util.Map<FallbackFontKey, Font> fallbackFonts = new java.util.LinkedHashMap<>(64, .75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<FallbackFontKey, Font> eldest) {
+            return size() > 512;
+        }
+    };
 
     @Override
     public float getTerminalFontSize() {
-        return (float) fontProfile.get().size();
+        return (float) font.get().effective().size();
     }
 
     @Override
     public float getLineSpacing() {
-        return (float) fontProfile.get().lineSpacing();
+        return (float) font.get().effective().lineSpacing();
     }
 
     @Override

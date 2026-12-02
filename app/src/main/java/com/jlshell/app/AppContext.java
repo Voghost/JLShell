@@ -4,11 +4,8 @@ import java.util.Locale;
 import java.util.List;
 import java.util.ServiceLoader;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-import com.jlshell.core.config.CoreExecutorProperties;
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.core.service.FontProfileService;
 import com.jlshell.core.service.SessionManager;
@@ -17,7 +14,6 @@ import com.jlshell.core.service.impl.DefaultSessionManager;
 import com.jlshell.core.service.impl.InMemorySessionRegistry;
 import com.jlshell.core.service.impl.PersistentFontProfileService;
 import com.jlshell.core.shortcut.ShortcutRegistry;
-import com.jlshell.core.support.NamedThreadFactory;
 import com.jlshell.app.api.CoreProgramSessionService;
 import com.jlshell.app.api.HostAccountSessionService;
 import com.jlshell.data.config.CredentialEncryptionProperties;
@@ -81,6 +77,7 @@ public class AppContext implements AutoCloseable {
     private final MemoryReclaimService memoryReclaimService;
     private final AccountService accountService;
     private final com.jlshell.ui.service.HostPluginFonts pluginFonts;
+    private final com.jlshell.app.api.DefaultProgramWorkspaceService workspaceService;
 
     public AppContext() { this(null); }
 
@@ -107,15 +104,10 @@ public class AppContext implements AutoCloseable {
             // 3. Core services
             AppSettingsService appSettingsService = new JdbiAppSettingsService(jdbi);
 
-            CoreExecutorProperties executorProperties = new CoreExecutorProperties();
-            executor = new ThreadPoolExecutor(
-                    executorProperties.getCorePoolSize(),
-                    executorProperties.getMaxPoolSize(),
-                    executorProperties.getKeepAlive().toMillis(), TimeUnit.MILLISECONDS,
-                    new LinkedBlockingQueue<>(executorProperties.getQueueCapacity()),
-                    new NamedThreadFactory("jlshell-ssh"),
-                    new ThreadPoolExecutor.CallerRunsPolicy()
-            );
+            // Blocking SSH, SFTP and persistence tasks use one virtual thread per operation.
+            // Saturation must never run network work on the caller's Swing EDT.
+            executor = java.util.concurrent.Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("jlshell-io-", 0).factory());
 
             SessionRegistry sessionRegistry = new InMemorySessionRegistry();
             FontProfileService fontProfileService = new PersistentFontProfileService(appSettingsService);
@@ -148,7 +140,7 @@ public class AppContext implements AutoCloseable {
             var sshTiming = timing.step("ssh-sftp-services");
             // 5. SSH / SFTP
             SshjConnectionManager connectionManager = new SshjConnectionManager(
-                    executor, new EphemeralTrustHostKeyVerifier(), new HostKeyConfirmationService(i18nService, themeService));
+                    executor, new EphemeralTrustHostKeyVerifier(), new HostKeyConfirmationService(i18nService));
             SessionManager sessionManager = new DefaultSessionManager(connectionManager, sessionRegistry);
             SftpService sftpService = new SshjSftpService(executor);
 
@@ -156,6 +148,7 @@ public class AppContext implements AutoCloseable {
             var rpcTiming = timing.step("plugin-host-and-rpc-services");
             // 6. Plugins — 延迟到首次 getAvailablePlugins()/activatePlugin() 才扫描 JAR
             String hostVersion = com.jlshell.ui.dialog.PreferencesDialog.getVersion();
+            com.jlshell.plugin.loader.HostExtensionRegistry.applicationVersion(hostVersion);
             com.jlshell.plugin.loader.PluginEnablementService pluginEnablementService =
                     new com.jlshell.plugin.loader.PluginEnablementService(appSettingsService);
             PluginManager pluginManager = new PluginManager(
@@ -198,11 +191,14 @@ public class AppContext implements AutoCloseable {
                     fontProfileService, executor, i18nService::get, BundledFontLoader::ensureAwtRegistered,
                     shortcutRegistry);
 
+            terminalViewFactory.setHighlights(themeService.terminalHighlights());
+
             ConnectionProfileService connectionProfileService = new ConnectionProfileService(
                     jdbi, credentialCipher, appSettingsService, vaultService);
             LocalShellLauncher localShellLauncher = new LocalShellLauncher(
                     fontProfileService, executor, i18nService, BundledFontLoader::ensureAwtRegistered,
                     shortcutRegistry);
+            localShellLauncher.setHighlights(themeService.terminalHighlights());
             memoryReclaimService = new MemoryReclaimService();
             UpdateService updateService = new UpdateService(appSettingsService, executor);
             this.accountService = new AccountService(appSettingsService,
@@ -214,7 +210,18 @@ public class AppContext implements AutoCloseable {
             ProgramApiRegistry programApiRegistry = new DefaultProgramApiRegistry();
             ProgramSessionService programSessionService = new CoreProgramSessionService(
                     connectionProfileService::toConnectionRequest, sessionManager, executor);
+            java.util.function.Function<String,com.jlshell.plugin.api.capability.FileExplorer> fileAccess = id -> {
+                var session = sessionManager.getSession(new com.jlshell.core.model.SessionId(java.util.UUID.fromString(id)));
+                if (session.isPresent()) return new com.jlshell.plugin.loader.SshSessionContextAdapter(session.get(),sftpService).fileExplorer();
+                if (!com.jlshell.plugin.loader.HostExtensionRegistry.localSession(id)) throw new IllegalArgumentException("Session not found");
+                return new com.jlshell.app.api.LocalAgentFiles(executor);
+            };
+            workspaceService=new com.jlshell.app.api.DefaultProgramWorkspaceService(connectionProfileService,sessionManager,executor,fileAccess,new com.jlshell.app.api.SqliteWorkspaceJobStore(jdbi));
+            com.jlshell.plugin.loader.HostExtensionRegistry.workspace(workspaceService);
             ProgramApiContext programApiContext = new ProgramApiContext() {
+                @Override public com.jlshell.program.api.ProgramWorkspaceService workspace() { return workspaceService; }
+                private final com.jlshell.program.api.ProgramWorkbenchService workbench = new com.jlshell.app.api.DefaultProgramWorkbenchService(fileAccess,workspaceService);
+                @Override public com.jlshell.program.api.ProgramWorkbenchService workbench() { return workbench; }
                 @Override public ProgramApiRegistry registry() { return programApiRegistry; }
                 @Override public ProgramSessionService sessions() { return programSessionService; }
                 @Override public String apiToken() { return externalApiToken; }
@@ -309,8 +316,7 @@ public class AppContext implements AutoCloseable {
 
     private static void prepareSwingTheme(ThemeService themes, AppSettingsService settings,
                                           com.jlshell.core.support.PerformanceTrace timing) {
-        if ("javafx".equalsIgnoreCase(System.getProperty("jlshell.ui.renderer", "swing"))) return;
-        // 主题偏好已就绪：EDT 初始化 LAF，同时 FX 继续装配服务与插件。
+        // 主题偏好已就绪：EDT 初始化 LAF，同时启动线程继续装配服务与插件。
         // 不等待 EDT；窗口创建时 install() 会确认实际配置，并在预加载失败时重试。
         var theme = themes.currentTheme();
         String accent = themes.accentColor().color(), family = settings.get("ui.font.family", null);
@@ -335,6 +341,7 @@ public class AppContext implements AutoCloseable {
         if (apiServer != null) apiServer.stop();
         programApiProviders.forEach(ProgramApiProvider::deactivate);
         if (programPluginManager != null) programPluginManager.deactivateAll();
+        workspaceService.close();
         pluginFonts.close();
         if (accountService != null) accountService.shutdown();
         if (memoryReclaimService != null) memoryReclaimService.close();

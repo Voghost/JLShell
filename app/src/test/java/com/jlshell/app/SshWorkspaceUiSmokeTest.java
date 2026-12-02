@@ -11,15 +11,10 @@ import com.jlshell.terminal.support.*;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.service.ConnectionProfileService;
 import com.jlshell.ui.service.I18nService;
-import com.jlshell.ui.support.FxThread;
+import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.swing.*;
 import com.jlshell.ui.theme.*;
 import com.jlshell.ui.view.SessionWorkspaceTab;
-import javafx.application.Platform;
-import javafx.beans.property.SimpleStringProperty;
-import javafx.scene.control.Button;
-import javafx.scene.control.Tab;
-import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -44,10 +39,6 @@ class SshWorkspaceUiSmokeTest {
     @org.junit.jupiter.api.io.TempDir java.nio.file.Path filesHome;
     @BeforeAll
     static void toolkit() throws Exception {
-        var ready = new CompletableFuture<Void>();
-        try { Platform.startup(() -> { Platform.setImplicitExit(false); ready.complete(null); }); }
-        catch (IllegalStateException running) { Platform.runLater(() -> ready.complete(null)); }
-        ready.get(10, TimeUnit.SECONDS);
     }
 
     private static java.awt.Component named(java.awt.Component component, String name) {
@@ -91,7 +82,7 @@ class SshWorkspaceUiSmokeTest {
         when(fonts.listAvailableProfiles()).thenReturn(List.of(font));
         var registry = mock(ColorSchemeRegistry.class);
         when(registry.findByName(anyString())).thenReturn(Optional.empty());
-        ThemeService theme = FxThread.supplyAsync(() -> new ThemeService(settings, registry, executor)).get(10, TimeUnit.SECONDS);
+        ThemeService theme = UiThread.supplyAsync(() -> new ThemeService(settings, registry, executor)).get(10, TimeUnit.SECONDS);
         var session = mock(SshSession.class);
         SessionId sessionId = SessionId.randomId();
         when(session.sessionId()).thenReturn(sessionId);
@@ -107,14 +98,16 @@ class SshWorkspaceUiSmokeTest {
             String output = summary ? "JL_OS\tDebian GNU/Linux 13\nJL_HOST\tsrv-fixture\nJL_KERNEL\tLinux 6.12\n"
                     + "JL_CPU\t10000\t5000\t1.84\t8\nJL_MEM\t13529146982\t3221225472\n"
                     + "JL_DISK\t121332826112\t25769803776\t23\nJL_NET\teth0\t192.0.2.1\t1000000\t500000\n"
-                    + "JL_TIME\t1791968400\tCST\t+0800\n" : "CPU(s): 8\nModel name: Fixture CPU\n---PROCESSES---\n42 root 12.5 3.1 1024 /usr/bin/java fixture\n";
+                    + "JL_TIME\t1791968400\tCST\t+0800\n" : "Load average: 0.42 0.53 0.61\nCPU(s): 8\nModel name: Fixture CPU\n---PROCESSES---\n42 root 12.5 3.1 1024 /usr/bin/java fixture\n";
             return CompletableFuture.completedFuture(new CommandResult(request.command(), 0, output, "", Duration.ZERO));
         });
         var widget = SwingExecutors.supplyOnEdtAsync(() -> JlshellJediTermWidget.create(120, 40,
                 new JlshellSettingsProvider(font, TerminalColorScheme.dark()), key -> key)).get(10, TimeUnit.SECONDS);
         var handle = mock(TerminalViewHandle.class);
+        when(handle.encodingName()).thenReturn("UTF-8");
         when(handle.component()).thenReturn(widget);
-        when(handle.cwdProperty()).thenReturn(new SimpleStringProperty(""));
+        when(handle.currentDirectory()).thenReturn("");
+        when(handle.onDirectoryChanged(any())).thenReturn(com.jlshell.plugin.api.lifecycle.Registration.noop());
         when(handle.closeAsync()).thenReturn(CompletableFuture.completedFuture(null));
         var factory = mock(TerminalViewFactory.class);
         when(factory.createTerminalView(eq(session), any())).thenReturn(CompletableFuture.completedFuture(handle));
@@ -131,9 +124,9 @@ class SshWorkspaceUiSmokeTest {
         var descriptor = new com.jlshell.plugin.loader.PluginDescriptor("fixture", "Monitor", "1", "Fixture", "", true,
                 null, null, null, null, pluginInstance);
         when(plugins.getAvailablePlugins()).thenReturn(List.of(descriptor));
-        when(plugins.catalogRevisionProperty()).thenReturn(new javafx.beans.property.SimpleLongProperty());
-        when(plugins.themeNameProperty()).thenReturn(new SimpleStringProperty("Dark"));
-        when(plugins.localeProperty()).thenReturn(new javafx.beans.property.SimpleObjectProperty<>(Locale.SIMPLIFIED_CHINESE));
+        when(plugins.catalogRevisionProperty()).thenReturn(com.jlshell.plugin.api.ui.ObservableValue.constant(0L));
+        when(plugins.themeNameProperty()).thenReturn(new com.jlshell.core.support.MutableValue<>("Dark"));
+        when(plugins.localeProperty()).thenReturn(new com.jlshell.core.support.MutableValue<>(Locale.SIMPLIFIED_CHINESE));
         when(plugins.registryForSession(anyString())).thenReturn(new com.jlshell.plugin.loader.CapabilityRegistryImpl());
         AtomicInteger nativeCloses = new AtomicInteger();
         doAnswer(call -> {
@@ -141,14 +134,14 @@ class SshWorkspaceUiSmokeTest {
             assertTrue(pluginContext.supportsSwingViews());
             pluginContext.openSwingTab("系统监控", () -> new NativePluginFixture(nativeCloses));
             return null;
-        }).when(plugins).activatePlugin(anyString(), any());
+        }).when(plugins).activatePlugin(anyString(), any(), any());
         SftpService filesService = mock(SftpService.class);
         when(filesService.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
                 new com.jlshell.sftp.model.RemoteDirectoryListing("/home/fixture", List.of())));
-        SessionWorkspaceTab source = FxThread.supplyAsync(() -> new SessionWorkspaceTab(profile, "fixture", session,
+        SessionWorkspaceTab source = UiThread.supplyAsync(() -> new SessionWorkspaceTab(profile, "fixture", session,
                 sessions, mock(ConnectionProfileService.class), factory, fonts, settings, filesService,
                 i18n, theme, plugins, null, null, null, null, null, () -> {})).get(10, TimeUnit.SECONDS);
-        var nativeView = FxThread.supplyAsync(() -> SwingSessionView.create(source, theme, i18n))
+        var nativeView = UiThread.supplyAsync(() -> SwingSessionView.create(source, theme, i18n))
                 .get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
         SwingWorkbench workbench = SwingExecutors.supplyOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
@@ -167,8 +160,8 @@ class SshWorkspaceUiSmokeTest {
             return view;
         }).get(10, TimeUnit.SECONDS);
         try {
-            FxThread.supplyAsync(source::initialize).get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(source::initialize).get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> {
                 workbench.frame().validate();
                 widget.getTerminal().writeCharacters("SSH TERMINAL VISIBLE");
@@ -182,23 +175,24 @@ class SshWorkspaceUiSmokeTest {
                 assertTrue(SwingUtilities.isDescendingFrom(widget, nativeView));
                 assertFalse(SwingUtilities.isDescendingFrom(widget, nativeView.toolWindow()));
                 assertNotNull(named(nativeView.toolWindow(), "monitor.native"));
-                assertTrue(NativeSettingsProbe.all(nativeView.toolWindow(), javafx.embed.swing.JFXPanel.class).isEmpty(),
-                        "Builtin server monitoring must be entirely Swing");
+                NativeSettingsProbe.assertNative(nativeView.toolWindow());
                 workbench.toggleToolWindow();
                 assertTrue(widget.isShowing());
                 workbench.toggleToolWindow();
                 assertTrue(widget.isShowing());
             }).get(10, TimeUnit.SECONDS);
             for (int i = 0; i < 100; i++) {
-                boolean ready = SwingExecutors.supplyOnEdtAsync(() -> ((javax.swing.JLabel) named(nativeView.toolWindow(), "monitor.host")).getText().contains("srv-fixture")).get(10, TimeUnit.SECONDS);
+                boolean ready = SwingExecutors.supplyOnEdtAsync(() -> ((javax.swing.JLabel) named(workbench.frame(), "monitor.host")).getText().contains("srv-fixture")).get(10, TimeUnit.SECONDS);
                 if (ready) break;
                 Thread.sleep(50);
             }
             int defaultDivider = SwingExecutors.supplyOnEdtAsync(() -> {
-                var label = named(workbench.frame(), "monitor.connectionLabel");
-                assertInstanceOf(javax.swing.JLabel.class, label);
-                assertEquals("SSH UI fixture", ((javax.swing.JLabel) label).getText());
-                assertInstanceOf(javax.swing.border.EmptyBorder.class, ((javax.swing.JLabel) label).getBorder());
+                var monitorTitle = (javax.swing.JLabel) named(workbench.frame(), "workspace.bottomLeftToolTitle");
+                var host = named(workbench.frame(), "monitor.host");
+                assertTrue(monitorTitle.getToolTipText().contains("SSH UI fixture"));
+                var hostCenter = SwingUtilities.convertPoint(host, 0, host.getHeight() / 2, monitorTitle);
+                assertTrue(Math.abs(hostCenter.y - monitorTitle.getHeight() / 2) <= 3,
+                        "The monitor summary should be on the same row as the dock title");
                 var split = (javax.swing.JSplitPane) named(workbench.frame(), "workspace.verticalSplit");
                 assertTrue(split.getBottomComponent().getHeight() <= 180, "Monitor must default to a compact dock");
                 snapshot(workbench, "../ui/target/review/server-monitor-workspace-default.png");
@@ -224,29 +218,36 @@ class SshWorkspaceUiSmokeTest {
                 workbench.frame().validate();
             }).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> {
-                assertTrue(((javax.swing.JLabel) named(nativeView.toolWindow(), "monitor.host")).getText().contains("srv-fixture"));
+                assertTrue(((javax.swing.JLabel) named(workbench.frame(), "monitor.host")).getText().contains("srv-fixture"));
                 ((javax.swing.JButton) named(nativeView.toolWindow(), "monitor.cpu")).doClick();
             }).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            for (int attempt = 0; attempt < 100; attempt++) {
+                boolean ready = SwingExecutors.supplyOnEdtAsync(() -> java.util.Arrays.stream(workbench.frame().getOwnedWindows())
+                        .anyMatch(window -> window.isShowing() && named(window, "monitor.processes") != null)).get(10, TimeUnit.SECONDS);
+                if (ready) break;
+                Thread.sleep(25);
+            }
             SwingExecutors.runOnEdtAsync(() -> {
                 assertTrue(detailRequests.get() > 0, "Native detail actions must reuse SSH detail commands");
-                var path = javax.swing.MenuSelectionManager.defaultManager().getSelectedPath();
-                var popup = java.util.Arrays.stream(path).map(javax.swing.MenuElement::getComponent)
-                        .filter(c -> "monitor.details".equals(c.getName())).findFirst().orElseThrow();
+                var popup = java.util.Arrays.stream(workbench.frame().getOwnedWindows()).filter(java.awt.Window::isShowing)
+                        .map(window -> named(window, "monitor.details")).filter(java.util.Objects::nonNull).findFirst().orElseThrow();
                 var table = (javax.swing.JTable) named(popup, "monitor.processes");
                 assertEquals(1, table.getRowCount());
                 assertEquals("42", table.getValueAt(0, 0));
+                assertEquals("1 MB", table.getValueAt(0, 4));
                 assertEquals("/usr/bin/java fixture", table.getValueAt(0, 5));
-                var image = new java.awt.image.BufferedImage(popup.getWidth()*2, popup.getHeight()*2, java.awt.image.BufferedImage.TYPE_INT_RGB);
-                var graphics = image.createGraphics(); graphics.scale(2,2); popup.printAll(graphics); graphics.dispose();
+                var surface = ((javax.swing.RootPaneContainer) SwingUtilities.getWindowAncestor(popup)).getContentPane();
+                var image = new java.awt.image.BufferedImage(surface.getWidth()*2, surface.getHeight()*2, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                var graphics = image.createGraphics(); graphics.scale(2,2); surface.printAll(graphics); graphics.dispose();
                 try { javax.imageio.ImageIO.write(image,"png",java.nio.file.Path.of("../ui/target/review/server-monitor-cpu-details.png").toFile()); }
                 catch(java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
-                javax.swing.MenuSelectionManager.defaultManager().clearSelectedPath();
+                ((javax.swing.JButton) named(popup, "monitor.closeDetails")).doClick();
+                assertFalse(popup.isShowing());
             }).get(10, TimeUnit.SECONDS);
             String previousHome = System.getProperty("user.home");
             try {
                 System.setProperty("user.home", filesHome.toString());
-                FxThread.supplyAsync(() -> { source.getInnerTabPane().getSelectionModel().select(1); return null; }).get(10, TimeUnit.SECONDS);
+                UiThread.supplyAsync(() -> { source.getInnerTabPane().select(source.getInnerTabPane().pages().get(1)); return null; }).get(10, TimeUnit.SECONDS);
                 SwingExecutors.runOnEdtAsync(() -> {
                     var files = named(workbench.frame(), "sftp.browser");
                     assertNotNull(files, "File rail must open the native browser");
@@ -255,7 +256,7 @@ class SshWorkspaceUiSmokeTest {
                     assertNotNull(rightSplit.getRightComponent(), "Opening files must mount the resizable right pane");
                     assertEquals(4, rightSplit.getDividerSize());
                     assertTrue(rightSplit.isEnabled());
-                    assertTrue(NativeSettingsProbe.all(files, javafx.embed.swing.JFXPanel.class).isEmpty());
+                    NativeSettingsProbe.assertNative(files);
                     assertTrue(widget.isShowing());
                     workbench.frame().validate();
                 }).get(10, TimeUnit.SECONDS);
@@ -274,32 +275,41 @@ class SshWorkspaceUiSmokeTest {
                     snapshot(workbench, "../ui/target/review/sftp-workspace-dark.png");
                 }).get(10, TimeUnit.SECONDS);
             } finally { System.setProperty("user.home", previousHome); }
-            FxThread.supplyAsync(() -> { source.getInnerTabPane().getSelectionModel().select(2); return null; }).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> { source.getInnerTabPane().select(source.getInnerTabPane().pages().get(2)); return null; }).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> workbench.frame().validate()).get(10, TimeUnit.SECONDS);
+            int pluginDockWidth = SwingExecutors.supplyOnEdtAsync(() ->
+                    named(workbench.frame(), "right.toolWindow").getWidth()).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> {
                 var list = named(workbench.frame(), "session.plugins"); assertNotNull(list);
-                assertTrue(NativeSettingsProbe.all(list, javafx.embed.swing.JFXPanel.class).isEmpty());
+                NativeSettingsProbe.assertNative(list);
                 var card = named(list, "plugin.session:fixture");
                 assertTrue(card.getWidth() <= list.getWidth()); assertTrue(card.getHeight() >= 130);
                 snapshot(workbench, "../ui/target/review/plugins-sidebar-dark.png");
                 ((javax.swing.JToggleButton)named(list, "plugin-pin-session:fixture")).doClick();
             }).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
             verify(settings).set("ui.pluginSidebar.pinned.session:fixture", "true");
             SwingExecutors.runOnEdtAsync(() -> {
-                var shortcut = named(workbench.frame(), "plugin-shortcut-session:fixture");
+                var shortcut = named(workbench.frame(), "workspace.stripe.plugin:session:fixture");
                 assertNotNull(shortcut,"Pinning a plugin must add its own rail icon before it is opened");
-                assertEquals("系统监控",((javax.swing.JToggleButton)shortcut).getToolTipText());
-                assertTrue(named(workbench.frame(),"right.toolWindow").getWidth()<=330);
+                assertEquals("系统监控",((javax.swing.AbstractButton)shortcut).getToolTipText());
+                assertEquals(pluginDockWidth, named(workbench.frame(), "right.toolWindow").getWidth(),
+                        "Pinning must preserve the current dock width");
                 snapshot(workbench);
                 ((javax.swing.AbstractButton)shortcut).doClick();
             }).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
+            for (int attempt = 0; attempt < 100; attempt++) {
+                boolean attached = SwingExecutors.supplyOnEdtAsync(() ->
+                        named(workbench.frame(), "fixture.native.plugin") != null).get(10, TimeUnit.SECONDS);
+                if (attached) break;
+                Thread.sleep(25);
+            }
             SwingExecutors.runOnEdtAsync(() -> {
                 var page = named(workbench.frame(), "fixture.native.plugin"); assertNotNull(page);
-                assertTrue(NativeSettingsProbe.all(page, javafx.embed.swing.JFXPanel.class).isEmpty());
-                ((javax.swing.AbstractButton) named(workbench.frame(), "plugin-shortcut-session:fixture")).doClick();
+                NativeSettingsProbe.assertNative(page);
+                ((javax.swing.AbstractButton) named(workbench.frame(), "workspace.stripe.plugin:session:fixture")).doClick();
                 var rightSplit = (javax.swing.JSplitPane) named(workbench.frame(), "workspace.rightSplit");
                 assertNull(rightSplit.getRightComponent(), "Closing the active tool must remove its splitter pane");
                 assertEquals(0, rightSplit.getDividerSize());
@@ -307,53 +317,74 @@ class SshWorkspaceUiSmokeTest {
                 workbench.frame().setSize(1140, 800);
                 workbench.frame().validate();
             }).get(10, TimeUnit.SECONDS);
-            assertTrue(FxThread.supplyAsync(() -> source.getInnerTabPane().getTabs().stream()
+            assertTrue(UiThread.supplyAsync(() -> source.getInnerTabPane().pages().stream()
                     .anyMatch(tab -> "session:fixture".equals(tab.getProperties().get("pluginId")))).get(10, TimeUnit.SECONDS));
             SwingExecutors.runOnEdtAsync(() -> {
                 var rightSplit = (javax.swing.JSplitPane) named(workbench.frame(), "workspace.rightSplit");
                 assertNull(rightSplit.getRightComponent(), "Resizing while tools are closed must not restore an empty sidebar");
                 assertEquals(0, rightSplit.getDividerSize());
             }).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> { source.getInnerTabPane().getSelectionModel().select(2); return null; }).get(10,TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> { source.getInnerTabPane().select(source.getInnerTabPane().pages().get(2)); return null; }).get(10,TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> ((javax.swing.JToggleButton)named(workbench.frame(), "plugin-pin-session:fixture")).doClick()).get(10,TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> null).get(10,TimeUnit.SECONDS);
-            SwingExecutors.runOnEdtAsync(() -> assertNull(named(workbench.frame(),"plugin-shortcut-session:fixture"))).get(10,TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> null).get(10,TimeUnit.SECONDS);
+            verify(settings).set("ui.pluginSidebar.pinned.session:fixture", "false");
+            assertTrue(UiThread.supplyAsync(() -> {
+                return source.pinnedShortcuts().get().isEmpty();
+            }).get(10, TimeUnit.SECONDS));
+            SwingExecutors.runOnEdtAsync(() -> {
+                var frame = workbench.frame();
+                var stripe = (javax.swing.JButton) named(frame, "workspace.stripe.plugin:session:fixture");
+                assertNotNull(stripe, "An opened plugin remains a tool even after its pinned shortcut is removed");
+                var tab = source.getInnerTabPane().pages().stream()
+                        .filter(page -> "session:fixture".equals(page.getProperties().get("pluginId"))).findFirst().orElseThrow();
+                var icon = tab.getProperties().get(com.jlshell.ui.view.PluginsTabView.TOOL_ICON);
+                assertNotNull(icon);
+                assertSame(icon, stripe.getIcon());
+                stripe.doClick();
+                frame.validate();
+                assertSame(icon, ((javax.swing.JLabel) named(frame, "workspace.rightToolTitle")).getIcon());
+                var close = (javax.swing.JButton) named(frame, "workspace.closeTool.RIGHT");
+                var minimize = named(frame, "workspace.hideRightTool");
+                assertTrue(close.isShowing());
+                assertSame(minimize.getParent(), close.getParent());
+                assertTrue(close.getX() > minimize.getX());
+                assertNull(named(frame, "plugin.page.close"));
+                close.doClick();
+                assertFalse(source.getInnerTabPane().pages().contains(tab));
+            }).get(10, TimeUnit.SECONDS);
+            SwingExecutors.runOnEdtAsync(() -> {
+                assertNull(named(workbench.frame(), "workspace.stripe.plugin:session:fixture"));
+                assertEquals(1, nativeCloses.get());
+            }).get(10, TimeUnit.SECONDS);
             AtomicInteger clicks = new AtomicInteger();
-            Tab plugin = FxThread.supplyAsync(() -> {
-                Button button = new Button("原插件动作");
-                button.setOnAction(event -> clicks.incrementAndGet());
-                VBox content = new VBox(button);
-                content.setStyle("-fx-padding: 19px;");
-                Tab tab = new Tab("插件页面", content);
-                source.getInnerTabPane().getTabs().add(tab);
-                source.getInnerTabPane().getSelectionModel().select(tab);
+            var plugin = SwingExecutors.supplyOnEdtAsync(() -> {
+                var button = new javax.swing.JButton("原插件动作"); button.setName("native-fixture-action");
+                button.addActionListener(event -> clicks.incrementAndGet());
+                var content = new javax.swing.JPanel(); content.add(button);
+                var tab = new com.jlshell.ui.model.WorkspacePage("插件页面");
+                tab.setContent(() -> content); tab.getProperties().put("pluginId", "session:native-fixture");
+                source.getInnerTabPane().add(tab); source.getInnerTabPane().select(tab);
                 return tab;
             }).get(10, TimeUnit.SECONDS);
+            for (int attempt = 0; attempt < 100; attempt++) {
+                boolean attached = SwingExecutors.supplyOnEdtAsync(() -> named(workbench.frame(), "native-fixture-action") != null).get(10, TimeUnit.SECONDS);
+                if (attached) break;
+                Thread.sleep(25);
+            }
             SwingExecutors.runOnEdtAsync(() -> {
                 assertTrue(widget.isShowing());
                 assertTrue(widget.getTerminalTextBuffer().getScreenLines().contains("SSH TERMINAL VISIBLE"));
-                assertSame(workbench.frame(), SwingUtilities.getWindowAncestor(nativeView.toolWindow()));
-            }).get(10, TimeUnit.SECONDS);
-            SwingExecutors.runOnEdtAsync(() -> {
-                assertEquals(1, NativeSettingsProbe.all(workbench.frame(), javafx.embed.swing.JFXPanel.class).size(),
-                        "Legacy plugins must retain their original JavaFX controls");
-            }).get(10, TimeUnit.SECONDS);
-            FxThread.supplyAsync(() -> {
-                assertNotNull(plugin.getContent().getScene(), "Legacy plugin pages must attach an FX Scene");
-                assertEquals("-fx-padding: 19px;", plugin.getContent().getStyle());
-                ((Button) ((VBox) plugin.getContent()).getChildren().getFirst()).fire();
-
-                source.getInnerTabPane().getSelectionModel().select(0);
-                source.getInnerTabPane().getTabs().remove(plugin);
-                return null;
+                ((javax.swing.JButton) named(workbench.frame(), "native-fixture-action")).doClick();
+                source.getInnerTabPane().select(source.getInnerTabPane().pages().get(0));
+                source.getInnerTabPane().remove(plugin);
             }).get(10, TimeUnit.SECONDS);
             assertEquals(1, clicks.get());
             SwingExecutors.runOnEdtAsync(() -> {
                 assertTrue(widget.isShowing()); nativeView.close(); nativeView.close();
-                assertEquals(1,nativeCloses.get(),"Closing the session must release the native plugin once");
+                assertEquals(1,nativeCloses.get(),"Closing the session must not release an already closed native plugin again");
             }).get(10, TimeUnit.SECONDS);
         } finally {
-            FxThread.supplyAsync(source::closeWorkspace).get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(source::closeWorkspace).get(10, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
             SwingExecutors.runOnEdtAsync(() -> { workbench.close(); widget.close(); }).get(10, TimeUnit.SECONDS);
             executor.shutdownNow();
 

@@ -4,10 +4,31 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.SystemInfo;
 import javax.swing.*;
 import java.awt.*;
+import java.util.function.Consumer;
 
 /** 参考 IDEA DialogHeader：主题化标题区域，保留系统窗口操作与拖动。 */
 final class SwingDialogChrome {
+    private static final String PREVIEW_STYLE = "jlshell.filePreview.dialogStyle";
     private SwingDialogChrome() {}
+
+    static void configurePreview(JDialog dialog) {
+        // Preview providers can pass their own child dialogs through the same host chrome.
+        dialog.getRootPane().putClientProperty(PREVIEW_STYLE, (Consumer<JDialog>) SwingDialogChrome::configurePreview);
+        configure(dialog);
+        IdeaFormStyle.applyTree(dialog.getContentPane());
+    }
+
+    static void refreshPreviews() {
+        for (Window window : Window.getWindows()) {
+            if (window instanceof JDialog dialog && dialog.isDisplayable()
+                    && dialog.getRootPane().getClientProperty(PREVIEW_STYLE) != null) {
+                SwingTheme.update(dialog);
+                IdeaFormStyle.applyTree(dialog.getContentPane());
+                dialog.revalidate();
+                dialog.repaint();
+            }
+        }
+    }
 
     static JPanel configure(JDialog dialog) {
         JRootPane pane = dialog.getRootPane();
