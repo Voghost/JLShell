@@ -4,6 +4,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.HeadlessException;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Window;
@@ -611,7 +612,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
                     if (action == null || action.isHidden()) return;
                     String raw = action.getName();
                     actions.add(new PopupAction(ACTION_KEY_MAP.containsKey(raw) ? i18n.apply(ACTION_KEY_MAP.get(raw)) : raw,
-                            shortcutText(action), action.isEnabled(null), false, () -> action.actionPerformed(null)));
+                            shortcutText(action), isActionEnabled(action), false, () -> action.actionPerformed(null)));
                 }
                 public void addSeparator() { actions.add(new PopupAction("", "", false, true, null)); }
             });
@@ -685,7 +686,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
                         ? i18n.apply(ACTION_KEY_MAP.get(rawName))
                         : rawName;
                 String shortcut = shortcutText(action);
-                boolean enabled = action.isEnabled(null);
+                boolean enabled = isActionEnabled(action);
 
                 // 自绘菜单项：JPanel 整行绘制 hover 背景 + 左右边框线，
                 // JLabel 只负责文字渲染。完全绕开 LAF 颜色覆盖。
@@ -769,6 +770,15 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         });
 
         return menu;
+    }
+
+    private static boolean isActionEnabled(TerminalAction action) {
+        try {
+            return action.isEnabled(null);
+        } catch (HeadlessException ignored) {
+            // Copy/paste availability can query the system clipboard. Keep popup rendering safe in headless tests.
+            return false;
+        }
     }
 
     private static String shortcutText(TerminalAction action) {
