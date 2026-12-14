@@ -2,6 +2,7 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.service.TerminalViewHandle;
 import com.jlshell.terminal.support.SwingExecutors;
+import com.jlshell.terminal.support.JlshellJediTermWidget;
 import com.jlshell.ui.theme.ThemeService;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.view.SessionWorkspaceTab;
@@ -18,6 +19,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -65,7 +67,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     SwingStatusBar.SessionInfo statusInfo() {
         String encoding = handle == null ? "" : handle.encodingName();
         String terminal = encoding;
-        if (handle != null && handle.component() instanceof com.jlshell.terminal.support.JlshellJediTermWidget widget) {
+        if (handle != null && handle.component() instanceof JlshellJediTermWidget widget) {
             var buffer = widget.getTerminalTextBuffer();
             terminal += " · " + buffer.getWidth() + " × " + buffer.getHeight();
         }
@@ -459,6 +461,11 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             javax.swing.JComponent component = viewHandle.component();
             TerminalPopupBridge.install(component, terminalSettingsLabel,
                     () -> SwingUtilities.invokeLater(terminalView::openFontSettings));
+            if (!localSession) {
+                JComponent dropTarget = component instanceof JlshellJediTermWidget widget
+                        ? widget.getTerminalPanel() : component;
+                dropTarget.setTransferHandler(new TerminalFileUpload(viewHandle));
+            }
             component.setVisible(true);
             terminal.setVisible(true);
             terminalBody.add(component, BorderLayout.CENTER);
@@ -466,6 +473,32 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             terminalBody.repaint();
             if(isShowing()) viewHandle.requestFocus();
         });
+    }
+
+    private final class TerminalFileUpload extends TransferHandler {
+        private final TerminalViewHandle dropHandle;
+
+        TerminalFileUpload(TerminalViewHandle dropHandle) {
+            this.dropHandle = dropHandle;
+        }
+
+        @Override public boolean canImport(TransferSupport support) {
+            if (closed || handle != dropHandle || filesFactory == null
+                    || files != null && !files.acceptsTerminalUpload()
+                    || !SwingSftpBrowser.supportsUpload(support)
+                    || (support.getSourceDropActions() & COPY) == 0) return false;
+            support.setDropAction(COPY);
+            return true;
+        }
+
+        @Override public boolean importData(TransferSupport support) {
+            if (!canImport(support)) return false;
+            String cwd = terminalView.cwdProperty().get();
+            return ensureFiles().uploadFromTerminal(support.getTransferable(), cwd, () -> {
+                selectToolPage(1);
+                showToolPage.accept(1);
+            });
+        }
     }
 
     public void disconnected(String reason, Runnable reconnect) {

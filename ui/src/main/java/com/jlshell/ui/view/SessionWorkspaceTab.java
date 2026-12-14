@@ -246,7 +246,7 @@ public class SessionWorkspaceTab extends WorkspacePage {
 
     public java.util.function.Supplier<com.jlshell.ui.swing.SwingSftpBrowser> prepareNativeFiles() {
         return com.jlshell.ui.swing.SwingSftpBrowser.prepare(sshSession, sftpService, i18nService,
-                connectionProfile.defaultRemotePath(), terminalWorkspaceView.cwdProperty());
+                connectionProfile.defaultRemotePath(), terminalWorkspaceView.cwdProperty(), appSettingsService);
     }
 
     /** 返回内层 TabPane（Terminal / Files / Plugins） */

@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing;
 
+import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.core.session.SshSession;
 import com.jlshell.sftp.model.*;
 import com.jlshell.sftp.service.SftpService;
@@ -33,6 +34,8 @@ import java.util.function.Supplier;
 
 /** Native Swing file tool window. All filesystem and SFTP work runs outside the EDT. */
 public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SwingSftpBrowser.class);
+    private static final String SKIP_DROP_CONFIRMATION = "sftp.skipDropConfirmation";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter PROPERTY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX").withZone(ZoneId.systemDefault());
     private final SshSession session;
@@ -44,7 +47,13 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     private final JPanel footer = new JPanel(new BorderLayout(8, 0));
     private double verticalRatio = .5, horizontalRatio = .5;
     private final JLabel message = new JLabel(" ");
-    private final JProgressBar progress = new JProgressBar(0, 1000);
+    private final JLabel transferSpeed = new JLabel();
+    private final SftpTransferProgress progress;
+    private final String remoteStart;
+    private AppSettingsService settings;
+    private boolean skipDropConfirmation;
+    private boolean preparingTransfer;
+    private CompletableFuture<Boolean> transferConfirmation;
     private final JButton cancel;
     private final List<IdeaListPopup> popups = new ArrayList<>();
     private final List<IdeaComponentPopup> directoryPopups = new ArrayList<>();
@@ -55,7 +64,9 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     private com.jlshell.plugin.api.lifecycle.Registration extensionRegistration = com.jlshell.plugin.api.lifecycle.Registration.noop();
     private volatile boolean closed;
     private boolean transferring;
-    String activeTransferDescription() { return !closed && connected && transferring ? message.getText() : null; }
+    private String transferSummary;
+    String activeTransferDescription() { return !closed && connected && transferring ? transferSummary : null; }
+    private boolean canTransfer() { return !closed && connected && !transferring && !preparingTransfer; }
 
     private volatile boolean connected = true;
     private volatile boolean cancelled;
@@ -67,8 +78,14 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     /** Construct the browser lazily on EDT and subscribe only for its visible lifetime. */
     public static Supplier<SwingSftpBrowser> prepare(SshSession session, SftpService service, I18nService i18n,
                                                     String start, ObservableValue<String> cwd) {
+        return prepare(session, service, i18n, start, cwd, null);
+    }
+
+    public static Supplier<SwingSftpBrowser> prepare(SshSession session, SftpService service, I18nService i18n,
+                                                    String start, ObservableValue<String> cwd, AppSettingsService settings) {
         return () -> {
             SwingSftpBrowser browser = new SwingSftpBrowser(session, service, i18n, start);
+            browser.settings = settings;
             var subscription = cwd.subscribe(path -> SwingUtilities.invokeLater(() -> {
                 if (!browser.closed) browser.terminalDirectory(path);
             }));
@@ -94,6 +111,8 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         super(new BorderLayout());
         this.localRoots = localRoots;
         this.session = session; this.service = service; this.i18n = i18n;
+        this.remoteStart = remoteStart == null || remoteStart.isBlank() ? "." : remoteStart;
+        progress = new SftpTransferProgress(i18n, SwingSftpBrowser::formatSize);
         setName("sftp.browser"); setMinimumSize(new Dimension(260, 260));
         local = new Browser(false); remote = new Browser(true);
         extensionRegistration = session == null
@@ -122,17 +141,23 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         message.setName("sftp.status");
         message.setFont(UIManager.getFont("Label.font").deriveFont(11f));
         message.putClientProperty("JLShell.secondaryForeground", true);
-        JPanel activity = new JPanel(new BorderLayout(5, 0)); activity.setOpaque(false);
-        progress.setPreferredSize(new Dimension(80, 5)); progress.setVisible(false);
+        JPanel activity = new JPanel(new BorderLayout(6, 0)); activity.setOpaque(false);
+        transferSpeed.setName("sftp.transferSpeed");
+        transferSpeed.setFont(message.getFont());
+        transferSpeed.putClientProperty("JLShell.secondaryForeground", true);
+        transferSpeed.setVisible(false);
+        activity.add(transferSpeed, BorderLayout.WEST);
         cancel = tool(WorkbenchIcon.Kind.CLOSE, t("sftp.cancel"), this::cancelTransfer);
         cancel.setVisible(false); activity.add(progress); activity.add(cancel, BorderLayout.EAST);
         footer.add(message); footer.add(activity, BorderLayout.EAST); add(footer, BorderLayout.SOUTH);
         local.navigate(localStart.toString());
         addHierarchyListener(event -> {
-            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing())
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) {
+                progress.close();
                 dismissPopups();
+            }
         });
-        remote.navigate(remoteStart == null || remoteStart.isBlank() ? "." : remoteStart);
+        remote.navigate(this.remoteStart);
     }
 
     JComponent bottomToolbar() { return bottomToolbar; }
@@ -190,6 +215,12 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     }
 
     private void cancelTransfer() { cancelled = true; cancel.setEnabled(false); }
+    boolean acceptsTerminalUpload() { return canTransfer(); }
+
+    boolean uploadFromTerminal(Transferable drop, String cwd, Runnable onStart) {
+        String destination = cwd == null || cwd.isBlank() ? remoteStart : cwd;
+        return acceptDrop(remote, drop, destination, onStart);
+    }
     private String t(String key) { return i18n.get(key); }
     private void terminalDirectory(String path) {
         if (closed || path == null || path.isBlank()) return;
@@ -224,13 +255,17 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
 
     private void updateFooterVisibility() {
         footer.setVisible(browserSplit.getOrientation() == JSplitPane.VERTICAL_SPLIT
-                || transferring || !message.getText().isBlank());
+                || preparingTransfer || transferring || progress.isVisible() || !message.getText().isBlank());
     }
     private void failure(Throwable error) {
         while (error.getCause() != null) error = error.getCause();
         String detail = Objects.toString(error.getMessage(), error.getClass().getSimpleName());
-        com.jlshell.plugin.loader.HostExtensionRegistry.error("SFTP",session.sessionId() == null ? null : session.sessionId().toString(),null,detail);
+        com.jlshell.plugin.loader.HostExtensionRegistry.error("SFTP",session == null || session.sessionId() == null ? null : session.sessionId().toString(),null,detail);
         status(t("sftp.error") + ": " + detail);
+    }
+    private static boolean validName(String name) {
+        return !name.isEmpty() && !name.equals(".") && !name.equals("..")
+                && name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf('\0') < 0;
     }
     private static String join(String parent, String name) { return parent.endsWith("/") ? parent + name : parent + "/" + name; }
     private static String formatSize(long bytes) {
@@ -341,7 +376,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             actions.add(homeButton);
             actions.add(upButton);
             actions.add(refreshButton);
-            transferButton = tool(new FileActionIcon(isRemote ? "download" : "upload"), t(isRemote ? "sftp.download" : "sftp.upload"), () -> transfer(this, selection(), null));
+            transferButton = tool(new FileActionIcon(isRemote ? "download" : "upload"), t(isRemote ? "sftp.download" : "sftp.upload"), () -> transfer(this, selection()));
             transferButton.setName(isRemote ? "sftp.download" : "sftp.upload");
             transferButton.setEnabled(false); actions.add(transferButton);
             table.getSelectionModel().addListSelectionListener(event -> updateTransferButton());
@@ -427,7 +462,10 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             bind(KeyEvent.VK_F2, 0, "rename", this::rename);
             bind(KeyEvent.VK_ENTER, InputEvent.ALT_DOWN_MASK, "properties", this::showSelectionProperties);
             bind(KeyEvent.VK_L, java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx(), "path", () -> showPath(true));
-            table.setDragEnabled(true); table.setDropMode(DropMode.ON); table.setTransferHandler(new FileTransfer(this));
+            FileTransfer handler = new FileTransfer(this);
+            table.setDragEnabled(true); table.setDropMode(DropMode.ON); table.setTransferHandler(handler);
+            empty.setTransferHandler(handler);
+            body.setTransferHandler(handler);
             JScrollPane scroll = new JScrollPane(table); scroll.setBorder(BorderFactory.createEmptyBorder());
             scroll.setName(getName() + ".scroll");
             empty.setBorder(BorderFactory.createEmptyBorder(20, 8, 20, 8)); empty.putClientProperty("JLShell.secondaryForeground", true);
@@ -527,7 +565,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 empty.setText(t("sftp.empty")); ((CardLayout) body.getLayout()).show(body, listing.entries.isEmpty() ? "empty" : "files");
             }));
         }
-        void updateTransferButton() { transferButton.setEnabled(connected && !transferring && selection().stream().anyMatch(entry -> !entry.directory())); }
+        void updateTransferButton() { transferButton.setEnabled(canTransfer() && selection().stream().anyMatch(entry -> !entry.directory())); }
         List<Entry> selection() { return Arrays.stream(table.getSelectedRows()).map(table::convertRowIndexToModel).mapToObj(model.rows::get).toList(); }
         void openSelection() {
             var selected = selection();
@@ -664,7 +702,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 rows.add(menuRow(t("action.refresh"), new WorkbenchIcon(WorkbenchIcon.Kind.REFRESH), null, editable, this::refresh));
             }
             rows.add(menuRow(t(isRemote ? "sftp.download" : "sftp.upload"), new FileActionIcon(isRemote ? "download" : "upload"), null,
-                    connected && !transferring && selected.stream().anyMatch(e -> !e.directory()), () -> transfer(this, selected, null)));
+                    canTransfer() && selected.stream().anyMatch(e -> !e.directory()), () -> transfer(this, selected)));
             rows.add(menuRow(t("sftp.newFolder"), new WorkbenchIcon(WorkbenchIcon.Kind.ADD), "", editable, this::mkdir));
             rows.add(menuRow(t("sftp.rename"), new WorkbenchIcon(WorkbenchIcon.Kind.EDIT), null, editable && selected.size() == 1, this::rename));
             rows.add(menuRow(t("sftp.delete"), new WorkbenchIcon(WorkbenchIcon.Kind.DELETE), null, editable && !selected.isEmpty(), this::delete));
@@ -753,7 +791,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             String value = (String) JOptionPane.showInputDialog(SwingSftpBrowser.this, title, title, JOptionPane.PLAIN_MESSAGE, null, null, initial);
             if (value == null || value.isBlank()) return null;
             value = value.trim();
-            if (value.equals(".") || value.equals("..") || value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) { status(t("sftp.invalidName")); return null; }
+            if (!validName(value)) { status(t("sftp.invalidName")); return null; }
             return value;
         }
         void delete() {
@@ -845,40 +883,243 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         IdeaListPopup popup = new IdeaListPopup(rows, width, false, "", style);
         popups.add(popup); popup.show(anchor, x, y);
     }
-    private void transfer(Browser from, List<Entry> entries, String destination) {
-        List<Entry> files = entries.stream().filter(e -> !e.directory()).toList();
+    private void transfer(Browser from, List<Entry> entries) {
         Browser target = from.isRemote ? local : remote;
-        if (closed || !connected || transferring || files.isEmpty() || target.path == null) return;
-        String targetPath = destination == null ? target.path : destination;
-        boolean overwrite = destination != null || files.stream().anyMatch(e -> target.model.rows.stream().anyMatch(t -> t.name.equals(e.name)));
-        if (overwrite && JOptionPane.showConfirmDialog(this, t("sftp.overwrite"), t("sftp.transfer"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) return;
+        if (!canTransfer() || target.path == null) return;
+        List<Entry> files = entries.stream().filter(entry -> !entry.directory()).toList();
+        if (!files.isEmpty()) prepareTransfer(target, target.path, CompletableFuture.completedFuture(files), false, () -> {});
+    }
+
+    private record PreparedTransfer(List<Entry> files, String destination, boolean overwrite, boolean skipConfirmation) {}
+
+    private void prepareTransfer(Browser target, String path, CompletableFuture<List<Entry>> sources,
+                                 boolean dropped, Runnable onStart) {
+        preparingTransfer = true;
+        updateTransferButtons();
+        status(t("sftp.progress.preparing"));
+        sources.thenComposeAsync(files -> {
+            if (files.isEmpty()) return CompletableFuture.completedFuture(null);
+            Set<String> names = new HashSet<>();
+            for (Entry file : files) {
+                if (!validName(file.name) || !names.add(file.name)) {
+                    throw new IllegalArgumentException(t("sftp.progress.invalidFiles"));
+                }
+            }
+            boolean skip = dropped && settings != null
+                    && Boolean.parseBoolean(settings.get(SKIP_DROP_CONFIRMATION, "false"));
+            return readDirectory(target.isRemote, path).thenApply(listing -> {
+                boolean overwrite = target.isRemote ? remoteOverwrite(names, listing) : localOverwrite(names, listing.path);
+                return new PreparedTransfer(files, listing.path, overwrite, skip);
+            });
+        }).whenComplete((prepared, error) -> SwingUtilities.invokeLater(() -> {
+            if (closed || !connected) return;
+            if (error != null || prepared == null) {
+                finishPreparation();
+                if (error != null) failure(error);
+                else status(t("sftp.progress.invalidFiles"));
+                return;
+            }
+            boolean ask = dropped && !skipDropConfirmation && !prepared.skipConfirmation;
+            if (!ask && !prepared.overwrite) {
+                confirmTransfer(target, prepared, onStart, false);
+                return;
+            }
+            transferConfirmation = confirmation(target, prepared, ask);
+            transferConfirmation.whenComplete((skip, dialogError) -> {
+                transferConfirmation = null;
+                if (closed || !connected) return;
+                if (dialogError != null || skip == null) {
+                    finishPreparation();
+                    if (dialogError != null) failure(dialogError);
+                    else status("");
+                    return;
+                }
+                confirmTransfer(target, prepared, onStart, skip);
+            });
+        }));
+    }
+
+    private boolean remoteOverwrite(Set<String> names, Listing listing) {
+        boolean overwrite = false;
+        for (Entry existing : listing.entries) {
+            if (!names.contains(existing.name)) continue;
+            if (existing.directory()) throw new IllegalArgumentException(t("sftp.progress.invalidFiles"));
+            overwrite = true;
+        }
+        return overwrite;
+    }
+
+    private boolean localOverwrite(Set<String> names, String directory) {
+        Path root = Path.of(directory);
+        boolean overwrite = false;
+        for (String name : names) {
+            Path destination = root.resolve(name);
+            if (!root.equals(destination.getParent()) || Files.isDirectory(destination)) {
+                throw new IllegalArgumentException(t("sftp.progress.invalidFiles"));
+            }
+            overwrite |= Files.exists(destination, LinkOption.NOFOLLOW_LINKS);
+        }
+        return overwrite;
+    }
+
+    private CompletableFuture<Boolean> confirmation(Browser target, PreparedTransfer prepared, boolean allowSkip) {
+        String action = t(target.isRemote ? "sftp.upload" : "sftp.download");
+        return SwingFormDialog.showAsync(action, "sftp.dropConfirmation", i18n, () -> {
+            JPanel content = new JPanel(new BorderLayout(0, 8));
+            content.setBorder(BorderFactory.createEmptyBorder(16, 20, 12, 20));
+            JPanel overview = new JPanel(new BorderLayout(0, 6));
+            overview.add(new JLabel(i18n.get("sftp.progress.confirm", action, prepared.files.size())), BorderLayout.NORTH);
+            JTextField path = new JTextField(prepared.destination);
+            path.setName("sftp.dropDestination");
+            path.setEditable(false);
+            path.setToolTipText(prepared.destination);
+            overview.add(path);
+            content.add(overview, BorderLayout.NORTH);
+            JList<String> names = new JList<>(prepared.files.stream().map(Entry::name).toArray(String[]::new));
+            names.setCellRenderer(new DefaultListCellRenderer() {
+                { putClientProperty("html.disable", true); }
+            });
+            content.add(new JScrollPane(names));
+            JPanel options = new JPanel(new GridLayout(0, 1, 0, 5));
+            if (prepared.overwrite) options.add(new JLabel(t("sftp.overwrite")));
+            JCheckBox skip = new JCheckBox(t("sftp.progress.skipConfirm"));
+            skip.setName("sftp.skipDropConfirmation");
+            if (allowSkip) options.add(skip);
+            content.add(options, BorderLayout.SOUTH);
+            return new SwingFormDialog.Form<>(content, skip::isSelected, action);
+        }, 510, 305);
+    }
+
+    private void finishPreparation() {
+        preparingTransfer = false;
+        updateTransferButtons();
+    }
+
+    private void updateTransferButtons() {
+        local.updateTransferButton();
+        remote.updateTransferButton();
+    }
+
+    private void confirmTransfer(Browser target, PreparedTransfer prepared, Runnable onStart, boolean skip) {
+        preparingTransfer = false;
+        if (skip) {
+            skipDropConfirmation = true;
+            if (settings != null) CompletableFuture.runAsync(() -> settings.set(SKIP_DROP_CONFIRMATION, "true"))
+                    .exceptionally(error -> {
+                        LOG.warn("Cannot save file drop preference", error);
+                        return null;
+                    });
+        }
+        startTransfer(target, prepared.files, prepared.destination);
+        onStart.run();
+    }
+
+    private void startTransfer(Browser target, List<Entry> files, String targetPath) {
+        boolean upload = target.isRemote;
+        String action = t(upload ? "sftp.upload" : "sftp.download");
         String activityFiles = files.size() == 1 ? files.getFirst().name : files.getFirst().name + " … (" + files.size() + ")";
         com.jlshell.core.support.RecentApplicationLogs.shared().append(Instant.now(), "INFO", "Transfer", t("statusbar.transferStarted") + " · " + activityFiles);
-        status(t("sftp.transfer"));
-        transferring = true; local.updateTransferButton(); remote.updateTransferButton(); cancelled = false; progress.setValue(0); progress.setVisible(true); cancel.setEnabled(true); cancel.setVisible(true);
+        transferring = true;
+        cancelled = false;
+        updateTransferButtons();
+        progress.begin(files.stream().map(file -> new SftpTransferProgress.File(file.name, file.size)).toList());
+        transferSpeed.setVisible(true);
+        showTransferSummary(action);
+        cancel.setEnabled(true);
+        cancel.setVisible(true);
+
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-        for (Entry file : files) chain = chain.thenComposeAsync(ignored -> {
-            if (cancelled || closed) return CompletableFuture.failedFuture(new java.util.concurrent.CancellationException());
-            SwingUtilities.invokeLater(() -> { if (!closed) status(file.name); });
-            TransferRequest request = from.isRemote ? new TransferRequest(Path.of(targetPath).resolve(file.name), file.path, TransferResumeMode.OVERWRITE, 64 * 1024)
-                    : new TransferRequest(Path.of(file.path), join(targetPath, file.name), TransferResumeMode.OVERWRITE, 64 * 1024);
-            TransferProgressListener listener = new TransferProgressListener() {
-                private long lastUpdate;
-                public boolean isCancelled() { return cancelled || closed; }
-                public void onProgress(TransferProgress p) {
-                    long now = System.nanoTime();
-                    if (now - lastUpdate < 100_000_000L && p.transferredBytes() < p.totalBytes()) return;
-                    lastUpdate = now;
-                    SwingUtilities.invokeLater(() -> { if (!closed) { progress.setValue((int) (p.progressRatio() * 1000)); status(file.name + " · " + formatSize(p.transferredBytes()) + " / " + formatSize(p.totalBytes())); } }); }
-            };
-            return from.isRemote ? service.download(session, request, listener) : service.upload(session, request, listener);
-        });
-        chain.whenComplete((v, error) -> SwingUtilities.invokeLater(() -> {
-            com.jlshell.core.support.RecentApplicationLogs.shared().append(Instant.now(), cancelled ? "INFO" : error != null ? "ERROR" : "SUCCESS", "Transfer",
-                    (cancelled ? t("sftp.cancelled") : error != null ? t("statusbar.transferFailed") : t("status.transferCompleted")) + " · " + activityFiles);
-            if (closed) return; transferring = false; local.updateTransferButton(); remote.updateTransferButton(); progress.setVisible(false); cancel.setVisible(false);
-            if (cancelled) status(t("sftp.cancelled")); else if (error != null) failure(error); else status(t("status.transferCompleted")); target.refresh();
+        for (int index = 0; index < files.size(); index++) {
+            Entry file = files.get(index);
+            int row = index;
+            chain = chain.thenComposeAsync(ignored -> {
+                if (cancelled || closed) return CompletableFuture.failedFuture(new java.util.concurrent.CancellationException());
+                SwingUtilities.invokeLater(() -> {
+                    if (!closed) {
+                        progress.update(row, 0, file.size, 0);
+                        showTransferSummary(action);
+                    }
+                });
+                TransferRequest request = upload
+                        ? new TransferRequest(Path.of(file.path), join(targetPath, file.name), TransferResumeMode.OVERWRITE, 64 * 1024)
+                        : new TransferRequest(Path.of(targetPath).resolve(file.name), file.path, TransferResumeMode.OVERWRITE, 64 * 1024);
+                TransferProgressListener listener = transferListener(row, action);
+                return (upload ? service.upload(session, request, listener) : service.download(session, request, listener))
+                        .thenRun(() -> SwingUtilities.invokeLater(() -> {
+                            if (!closed) {
+                                progress.complete(row);
+                                showTransferSummary(action);
+                            }
+                        }));
+            });
+        }
+        chain.whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
+            boolean stopped = error != null && cancelled;
+            com.jlshell.core.support.RecentApplicationLogs.shared().append(Instant.now(), stopped ? "INFO" : error != null ? "ERROR" : "SUCCESS", "Transfer",
+                    (stopped ? t("sftp.cancelled") : error != null ? t("statusbar.transferFailed") : t("status.transferCompleted")) + " · " + activityFiles);
+            if (closed) return;
+            transferring = false;
+            transferSummary = null;
+            updateTransferButtons();
+            progress.finish(stopped);
+            transferSpeed.setVisible(false);
+            cancel.setVisible(false);
+            if (!connected) status(t("sftp.disconnected"));
+            else if (stopped) status(t("sftp.cancelled"));
+            else if (error != null) failure(error);
+            else status(t("status.transferCompleted"));
+            if (connected && targetPath.equals(target.path)) target.refresh();
         }));
+    }
+
+    private TransferProgressListener transferListener(int row, String action) {
+        return new TransferProgressListener() {
+            private long sampledAt = System.nanoTime();
+            private long sampledBytes;
+            private long speed;
+
+            @Override public boolean isCancelled() { return cancelled || closed; }
+
+            @Override public void onStarted(TransferProgress p) {
+                sampledAt = System.nanoTime();
+                sampledBytes = p.transferredBytes();
+                display(p);
+            }
+
+            @Override public void onCompleted(TransferProgress p) { display(p); }
+
+            @Override public void onProgress(TransferProgress p) {
+                long now = System.nanoTime();
+                long elapsed = now - sampledAt;
+                if (elapsed >= 200_000_000L) {
+                    long rate = Math.round((p.transferredBytes() - sampledBytes) * 1_000_000_000d / elapsed);
+                    speed = speed == 0 ? rate : Math.round(speed * .65 + rate * .35);
+                    sampledAt = now;
+                    sampledBytes = p.transferredBytes();
+                } else if (p.transferredBytes() < p.totalBytes()) {
+                    return;
+                }
+                display(p);
+            }
+
+            private void display(TransferProgress p) {
+                long rate = speed;
+                SwingUtilities.invokeLater(() -> {
+                    if (!closed && connected) {
+                        progress.update(row, p.transferredBytes(), p.totalBytes(), rate);
+                        showTransferSummary(action);
+                    }
+                });
+            }
+        };
+    }
+
+    private void showTransferSummary(String action) {
+        String batch = progress.summary(action);
+        String rate = progress.rate();
+        transferSummary = batch + " · " + rate;
+        transferSpeed.setText(rate);
+        status(batch);
     }
 
     private void calculateMd5(boolean isRemote, List<Entry> entries) {
@@ -896,38 +1137,91 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         }));
     }
     private record DragSelection(Browser source, List<Entry> files) {}
-    private static final DataFlavor INTERNAL = new DataFlavor(DragSelection.class, "JLShell files");
-    private final class FileTransfer extends TransferHandler {
-        final Browser browser; FileTransfer(Browser browser) { this.browser = browser; }
-        public int getSourceActions(JComponent component) { return COPY; }
-        protected Transferable createTransferable(JComponent component) {
-            DragSelection data = new DragSelection(browser, browser.selection());
+    private static final DataFlavor INTERNAL = new DataFlavor(DataFlavor.javaJVMLocalObjectMimeType
+            + ";class=" + DragSelection.class.getName(), "JLShell files");
+
+    static boolean supportsUpload(TransferHandler.TransferSupport support) {
+        return support.isDrop() && (support.isDataFlavorSupported(INTERNAL)
+                || support.isDataFlavorSupported(DataFlavor.javaFileListFlavor));
+    }
+
+    private boolean acceptDrop(Browser target, Transferable drop, String destination, Runnable onStart) {
+        if (!canTransfer() || destination == null) return false;
+        try {
+            CompletableFuture<List<Entry>> files;
+            if (drop.isDataFlavorSupported(INTERNAL)) {
+                DragSelection data = (DragSelection) drop.getTransferData(INTERNAL);
+                if (data.source != (target.isRemote ? local : remote) || data.files.isEmpty()) return false;
+                files = CompletableFuture.completedFuture(data.files);
+            } else if (target.isRemote && drop.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                @SuppressWarnings("unchecked") var paths = (List<java.io.File>) drop.getTransferData(DataFlavor.javaFileListFlavor);
+                if (paths.isEmpty()) return false;
+                files = CompletableFuture.supplyAsync(() -> readDroppedFiles(paths));
+            } else {
+                return false;
+            }
+            prepareTransfer(target, destination, files, true, onStart);
+            return true;
+        } catch (UnsupportedFlavorException | java.io.IOException error) {
+            failure(error);
+            return false;
+        }
+    }
+
+    private List<Entry> readDroppedFiles(List<java.io.File> files) {
+        List<Entry> entries = new ArrayList<>();
+        for (java.io.File file : files) {
+            Path path = file.toPath();
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
+                if (!attrs.isRegularFile()) throw new IllegalArgumentException(t("sftp.progress.invalidFiles"));
+                entries.add(new Entry(path.toString(), file.getName(), RemoteFileType.FILE,
+                        attrs.size(), null, "", null, null));
+            } catch (java.io.IOException error) {
+                throw new java.util.concurrent.CompletionException(error);
+            }
+        }
+        return entries;
+    }
+
+    final class FileTransfer extends TransferHandler {
+        private final Browser browser;
+        FileTransfer(Browser browser) { this.browser = browser; }
+        @Override public int getSourceActions(JComponent component) { return COPY; }
+        @Override protected Transferable createTransferable(JComponent component) {
+            List<Entry> files = browser.selection();
+            if (files.isEmpty() || files.stream().anyMatch(file -> file.type != RemoteFileType.FILE)) return null;
+            DragSelection data = new DragSelection(browser, files);
             return new Transferable() {
                 public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{INTERNAL}; }
                 public boolean isDataFlavorSupported(DataFlavor flavor) { return INTERNAL.equals(flavor); }
-                public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException { if (!isDataFlavorSupported(flavor)) throw new UnsupportedFlavorException(flavor); return data; }
+                public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException {
+                    if (!isDataFlavorSupported(flavor)) throw new UnsupportedFlavorException(flavor);
+                    return data;
+                }
             };
         }
-        public boolean canImport(TransferSupport support) { return !closed && connected && !transferring && browser.path != null && (support.isDataFlavorSupported(INTERNAL) || browser.isRemote && support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)); }
-        public boolean importData(TransferSupport support) {
+        @Override public boolean canImport(TransferSupport support) {
+            if (!canTransfer() || browser.path == null || !support.isDrop()) return false;
+            boolean accepted = support.isDataFlavorSupported(INTERNAL)
+                    || browser.isRemote && support.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
+            if (!accepted || (support.getSourceDropActions() & COPY) == 0) return false;
+            support.setDropAction(COPY);
+            return true;
+        }
+        @Override public boolean importData(TransferSupport support) {
             if (!canImport(support)) return false;
-            try {
-                String destination = null;
-                if (support.isDrop() && support.getDropLocation() instanceof JTable.DropLocation drop && drop.getRow() >= 0) {
-                    Entry entry = browser.model.rows.get(browser.table.convertRowIndexToModel(drop.getRow())); if (entry.directory()) destination = entry.path;
-                }
-                if (support.isDataFlavorSupported(INTERNAL)) {
-                    DragSelection data = (DragSelection) support.getTransferable().getTransferData(INTERNAL);
-                    if ((data.source != local && data.source != remote) || data.source.isRemote == browser.isRemote) return false; transfer(data.source, data.files, destination);
-                } else {
-                    @SuppressWarnings("unchecked") var files = (List<java.io.File>) support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
-                    var entries = files.stream().filter(java.io.File::isFile)
-                            .map(file -> new Entry(file.toString(), file.getName(), RemoteFileType.FILE,
-                                    file.length(), null, "", null, null)).toList();
-                    transfer(local, entries, destination);
-                }
-                return true;
-            } catch (Exception e) { failure(e); return false; }
+            var location = support.getDropLocation();
+            return drop(support.getTransferable(), location instanceof JTable.DropLocation tableDrop ? tableDrop : null);
+        }
+
+        boolean drop(Transferable files, JTable.DropLocation location) {
+            String destination = browser.path;
+            if (location != null && location.getRow() >= 0) {
+                Entry entry = browser.model.rows.get(browser.table.convertRowIndexToModel(location.getRow()));
+                if (entry.directory()) destination = entry.path;
+            }
+            return acceptDrop(browser, files, destination, () -> {});
         }
     }
     private record FileActionIcon(String action) implements Icon {
@@ -1021,13 +1315,19 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         directoryPopups.forEach(IdeaComponentPopup::close); directoryPopups.clear();
     }
     public void disconnected() {
-        connected = false; cancelled = true; followButton.setEnabled(false);
+        connected = false; cancelled = true; preparingTransfer = false; followButton.setEnabled(false);
+        progress.close();
+        if (transferConfirmation != null) transferConfirmation.cancel(false);
         local.updateTransferButton(); remote.updateTransferButton();
         remote.sequence++; remote.count.setText(t("sftp.disconnected")); status(t("sftp.disconnected"));
         dismissPopups();
     }
     public void close() {
-        if (closed) return; closed = true; extensionRegistration.close(); java.util.List.copyOf(previewDialogs).forEach(JDialog::dispose); previewDialogs.clear(); cancelled = true; unbind.run(); dismissPopups();
+        if (closed) return;
+        closed = true;
+        progress.close();
+        if (transferConfirmation != null) transferConfirmation.cancel(false);
+        extensionRegistration.close(); java.util.List.copyOf(previewDialogs).forEach(JDialog::dispose); previewDialogs.clear(); cancelled = true; unbind.run(); dismissPopups();
         checksumDialogs.forEach(SftpChecksumDialog::dispose); checksumDialogs.clear();
         if (propertiesDialog != null) { propertiesDialog.dispose(); propertiesDialog = null; }
         local.sequence++; remote.sequence++;
