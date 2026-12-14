@@ -44,12 +44,116 @@ class SwingSftpBrowserTest {
         for (int i = 0; i < 150; i++) { if (edt(condition)) return; Thread.sleep(25); }
         fail("Timed out waiting for file browser");
     }
-    private static void snapshot(JFrame frame, String file) {
+    private static void snapshot(RootPaneContainer window, String file) {
         try {
-            BufferedImage image = new BufferedImage(frame.getContentPane().getWidth(), frame.getContentPane().getHeight(), BufferedImage.TYPE_INT_RGB);
-            var graphics = image.createGraphics(); frame.getContentPane().printAll(graphics); graphics.dispose();
+            JRootPane root = window.getRootPane();
+            BufferedImage image = new BufferedImage(root.getWidth(), root.getHeight(), BufferedImage.TYPE_INT_RGB);
+            var graphics = image.createGraphics(); root.printAll(graphics); graphics.dispose();
             Path output = Path.of("../ui/target/review/" + file); Files.createDirectories(output.getParent()); javax.imageio.ImageIO.write(image, "png", output.toFile());
         } catch (Exception error) { throw new RuntimeException(error); }
+    }
+
+    @Test void narrowFileListsScrollIndependentlyAndPropertiesUseListingMetadata() throws Exception {
+        Path localFile = Files.writeString(temporary.resolve("local.txt"), "content");
+        boolean localHasPosixPermissions = Files.getFileStore(localFile).supportsFileAttributeView("posix");
+        String name = "example-with-a-long-name-for-a-narrow-file-list.txt";
+        String remotePath = "/fixture/" + name;
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/fixture", List.of(dir("/fixture/folder", "folder"), file(remotePath, name)))));
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var result = new SwingSftpBrowser(session, service, new I18nService(Locale.SIMPLIFIED_CHINESE), ".", temporary);
+            result.setBottomDocked(true);
+            return result;
+        });
+        var frame = edt(() -> {
+            var owner = new JFrame("File properties fixture");
+            owner.add(browser.bottomToolbar(), BorderLayout.NORTH);
+            owner.add(browser);
+            owner.setSize(518, 385);
+            owner.setVisible(true);
+            return owner;
+        });
+        try {
+            var localScroll = (JScrollPane) named(browser, "sftp.local.scroll");
+            var remoteScroll = (JScrollPane) named(browser, "sftp.remote.scroll");
+            var local = (JTable) localScroll.getViewport().getView();
+            var remote = (JTable) remoteScroll.getViewport().getView();
+            await(() -> remote.getRowCount() == 2 && local.getRowCount() == 1
+                    && localScroll.getHorizontalScrollBar().isShowing() && remoteScroll.getHorizontalScrollBar().isShowing());
+            edt(() -> {
+                var shift = java.awt.event.InputEvent.SHIFT_DOWN_MASK;
+                remoteScroll.dispatchEvent(new java.awt.event.MouseWheelEvent(remoteScroll, java.awt.event.MouseEvent.MOUSE_WHEEL,
+                        System.currentTimeMillis(), shift, 20, 20, 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1));
+                assertTrue(remoteScroll.getViewport().getViewPosition().x > 0, "Shift + wheel should scroll horizontally");
+                remoteScroll.getHorizontalScrollBar().setValue(remoteScroll.getHorizontalScrollBar().getMaximum());
+                var visible = remoteScroll.getViewport().getViewRect();
+                assertTrue(visible.contains(remote.getCellRect(0, 3, true)), "The permissions column should be fully reachable");
+                assertEquals(visible.x, remoteScroll.getColumnHeader().getViewPosition().x);
+                assertEquals(0, localScroll.getViewport().getViewPosition().x);
+                assertTrue(local.getColumnModel().getColumn(2).getWidth() > 0);
+                snapshot(frame, "sftp-horizontal-scroll.png");
+
+                remoteScroll.getHorizontalScrollBar().setValue(0);
+                showContext(remote, 1);
+                JList<?> popup = popupList();
+                assertNotNull(popup);
+                var action = java.util.stream.IntStream.range(0, popup.getModel().getSize())
+                        .mapToObj(popup.getModel()::getElementAt)
+                        .filter(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::isInstance)
+                        .map(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::cast)
+                        .filter(row -> row.title().equals("属性")).findFirst().orElseThrow();
+                assertTrue(action.enabled());
+                SwingUtilities.getWindowAncestor(popup).setVisible(false);
+                action.action().run();
+                var dialog = (JDialog) namedOwnedWindow(frame, "sftp.properties.dialog");
+                assertTrue(dialog.isShowing());
+                assertEquals(name, property(dialog, "name"));
+                assertEquals(remotePath, property(dialog, "path"));
+                var nameField = named(dialog, "sftp.properties.name");
+                var pathField = named(dialog, "sftp.properties.path");
+                assertTrue(SwingUtilities.convertPoint(nameField, 0, nameField.getHeight(), dialog).y
+                        <= SwingUtilities.convertPoint(pathField, 0, 0, dialog).y);
+                assertEquals("文件", property(dialog, "type"));
+                assertTrue(property(dialog, "size").contains("24,576"));
+                assertTrue(property(dialog, "modified").startsWith("2026-10-"));
+                assertEquals("rw-r--r--", property(dialog, "permissions"));
+                assertEquals("1000", property(dialog, "ownerId"));
+                assertEquals("1000", property(dialog, "groupId"));
+                snapshot(dialog, "sftp-file-properties.png");
+
+                var key = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, java.awt.event.InputEvent.ALT_DOWN_MASK);
+                local.setRowSelectionInterval(0, 0);
+                local.getActionMap().get(local.getInputMap().get(key)).actionPerformed(null);
+                assertFalse(dialog.isShowing());
+                var localDialog = (JDialog) namedOwnedWindow(frame, "sftp.properties.dialog");
+                assertEquals(localFile.toString(), property(localDialog, "path"));
+                assertEquals("7 B", property(localDialog, "size"));
+                assertNull(named(localDialog, "sftp.properties.ownerId"));
+                if (localHasPosixPermissions) {
+                    assertEquals(9, property(localDialog, "permissions").length());
+                }
+                frame.setSize(1240, 385);
+                return null;
+            });
+            await(() -> !localScroll.getHorizontalScrollBar().isShowing() && !remoteScroll.getHorizontalScrollBar().isShowing());
+            verify(service, times(1)).listDirectory(eq(session), anyString());
+            verifyNoMoreInteractions(service);
+        } finally { edt(() -> { browser.close(); frame.dispose(); return null; }); }
+    }
+
+    private static Window namedOwnedWindow(Window owner, String name) {
+        return java.util.Arrays.stream(owner.getOwnedWindows())
+                .filter(window -> window.isShowing() && name.equals(window.getName())).findFirst().orElseThrow();
+    }
+
+    private static String property(JDialog dialog, String key) {
+        var field = (javax.swing.text.JTextComponent) named(dialog, "sftp.properties." + key);
+        assertFalse(field.isEditable());
+        return field.getText();
     }
     @Test void bottomDockShowsLocalAndRemoteSideBySideAndRetainsNavigation() throws Exception {
         Files.writeString(temporary.resolve("test.txt"), "content");
@@ -57,33 +161,181 @@ class SwingSftpBrowserTest {
         when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
         var service = mock(SftpService.class);
         when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
-                new RemoteDirectoryListing("/fixture", List.of(file("/fixture/test.txt", "test.txt")))));
+                new RemoteDirectoryListing("/home/fixture", List.of(file("/home/fixture/test.txt", "test.txt")))));
         var browser = edt(() -> {
             SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
             return new SwingSftpBrowser(session, service, new I18nService(Locale.SIMPLIFIED_CHINESE), ".", temporary);
         });
-        var frame = edt(() -> { var f = new JFrame("Docked file layout"); f.setContentPane(browser); f.setSize(1000,500); f.setVisible(true); return f; });
+        var toolbar = browser.bottomToolbar();
+        var frame = edt(() -> {
+            var f = new JFrame("Docked file layout");
+            f.add(toolbar, BorderLayout.NORTH);
+            f.add(browser);
+            f.setSize(1000, 500);
+            f.setVisible(true);
+            return f;
+        });
         try {
             JTable table = edt(() -> (JTable)named(browser,"sftp.remote.table"));
             await(() -> table.getRowCount() == 1);
             Component local = edt(() -> named(browser,"sftp.local")), remote = edt(() -> named(browser,"sftp.remote"));
             edt(() -> { table.setRowSelectionInterval(0,0); browser.setBottomDocked(true); frame.validate(); return null; });
-            edt(() -> {
-                JSplitPane split = (JSplitPane)local.getParent(); split.doLayout();
-                assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
-                assertTrue(remote.getX() > local.getX()); assertEquals(local.getY(),remote.getY());
-                assertSame(table,named(browser,"sftp.remote.table")); assertEquals(0,table.getSelectedRow());
-                snapshot(frame,"sftp-bottom-side-by-side.png");
-                browser.setBottomDocked(false);frame.validate();return null;
+            await(() -> {
+                frame.validate();
+                return named(toolbar, "sftp.upload").isShowing() && named(toolbar, "sftp.download").isShowing()
+                        && Math.abs(local.getWidth() - remote.getWidth()) < 12;
             });
             edt(() -> {
-                JSplitPane split=(JSplitPane)local.getParent();split.doLayout();
+                JSplitPane split = (JSplitPane)local.getParent();
+                assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
+                assertTrue(remote.getX() > local.getX()); assertEquals(local.getY(),remote.getY());
+                var localTools = named(toolbar, "sftp.local.titleRow");
+                var remoteTools = named(toolbar, "sftp.remote.titleRow");
+                assertTrue(localTools.isShowing() && remoteTools.isShowing());
+                assertTrue(remoteTools.getX() > localTools.getX());
+                assertNull(named(toolbar, "sftp.local.tree"));
+                assertNull(named(toolbar, "sftp.remote.tree"));
+                for (var pane : List.of(local, remote)) {
+                    var tree = named(pane, pane.getName() + ".tree");
+                    var pathHost = named(pane, pane.getName() + ".path").getParent();
+                    assertTrue(tree.isShowing());
+                    assertSame(pathHost.getParent(), tree.getParent());
+                    assertTrue(tree.getX() + tree.getWidth() <= pathHost.getX());
+                }
+                var localTitle = (JLabel) named(localTools, "sftp.local.title");
+                var remoteTitle = (JLabel) named(remoteTools, "sftp.remote.title");
+                assertEquals(new WorkbenchIcon(WorkbenchIcon.Kind.COMPUTER), localTitle.getIcon());
+                assertEquals(SwingConstants.LEFT, localTitle.getHorizontalTextPosition());
+                assertEquals(SwingConstants.RIGHT, remoteTitle.getHorizontalTextPosition());
+                var home = all(remote, JButton.class).stream().filter(button -> "/home".equals(button.getToolTipText()))
+                        .findFirst().orElseThrow();
+                var slash = all(home.getParent(), JLabel.class).stream().filter(Component::isShowing).findFirst().orElseThrow();
+                assertEquals(slash.getPreferredSize().width, slash.getWidth());
+                assertEquals(2, home.getMargin().right);
+                assertNull(named(toolbar, "sftp.local.up"));
+                assertNull(named(toolbar, "sftp.remote.up"));
+                assertTrue(named(local, "sftp.local.up").isShowing());
+                assertFalse(named(browser, "sftp.footer").isVisible());
+                assertSame(table,named(browser,"sftp.remote.table")); assertEquals(0,table.getSelectedRow());
+                assertTrue(toolbarFollowsDivider(toolbar, local, remote));
+                snapshot(frame,"sftp-bottom-side-by-side.png");
+                split.setDividerLocation(610);
+                return null;
+            });
+            await(() -> {
+                frame.validate();
+                return local.getWidth() >= 610 && toolbarFollowsDivider(toolbar, local, remote);
+            });
+            edt(() -> {
+                frame.setSize(510, 500);
+                return null;
+            });
+            await(() -> !named(toolbar, "sftp.upload").isShowing() && !named(toolbar, "sftp.download").isShowing());
+            edt(() -> {
+                var buttons = all(remote, JButton.class);
+                var edit = buttons.stream().filter(button -> "编辑路径".equals(button.getToolTipText())).findFirst().orElseThrow();
+                assertTrue(edit.isShowing());
+                var up = named(remote, "sftp.remote.up");
+                assertTrue(up.isShowing(), "Parent directory must remain visible in a narrow pane");
+                assertSame(edit.getParent(), up.getParent());
+                assertTrue(up.getX() < edit.getX());
+                edit.doClick();
+                var path = (JTextField) named(remote, "sftp.remote.path");
+                frame.validate();
+                assertTrue(path.isShowing());
+                assertTrue(path.getWidth() >= 80);
+                assertEquals("/home/fixture", path.getText());
+                var more = all(named(toolbar, "sftp.remote.titleRow"), JButton.class).stream()
+                        .filter(button -> "文件操作".equals(button.getToolTipText())).findFirst().orElseThrow();
+                more.doClick();
+                JList<?> popup = popupList();
+                assertNotNull(popup);
+                var model = popup.getModel();
+                var actions = java.util.stream.IntStream.range(0, model.getSize()).mapToObj(model::getElementAt)
+                        .filter(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::isInstance)
+                        .map(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::cast).toList();
+                assertTrue(actions.stream().anyMatch(row -> row.title().contains("下载") && row.enabled()));
+                browser.setBottomDocked(false);
+                frame.validate();
+                return null;
+            });
+            edt(() -> {
+                frame.validate();
+                JSplitPane split=(JSplitPane)local.getParent();
                 assertEquals(JSplitPane.VERTICAL_SPLIT,split.getOrientation());
                 assertTrue(remote.getY()>local.getY());assertEquals(local.getX(),remote.getX());
+                assertTrue(named(local, "sftp.local.titleRow").isVisible());
+                assertTrue(named(remote, "sftp.remote.titleRow").isVisible());
+                assertTrue(named(remote, "sftp.remote.tree").isShowing());
+                assertTrue(named(browser, "sftp.footer").isVisible());
                 assertEquals(0,table.getSelectedRow());return null;
             });
             verify(service,times(1)).listDirectory(eq(session),anyString());
         } finally { edt(() -> { browser.close();frame.dispose();return null; }); }
+    }
+
+    private static boolean toolbarFollowsDivider(JComponent toolbar, Component local, Component remote) {
+        var localTools = named(toolbar, "sftp.local.titleRow");
+        var remoteTools = named(toolbar, "sftp.remote.titleRow");
+        int leftEdge = SwingUtilities.convertPoint(local, local.getWidth(), 0, toolbar).x;
+        int rightEdge = SwingUtilities.convertPoint(remote, 0, 0, toolbar).x;
+        int leftGap = leftEdge - localTools.getX() - localTools.getWidth();
+        int rightGap = remoteTools.getX() - rightEdge;
+        return leftGap >= 0 && rightGap >= 0 && Math.abs(leftGap - rightGap) <= 1;
+    }
+
+    @Test void previewUsesHostChromeAndRefreshesOpenControls() throws Exception {
+        var session = mock(SshSession.class);
+        var id = com.jlshell.core.model.SessionId.randomId();
+        when(session.sessionId()).thenReturn(id);
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/fixture", List.of())));
+        var host = new com.jlshell.plugin.loader.ScopedHostExtensions(id.toString(), "preview-fixture");
+        try (var registered = host.registerPreview(new com.jlshell.plugin.api.host.HostExtensions.PreviewProvider(
+                "fixture", "Fixture", file -> true, file -> {
+                    var form = new JPanel();
+                    var encoding = new JComboBox<>(new String[]{"UTF-8", "GB18030"});
+                    encoding.setName("preview.encoding");
+                    form.add(new JButton("保存…"));
+                    form.add(encoding);
+                    return CompletableFuture.completedFuture(form);
+                }))) {
+            var frame = edt(() -> {
+                SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+                var browser = new SwingSftpBrowser(session, service, new I18nService(Locale.SIMPLIFIED_CHINESE), ".", temporary);
+                var owner = new JFrame("Preview fixture");
+                owner.setContentPane(browser);
+                owner.setSize(600, 500);
+                owner.setVisible(true);
+                return owner;
+            });
+            try {
+                var file = new com.jlshell.plugin.api.host.HostExtensions.FileRef(
+                        id.toString(), "/fixture/example.json", "example.json", false, 10);
+                host.openPreview(file).get(10, TimeUnit.SECONDS);
+                edt(() -> {
+                    var dialog = (JDialog) frame.getOwnedWindows()[0];
+                    var title = (JLabel) named(dialog, "dialog.title");
+                    assertEquals("example.json", title.getText());
+                    assertTrue(title.isShowing());
+                    var encoding = (JComboBox<?>) named(dialog, "preview.encoding");
+                    assertInstanceOf(com.jlshell.ui.swing.idea.IdeaComboBoxUI.class, encoding.getUI());
+                    encoding.showPopup();
+                    assertTrue(java.util.Arrays.stream(dialog.getOwnedWindows())
+                            .anyMatch(window -> "settings.comboWindow".equals(window.getName()) && window.isShowing()));
+                    encoding.hidePopup();
+                    SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
+                    SwingDialogChrome.refreshPreviews();
+                    assertTrue(dialog.isShowing());
+                    assertInstanceOf(com.jlshell.ui.swing.idea.IdeaComboBoxUI.class, encoding.getUI());
+                    assertEquals(UIManager.getColor("Panel.background"), encoding.getParent().getBackground());
+                    return null;
+                });
+            } finally {
+                edt(() -> { ((SwingSftpBrowser) frame.getContentPane()).close(); frame.dispose(); return null; });
+            }
+        } finally { host.close(); }
     }
 
     @Test void fileMenusCalculateLocalAndRemoteMd5AndRejectFolders() throws Exception {
@@ -182,6 +434,166 @@ class SwingSftpBrowserTest {
         } finally { edt(() -> { browser.close(); return null; }); }
     }
 
+    @Test void dropsFilesBothWaysAcrossTheFilePanes() throws Exception {
+        Path source = Files.writeString(temporary.resolve("local.txt"), "local");
+        var session = mock(SshSession.class);
+        var service = mock(SftpService.class);
+        var uploaded = new CompletableFuture<TransferRequest>();
+        var downloaded = new CompletableFuture<TransferRequest>();
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote", List.of(file("/remote/remote.txt", "remote.txt")))));
+        when(service.upload(eq(session), any(), any())).thenAnswer(call -> {
+            uploaded.complete(call.getArgument(1));
+            return CompletableFuture.completedFuture(null);
+        });
+        when(service.download(eq(session), any(), any())).thenAnswer(call -> {
+            downloaded.complete(call.getArgument(1));
+            return CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            return new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary);
+        });
+        var frame = edt(() -> {
+            JFrame window = new JFrame("JLShell file drop test");
+            window.add(browser);
+            window.setSize(650, 540);
+            window.setVisible(true);
+            return window;
+        });
+        try {
+            var local = (JTable) named(browser, "sftp.local.table");
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            await(() -> local.getRowCount() == 1 && remote.getRowCount() == 1);
+            edt(() -> {
+                assertTrue(dropSelected(local, remote));
+                return null;
+            });
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                ((JCheckBox) named(dialog, "sftp.skipDropConfirmation")).setSelected(true);
+                ((JButton) named(dialog, "dialog.ok")).doClick();
+                return null;
+            });
+            assertEquals(source, uploaded.get(5, TimeUnit.SECONDS).localPath());
+            await(() -> browser.activeTransferDescription() == null);
+            edt(() -> {
+                assertTrue(dropSelected(remote, local));
+                return null;
+            });
+            assertEquals(temporary.resolve("remote.txt"), downloaded.get(5, TimeUnit.SECONDS).localPath());
+        } finally {
+            edt(() -> { browser.close(); frame.dispose(); return null; });
+        }
+    }
+
+    private static boolean dropSelected(JTable source, JTable destination) {
+        source.setRowSelectionInterval(0, 0);
+        var clipboard = new java.awt.datatransfer.Clipboard("JLShell test");
+        source.getTransferHandler().exportToClipboard(source, clipboard, TransferHandler.COPY);
+        return ((SwingSftpBrowser.FileTransfer) destination.getTransferHandler())
+                .drop(clipboard.getContents(null), null);
+    }
+
+    private static boolean transferConfirmationIsShowing(Window owner) {
+        return java.util.Arrays.stream(owner.getOwnedWindows())
+                .anyMatch(window -> window.isShowing() && "sftp.dropConfirmation".equals(window.getName()));
+    }
+
+    @Test void confirmsTerminalBatchAndStillConfirmsOverwritesAfterOptOut() throws Exception {
+        Path first = Files.writeString(temporary.resolve("first.txt"), "abc");
+        Path second = Files.writeString(temporary.resolve("second.txt"), "defgh");
+        var i18n = new I18nService(Locale.ENGLISH);
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        var settings = mock(com.jlshell.core.service.AppSettingsService.class);
+        when(settings.get(anyString(), anyString())).thenReturn("false");
+        var collision = new java.util.concurrent.atomic.AtomicBoolean();
+        when(service.listDirectory(eq(session), anyString())).thenAnswer(call -> {
+            String directory = call.getArgument(1);
+            return CompletableFuture.completedFuture(new RemoteDirectoryListing(directory,
+                    collision.get() ? List.of(file(directory + "/first.txt", "first.txt")) : List.of()));
+        });
+        var started = new LinkedBlockingQueue<TransferRequest>();
+        var finishFirst = new CompletableFuture<Void>();
+        when(service.upload(eq(session), any(), any())).thenAnswer(call -> {
+            TransferRequest request = call.getArgument(1);
+            started.add(request);
+            return first.equals(request.localPath()) ? finishFirst : CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            return SwingSftpBrowser.prepare(session, service, i18n, "/default",
+                    com.jlshell.plugin.api.ui.ObservableValue.constant(""), settings).get();
+        });
+        var frame = edt(() -> {
+            JFrame window = new JFrame("JLShell transfer test");
+            window.add(browser);
+            window.setSize(650, 500);
+            window.setVisible(true);
+            return window;
+        });
+        java.awt.datatransfer.Transferable drop = new java.awt.datatransfer.Transferable() {
+            private final java.awt.datatransfer.DataFlavor flavor = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
+            public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() { return new java.awt.datatransfer.DataFlavor[]{flavor}; }
+            public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor candidate) { return flavor.equals(candidate); }
+            public Object getTransferData(java.awt.datatransfer.DataFlavor candidate) { return List.of(first.toFile(), second.toFile()); }
+        };
+        try {
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "/terminal/cwd", () -> {})));
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                assertEquals("/terminal/cwd", ((JTextField) named(dialog, "sftp.dropDestination")).getText());
+                assertTrue(started.isEmpty());
+                ((JCheckBox) named(dialog, "sftp.skipDropConfirmation")).setSelected(true);
+                ((JButton) named(dialog, "dialog.ok")).doClick();
+                return null;
+            });
+            assertEquals("/terminal/cwd/first.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            assertTrue(started.isEmpty());
+            finishFirst.complete(null);
+            assertEquals("/terminal/cwd/second.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            await(() -> browser.activeTransferDescription() == null);
+            edt(() -> {
+                var progress = (SftpTransferProgress) named(browser, "sftp.transferProgress");
+                assertEquals(1.0, progress.fraction());
+                progress.doClick();
+                return null;
+            });
+            await(() -> java.util.Arrays.stream(frame.getOwnedWindows())
+                    .anyMatch(window -> window.isShowing() && "idea.componentPopupWindow".equals(window.getName())));
+            edt(() -> {
+                var popup = namedOwnedWindow(frame, "idea.componentPopupWindow");
+                var table = (JTable) named(popup, "sftp.transferDetails");
+                assertEquals("first.txt", table.getValueAt(0, 0));
+                assertEquals("Completed", table.getValueAt(1, 2));
+                return null;
+            });
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "", () -> {})));
+            assertEquals("/default/first.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            assertEquals("/default/second.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            await(() -> browser.activeTransferDescription() == null);
+            verify(settings).set("sftp.skipDropConfirmation", "true");
+
+            collision.set(true);
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "/terminal/cwd", () -> {})));
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                assertNull(named(dialog, "sftp.skipDropConfirmation"));
+                ((JButton) named(dialog, "dialog.cancel")).doClick();
+                return null;
+            });
+            assertTrue(started.isEmpty());
+        } finally {
+            edt(() -> { browser.close(); frame.dispose(); return null; });
+        }
+    }
+
     @Test void browsesWithPopupTreeBreadcrumbsTransfersAndThemeChanges() throws Exception {
         Files.createDirectory(temporary.resolve("Documents"));
         Files.createDirectory(temporary.resolve("Projects"));
@@ -276,7 +688,8 @@ class SwingSftpBrowserTest {
                 path.setText("/home/fixture"); path.postActionEvent();
                 frame.setSize(340, 680); return null;
             });
-            await(() -> remote.getRowCount() == 4 && remote.getWidth() < 360);
+            var remoteScroll = (JScrollPane) named(browser, "sftp.remote.scroll");
+            await(() -> remote.getRowCount() == 4 && remoteScroll.getViewport().getWidth() < 360);
             edt(() -> {
                 JButton ancestors = all(named(browser, "sftp.local"), JButton.class).stream()
                         .filter(button -> "上级目录".equals(button.getToolTipText()) && button.isShowing()).findFirst().orElseThrow();
@@ -286,8 +699,12 @@ class SwingSftpBrowserTest {
             edt(() -> { assertRoundedPopup(popupList()); capture(frame, "sftp-ancestors-rounded.png"); return null; });
             escape(); await(() -> popupList() == null);
             edt(() -> {
-                assertFalse(all(browser, JScrollPane.class).stream().anyMatch(p -> p.getHorizontalScrollBar().isShowing()));
-                for (JButton button : all(browser, JButton.class)) if (button.isShowing()) assertTrue(button.getWidth() >= 16);
+                assertTrue(remoteScroll.getHorizontalScrollBar().isShowing());
+                for (JButton button : all(browser, JButton.class)) {
+                    if (button.isShowing() && SwingUtilities.getAncestorOfClass(JScrollBar.class, button) == null) {
+                        assertTrue(button.getWidth() >= 16, button.getToolTipText());
+                    }
+                }
                 snapshot(frame, "sftp-narrow-dark.png");
                 SwingTheme.install(AppTheme.LIGHT, "#3574f0", "SansSerif", 13); SwingTheme.update(frame); frame.validate();
                 snapshot(frame, "sftp-narrow-light.png");

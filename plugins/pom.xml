@@ -11,6 +11,7 @@
     <name>JLShell Plugins Parent</name>
 
     <modules>
+        <module>plugin-file-preview</module>
         <module>plugin-program-demo</module>
         <module>plugin-session-demo</module>
         <module>plugin-demo</module>

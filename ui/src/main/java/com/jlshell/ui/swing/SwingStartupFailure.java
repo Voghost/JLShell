@@ -3,6 +3,7 @@ package com.jlshell.ui.swing;
 import com.jlshell.ui.theme.AppTheme;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.*;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -49,7 +50,8 @@ public final class SwingStartupFailure {
         toggle.setHorizontalAlignment(SwingConstants.LEFT);
         details.add(toggle, BorderLayout.NORTH);
         StringWriter trace = new StringWriter(); failure.printStackTrace(new PrintWriter(trace));
-        JTextArea text = new JTextArea(trace.toString());
+        String diagnosticText = trace.toString();
+        JTextArea text = new JTextArea(diagnosticText);
         text.setEditable(false); text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         text.setCaretPosition(0); text.setName("startup.failure.details");
         JScrollPane scroll = new JScrollPane(text); scroll.setPreferredSize(new Dimension(0, 190)); scroll.setVisible(false);
@@ -59,10 +61,29 @@ public final class SwingStartupFailure {
         JPanel content = new JPanel(new BorderLayout(0, 22)); content.add(body, BorderLayout.NORTH);
         lower.setBorder(BorderFactory.createEmptyBorder(0, 28, 22, 28)); content.add(lower, BorderLayout.CENTER);
         dialog.add(content, BorderLayout.CENTER);
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JPanel footer = new JPanel(new BorderLayout(12, 0));
         footer.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, SwingTheme.color("border")), BorderFactory.createEmptyBorder(12, 20, 12, 20)));
+        JLabel copyStatus = new JLabel();
+        copyStatus.setForeground(SwingTheme.color("secondary"));
+        JButton copy = new JButton(zh ? "复制诊断信息" : "Copy diagnostics");
+        copy.setName("startup.failure.copy");
+        copy.addActionListener(event -> {
+            try {
+                Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(diagnosticText), null);
+                copyStatus.setText(zh ? "已复制" : "Copied");
+            } catch (IllegalStateException | SecurityException unavailable) {
+                copyStatus.setText(zh ? "无法访问剪贴板，请手动复制" : "Clipboard unavailable. Copy the text manually.");
+                if (!toggle.isSelected()) toggle.doClick(0);
+                text.requestFocusInWindow();
+                text.selectAll();
+            }
+        });
+        JPanel diagnosticActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        diagnosticActions.add(copy);
+        diagnosticActions.add(copyStatus);
+        footer.add(diagnosticActions, BorderLayout.CENTER);
         JButton exit = new JButton(zh ? "退出 JLShell" : "Quit JLShell"); exit.setName("startup.failure.exit");
-        footer.add(exit); dialog.add(footer, BorderLayout.SOUTH); dialog.getRootPane().setDefaultButton(exit);
+        footer.add(exit, BorderLayout.EAST); dialog.add(footer, BorderLayout.SOUTH); dialog.getRootPane().setDefaultButton(exit);
         AtomicBoolean exited = new AtomicBoolean();
         Runnable close = () -> { if (exited.compareAndSet(false, true)) { dialog.dispose(); onExit.run(); } };
         exit.addActionListener(event -> close.run());

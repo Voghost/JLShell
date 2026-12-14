@@ -48,6 +48,9 @@ class StartupUiSmokeTest {
                 try { capture(failure[0], "startup-failure"); } catch (Exception error) { throw new RuntimeException(error); }
                 assertTrue(failure[0].getWidth() >= 600);
                 assertTrue(failure[0].getHeight() < 450, "Collapsed diagnostics must stay compact");
+                var copy = find(failure[0], JButton.class, "startup.failure.copy");
+                assertNotNull(copy);
+                assertTrue(copy.isShowing() && copy.isEnabled(), "Diagnostics can be copied without expanding the trace");
                 JToggleButton toggle = find(failure[0], JToggleButton.class);
                 int before = failure[0].getHeight(); toggle.doClick();
                 assertTrue(failure[0].getHeight() > before + 150);
@@ -67,9 +70,13 @@ class StartupUiSmokeTest {
     }
 
     private static <T extends Component> T find(Component component, Class<T> type) {
-        if (type.isInstance(component)) return type.cast(component);
+        return find(component, type, null);
+    }
+
+    private static <T extends Component> T find(Component component, Class<T> type, String name) {
+        if (type.isInstance(component) && (name == null || name.equals(component.getName()))) return type.cast(component);
         if (component instanceof Container container) for (Component child : container.getComponents()) {
-            T found = find(child, type); if (found != null) return found;
+            T found = find(child, type, name); if (found != null) return found;
         }
         return null;
     }

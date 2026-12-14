@@ -29,7 +29,7 @@ class SwingServerMonitorTest {
         return null;
     }
     private static void layout(Container parent) { parent.doLayout(); for (Component c : parent.getComponents()) if (c instanceof Container child) layout(child); }
-    private static void screenshot(SwingServerMonitor view, String file, int width, int height) throws Exception {
+    private static void screenshot(JComponent view, String file, int width, int height) throws Exception {
         view.setSize(width, height); layout(view);
         BufferedImage image = new BufferedImage(width * 2, height * 2, BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = image.createGraphics(); graphics.scale(2, 2); view.printAll(graphics); graphics.dispose();
@@ -51,10 +51,61 @@ class SwingServerMonitorTest {
         }
     }
     @Test void processRowsRetainCommandNamesAndRejectHeaders() {
-        var rows = SwingServerMonitor.parseProcesses("PID USER CPU MEM RSS CMD\n 42 root 12.5 3.1 1024 /usr/bin/java app name\ninvalid\n");
+        var cpu = (MonitorDetailData.Cpu) MonitorDetailData.parse("cpu", """
+                Load average: 0.25 0.40 0.88
+                CPU(s): 8
+                Model name: Fixture processor
+                ---PROCESSES---
+                PID USER CPU MEM RSS CMD
+                 42 root 12.5 3.1 1024 /usr/bin/java app name
+                invalid
+                """);
+        assertEquals(java.util.List.of("0.25", "0.40", "0.88"), cpu.load());
+        var rows = cpu.processes();
         assertEquals(1, rows.size());
-        assertEquals("42", rows.getFirst()[0]);
-        assertEquals("/usr/bin/java app name", rows.getFirst()[5]);
+        assertEquals("42", rows.getFirst().pid());
+        assertEquals("/usr/bin/java app name", rows.getFirst().command());
+        assertEquals(1024L * 1024, rows.getFirst().resident());
+    }
+
+    @Test void decodesMemoryNetworkAndMountsWithoutInventingMissingValues() {
+        var memory = (MonitorDetailData.Memory) MonitorDetailData.parse("mem", """
+                  total used free shared buff/cache available
+                Mem:  16384000 6553600 4751360 256 5079040 9781248
+                Swap: 8388608 3355443 5033165
+                ---SWAP---
+                Swap: N/A
+                ---PROCESSES---
+                42 root 10.0 1.0 65536 java
+                """);
+        assertEquals(40, memory.physical().percent());
+        assertEquals(40, memory.swap().percent());
+        assertEquals(9781248L * 1024, memory.physical().available());
+        assertEquals(1, memory.processes().size());
+        var mac = (MonitorDetailData.Memory) MonitorDetailData.parse("mem",
+                "Total: 17179869184 B\nSwap: total = 2048.00M used = 320.00M free = 1728.00M");
+        assertEquals(16L * 1024 * 1024 * 1024, mac.physical().total());
+        assertEquals(-1, mac.physical().available());
+        assertEquals(16, mac.swap().percent());
+        var network = (MonitorDetailData.Network) MonitorDetailData.parse("ip", """
+                ---ADDRESS---
+                eth0 UP 192.0.2.8/24 fe80::d22/64
+                eth1 DOWN
+                ---ROUTE---
+                default via 192.0.2.1 dev eth0 proto dhcp
+                192.0.2.0/24 dev eth0 proto kernel
+                """);
+        assertEquals(java.util.List.of("192.0.2.8/24", "fe80::d22/64"), network.interfaces().getFirst().addresses());
+        assertTrue(network.interfaces().get(1).addresses().isEmpty());
+        assertEquals(new MonitorDetailData.Route("default", "192.0.2.1", "eth0"), network.routes().getFirst());
+        var mounts = (MonitorDetailData.Storage) MonitorDetailData.parse("disk", """
+                Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on
+                /dev/disk1 1048576 524288 524288 50% 15 1000 1% /Volumes/Work Files
+                /dev/disk2 2097152 524288 1572864 25% 23 1000 2% /
+                """);
+        assertEquals("/", mounts.mounts().getFirst().path());
+        assertEquals("/Volumes/Work Files", mounts.mounts().getLast().path());
+        assertEquals(1024L * 1024 * 1024, mounts.mounts().getLast().total());
     }
     @Test void nativeLayoutUpdatesWithoutGrowingAndAdaptsToWidthAndTheme() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -104,6 +155,78 @@ class SwingServerMonitorTest {
                 assertTrue(((JLabel) named(view, "monitor.state")).getText().contains("已断开"));
             } catch (Exception error) { throw new RuntimeException(error); }
             finally { if (view != null) view.close(); }
+        });
+    }
+
+    @Test void visualDetailsShowStructuredValuesInBothThemes() throws Exception {
+        String longMounts = java.util.stream.IntStream.range(0, 32)
+                .mapToObj(index -> "tmpfs 1048576 32768 1015808 4% /run/containers/" + "a".repeat(80) + "/" + index)
+                .collect(java.util.stream.Collectors.joining("\n"));
+        var fixtures = java.util.Map.of(
+                "mem", """
+                        total used free shared buff/cache available
+                        Mem: 15Gi 6.3Gi 396Mi 302Mi 8.3Gi 9.3Gi
+                        Swap: 8.0Gi 3.2Gi 4.8Gi
+                        ---PROCESSES---
+                        42 root 4.2 9.1 1480196 java
+                        132 demo 0.3 3.3 544000 worker
+                        """,
+                "ip", """
+                        ---ADDRESS---
+                        eth0 UP 192.0.2.19/24 fe80::19/64
+                        eth1 DOWN
+                        ---ROUTE---
+                        default via 192.0.2.1 dev eth0
+                        192.0.2.0/24 dev eth0 proto kernel
+                        """,
+                "disk", """
+                        Filesystem 1024-blocks Used Available Capacity Mounted on
+                        /dev/sda1 118489088 25165824 93323264 23% /
+                        /dev/sdb1 1895825408 1107296256 788529152 59% /data
+                        """ + longMounts,
+                "os", "Static hostname: srv-production\nOperating System: Debian GNU/Linux 13\nArchitecture: x86-64");
+        SwingUtilities.invokeAndWait(() -> {
+            var i18n = new I18nService(Locale.SIMPLIFIED_CHINESE);
+            for (AppTheme theme : AppTheme.values()) {
+                SwingTheme.install(theme, "#3574f0", "SansSerif", 13);
+                for (var fixture : fixtures.entrySet()) {
+                    var contents = new MonitorDetailView(i18n, () -> {});
+                    String type = fixture.getKey();
+                    contents.reset(type, i18n.get("sysinfo." + ("ip".equals(type) ? "network" : type)),
+                            "srv-production  ·  Debian GNU/Linux 13", 75, 90);
+                    contents.update(MonitorDetailData.parse(type, fixture.getValue()));
+                    contents.updateSample(sample(4, null), java.util.List.of(15_000d, 87_000d, 42_000d, 58_000d));
+                    var surface = new JPanel(new BorderLayout());
+                    surface.setBackground(SwingTheme.color("popup"));
+                    surface.add(contents);
+                    String label = switch (type) {
+                        case "mem" -> "交换空间";
+                        case "ip" -> "默认路由";
+                        case "disk" -> "根分区已用 23%";
+                        default -> "x86-64";
+                    };
+                    assertTrue(NativeSettingsProbeForMonitor.labels(contents).stream()
+                            .map(JLabel.class::cast).anyMatch(text -> label.equals(text.getText())));
+                    try {
+                        screenshot(surface, "server-monitor-detail-" + type + "-" + theme.name().toLowerCase(Locale.ROOT), 652, 434);
+                    } catch (Exception error) { throw new RuntimeException(error); }
+                    var close = named(contents, "monitor.closeDetails");
+                    assertEquals(new Dimension(20, 20), close.getSize());
+                    if ("disk".equals(type)) {
+                        var table = (JTable) named(contents, "monitor.mounts");
+                        assertEquals(34, table.getRowCount());
+                        assertEquals("/data", table.getValueAt(1, 0));
+                        var usage = (JLabel) table.prepareRenderer(table.getCellRenderer(1, 3), 1, 3);
+                        assertEquals("59%", usage.getText());
+                        var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, table);
+                        assertEquals(viewport.getExtentSize().width, table.getWidth());
+                        Rectangle tableArea = SwingUtilities.convertRectangle(table,
+                                new Rectangle(0, 0, table.getWidth(), table.getHeight()), viewport.getView());
+                        assertTrue(viewport.getViewRect().intersection(tableArea).height / table.getRowHeight() >= 10,
+                                "A full mount list must fit at least ten rows without scrolling");
+                    }
+                }
+            }
         });
     }
 }

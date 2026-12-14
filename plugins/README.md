@@ -266,3 +266,9 @@ ServiceLoader；SPI 文件仍位于各 JAR 内部。
 Session 和 Program 插件通过 `context.fonts()` 读取终端、界面字体并订阅变化，
 不修改宿主全局设置。线程、生命周期和新 SDK 发布状态见
 [`docs/plugin-fonts.md`](../docs/plugin-fonts.md)。
+
+## 文件预览与编辑插件
+
+`plugin-file-preview` 为独立 PROGRAM 插件，提供本地/SFTP 小文本高亮编辑、保存前左右对比、
+版本冲突检查和备份，以及常用图片预览。使用公共 SDK 2.1.0，要求宿主 0.2.4 Beta+。
+构建、安装、格式范围和大小限制见 [插件说明](plugin-file-preview/README.md)。

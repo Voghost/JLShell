@@ -108,7 +108,8 @@ public class LocalShellLauncher {
                 int rows = request.shellRequest().terminalSize().rows();
                 JlshellSettingsProvider settingsProvider =
                         new JlshellSettingsProvider(
-                                request.fontProfile(), request.colorScheme(), request.runtimeSettings(), shortcutRegistry);
+                                request.fontProfile(), request.colorScheme(), request.runtimeSettings(), shortcutRegistry,
+                                () -> fontProfileService.activeProfile().size());
                 settingsProvider.setHighlights(highlights);
                 LocalShellTtyConnector ttyConnector =
                         new LocalShellTtyConnector(displayName, command, cols, rows, executorService, charset);

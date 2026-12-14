@@ -2,11 +2,13 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.ui.model.ServerMonitorSnapshot;
 import com.jlshell.ui.service.I18nService;
+import com.jlshell.ui.swing.idea.IdeaComponentPopup;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.Path2D;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.concurrent.CompletableFuture;
@@ -18,14 +20,10 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
     private final JLabel host = new JLabel(), state = new JLabel();
     private final Map<String, Metric> metrics = new LinkedHashMap<>();
     private final Function<String, CompletableFuture<String>> query;
-    private final JPopupMenu details = new JPopupMenu();
-    private final JLabel detailTitle = new JLabel();
-    private final JTextArea detailText = new JTextArea(6, 58);
-    private final javax.swing.table.DefaultTableModel processRows = new javax.swing.table.DefaultTableModel() {
-        public boolean isCellEditable(int row, int column) { return false; }
-    };
-    private final JTable processTable = new JTable(processRows);
-    private final JScrollPane processScroll = new JScrollPane(processTable);
+    private final JPanel summary = new JPanel(new BorderLayout(8, 0));
+    private final MonitorDetailView detailView;
+    private final IdeaComponentPopup details;
+    private ServerMonitorSnapshot latest;
     private final Timer detailTimer;
     private String detailType;
     private long sample = -1, request;
@@ -52,8 +50,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         this.query = query;
         setName("monitor.native");
         setBorder(BorderFactory.createEmptyBorder(3, 10, 5, 10));
-        JPanel header = new JPanel(new BorderLayout(16, 0));
-        header.setOpaque(false);
+        summary.setOpaque(false);
         host.setName("monitor.host");
         host.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         host.addMouseListener(new MouseAdapter() {
@@ -63,7 +60,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         host.setFont(host.getFont().deriveFont(Font.PLAIN));
         state.setFont(state.getFont().deriveFont(Font.PLAIN));
         secondary(state);
-        header.add(host, BorderLayout.CENTER);
+        summary.add(host, BorderLayout.CENTER);
         JPanel statusLine = new JPanel(new BorderLayout(6, 0));
         statusLine.setOpaque(false);
         JLabel info = new JLabel(new WorkbenchIcon(WorkbenchIcon.Kind.INFO));
@@ -72,8 +69,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         info.getAccessibleContext().setAccessibleName(i18n.get("monitor.interval"));
         statusLine.add(state, BorderLayout.CENTER);
         statusLine.add(info, BorderLayout.EAST);
-        header.add(statusLine, BorderLayout.EAST);
-        add(header, BorderLayout.NORTH);
+        summary.add(statusLine, BorderLayout.EAST);
+        restoreSummary();
         JPanel grid = new MetricGrid();
         grid.setOpaque(false);
         JScrollPane viewport = new JScrollPane(grid);
@@ -88,49 +85,10 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         }
         host.setText(i18n.get("monitor.waiting"));
         state.setText("");
-        JPanel content = new JPanel(new BorderLayout(0, 8));
-        content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        detailTitle.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
-        content.add(detailTitle, BorderLayout.NORTH);
-        detailText.setEditable(false);
-        detailText.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIManager.getFont("defaultFont").getSize()));
-        detailText.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        JScrollPane scroll = new JScrollPane(detailText);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        JPanel body = new JPanel(new BorderLayout(0, 8));
-        body.add(scroll);
-        processRows.setColumnIdentifiers(new String[]{i18n.get("sysinfo.process.pid"), i18n.get("sysinfo.process.user"),
-                "CPU %", i18n.get("sysinfo.process.memoryPercent"), "RSS KB", i18n.get("sysinfo.process.command")});
-        int[] widths = {54, 80, 60, 60, 80, 220};
-        for (int i = 0; i < widths.length; i++) processTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
-        processTable.setName("monitor.processes");
-        processTable.setFillsViewportHeight(true);
-        processTable.setRowHeight(Math.max(24, processTable.getRowHeight()));
-        processScroll.setPreferredSize(new Dimension(580, 180));
-        processScroll.setBorder(BorderFactory.createEmptyBorder());
-        processTable.addMouseListener(new MouseAdapter() {
-            public void mouseClicked(MouseEvent e) {
-                int row = processTable.rowAtPoint(e.getPoint()), column = processTable.columnAtPoint(e.getPoint());
-                if (row >= 0 && column == 0) {
-                    String pid = String.valueOf(processTable.getValueAt(row, column));
-                    Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(pid), null);
-                    processTable.setToolTipText(i18n.get("sysinfo.process.copied"));
-                }
-            }
-        });
-        processTable.setToolTipText(i18n.get("sysinfo.process.copyHint"));
-        body.add(processScroll, BorderLayout.SOUTH);
-        content.add(body);
-        details.add(content);
+        detailView = new MonitorDetailView(i18n, this::closeDetails);
+        details = new IdeaComponentPopup(detailView, this::cancelDetails);
         details.setName("monitor.details");
-        details.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
-            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {}
-            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) { cancelDetails(); }
-            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { cancelDetails(); }
-        });
-        detailTimer = new Timer(3000, e -> {
-            if (details.isVisible() && ("cpu".equals(detailType) || "mem".equals(detailType))) refreshDetails();
-        });
+        detailTimer = new Timer(3000, e -> refreshDetails());
     }
 
     private static void secondary(JLabel label) {
@@ -151,81 +109,83 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         metrics.get("ip").accept(value.network(), next);
         metrics.get("disk").accept(value.disk(), next);
         sample = value.sample();
+        latest = value;
+        if (detailType != null) updateDetailSample();
     }
 
     void disconnected() {
         disconnected = true;
         state.setText(i18n.get("monitor.disconnected"));
-        cancelDetails();
-        details.setVisible(false);
+        closeDetails();
         metrics.values().forEach(metric -> metric.setEnabled(false));
     }
 
     private void showDetails(String type, String title, JComponent anchor) {
-        if (closed || disconnected) return;
-        if (details.isVisible() && type.equals(detailType)) { details.setVisible(false); return; }
-        details.setVisible(false);
+        if (closed || disconnected || !anchor.isShowing()) return;
+        boolean toggling = details.isShowing() && type.equals(detailType);
+        closeDetails();
+        if (toggling) return;
         detailType = type;
-        detailTitle.setText(title + "  ·  " + host.getText());
-        detailText.setText(i18n.get("monitor.loading"));
-        processRows.setRowCount(0);
-        processScroll.setVisible("cpu".equals(detailType) || "mem".equals(detailType));
-        SwingTheme.update(details);
-        detailText.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIManager.getFont("defaultFont").getSize()));
-        Dimension size = details.getPreferredSize();
-        Rectangle screen = getGraphicsConfiguration().getBounds();
-        size.width = Math.min(size.width, screen.width - 40);
-        size.height = Math.min(size.height, screen.height / 2);
-        details.setPopupSize(size);
-        details.show(anchor, 0, -size.height - 4);
+        SwingTheme.update(detailView);
+        detailView.reset(type, title, host.getText(), warningThreshold, dangerThreshold);
+        updateDetailSample();
+        GraphicsConfiguration graphics = anchor.getGraphicsConfiguration();
+        Rectangle screen = graphics.getBounds();
+        Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(graphics);
+        int width = Math.min(652, screen.width - insets.left - insets.right - 38);
+        int height = Math.min(switch (type) {
+            case "cpu", "mem" -> 434;
+            case "os" -> 272;
+            default -> 404;
+        }, screen.height - insets.top - insets.bottom - 38);
+        detailView.setPreferredSize(new Dimension(width, height));
+        details.show(anchor, 0, -height - 14);
         refreshDetails();
-        detailTimer.start();
+        if ("cpu".equals(type) || "mem".equals(type)) detailTimer.start();
     }
 
     private void refreshDetails() {
         if (closed || inFlight || detailType == null) return;
         inFlight = true;
         long current = ++request;
-        query.apply(detailType).whenComplete((text, error) -> SwingUtilities.invokeLater(() -> {
-            if (closed || request != current) return;
-            inFlight = false;
-            if (!details.isVisible()) return;
-            int position = detailText.getCaretPosition();
-            String result = error != null ? i18n.get("monitor.failed")
-                    : text == null || text.isBlank() ? i18n.get("monitor.empty") : text.strip();
-            String[] sections = result.split("---PROCESSES---", 2);
-            detailText.setText(sections[0].strip());
-            processRows.setRowCount(0);
-            if (sections.length == 2) for (String[] row : parseProcesses(sections[1])) processRows.addRow(row);
-            processScroll.setVisible(sections.length == 2);
-            detailText.setRows(Math.max(2, Math.min(8, detailText.getLineCount())));
-            processScroll.setPreferredSize(new Dimension(580,
-                    processTable.getTableHeader().getPreferredSize().height + Math.max(1, processRows.getRowCount()) * processTable.getRowHeight() + 4));
-            Point location = details.getLocationOnScreen();
-            int previousHeight = details.getHeight();
-            details.setPreferredSize(null);
-            Dimension preferred = details.getPreferredSize();
-            preferred.width = Math.min(preferred.width, getGraphicsConfiguration().getBounds().width - 40);
-            preferred.height = Math.min(preferred.height, getGraphicsConfiguration().getBounds().height / 2);
-            details.setPopupSize(preferred);
-            details.setLocation(location.x, Math.max(getGraphicsConfiguration().getBounds().y + 8, location.y + previousHeight - preferred.height));
-            details.revalidate();
-            detailText.setCaretPosition(Math.min(position, detailText.getDocument().getLength()));
-        }));
+        String type = detailType;
+        CompletableFuture<String> response;
+        try { response = query.apply(type); }
+        catch (RuntimeException error) { response = CompletableFuture.failedFuture(error); }
+        response.thenApplyAsync(text -> MonitorDetailData.parse(type, text))
+                .whenComplete((data, error) -> SwingUtilities.invokeLater(() -> {
+                    if (closed || request != current) return;
+                    inFlight = false;
+                    if (!details.isShowing()) return;
+                    if (error != null) detailView.failed();
+                    else {
+                        detailView.update(data);
+                        updateDetailSample();
+                    }
+                }));
     }
 
-    static java.util.List<String[]> parseProcesses(String text) {
-        java.util.List<String[]> rows = new java.util.ArrayList<>();
-        for (String line : text.split("\\R")) {
-            String[] values = line.strip().split("\\s+", 6);
-            if (values.length == 6 && values[0].matches("\\d+")) rows.add(values);
-            if (rows.size() >= 10) break;
-        }
-        return rows;
+    private void updateDetailSample() {
+        var metric = metrics.get(detailType);
+        detailView.updateSample(latest, metric == null ? List.of() : List.copyOf(metric.history));
     }
 
-    private void cancelDetails() { request++; inFlight = false; detailType = null; if (detailTimer != null) detailTimer.stop(); }
-    public void close() { closed = true; cancelDetails(); details.setVisible(false); unbind.run(); }
+    private void closeDetails() { details.close(); }
+
+    private void cancelDetails() {
+        request++;
+        inFlight = false;
+        detailType = null;
+        detailTimer.stop();
+    }
+
+    JComponent summary() { return summary; }
+
+    void restoreSummary() {
+        if (summary.getParent() != this) add(summary, BorderLayout.NORTH);
+    }
+
+    public void close() { closed = true; closeDetails(); unbind.run(); }
 
     private final class Metric extends JButton {
         private final String type;

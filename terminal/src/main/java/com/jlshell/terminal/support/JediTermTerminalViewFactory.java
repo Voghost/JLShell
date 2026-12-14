@@ -90,7 +90,8 @@ public class JediTermTerminalViewFactory implements TerminalViewFactory {
                 awtFontReadyHook.run();
                 JlshellSettingsProvider settingsProvider =
                         new JlshellSettingsProvider(
-                                request.fontProfile(), request.colorScheme(), request.runtimeSettings(), shortcutRegistry);
+                                request.fontProfile(), request.colorScheme(), request.runtimeSettings(), shortcutRegistry,
+                                () -> fontProfileService.activeProfile().size());
                 settingsProvider.setHighlights(highlights);
                 JlshellJediTermWidget widget = JlshellJediTermWidget.create(
                         request.shellRequest().terminalSize().columns(),

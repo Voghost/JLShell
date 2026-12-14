@@ -4,15 +4,90 @@ import com.jediterm.terminal.model.StyleState;
 import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jlshell.core.model.FontProfile;
 import com.jlshell.terminal.model.TerminalColorScheme;
+import com.jlshell.terminal.model.TerminalRuntimeSettings;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Font;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseWheelEvent;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TerminalVisualRefreshTest {
+
+    @Test
+    void controlWheelZoomsOnlyThisTerminalAndMenuRestoresTheLatestSetting() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            var initial = new FontProfile("Monospaced", 13, false, 1);
+            var defaultSize = new AtomicInteger(13);
+            var settings = new JlshellSettingsProvider(initial, TerminalColorScheme.dark(),
+                    TerminalRuntimeSettings.defaults(), null, defaultSize::get);
+            var otherTerminal = new JlshellSettingsProvider(initial, TerminalColorScheme.dark());
+            var style = new StyleState();
+            var panel = new CountingPanel(settings, new TerminalTextBuffer(80, 24, style), style);
+            panel.init(new javax.swing.JScrollBar());
+            try {
+                panel.refreshVisuals();
+                int baseline = panel.resizes;
+                var normalDispatches = new AtomicInteger();
+                panel.addMouseWheelListener(event -> normalDispatches.incrementAndGet());
+
+                panel.dispatchEvent(wheel(panel, 0, -1));
+                assertEquals(1, normalDispatches.get());
+                assertEquals(13, settings.getTerminalFontSize());
+                int ctrl = InputEvent.CTRL_DOWN_MASK;
+                assertTrue(dispatchWheel(panel, ctrl, -1));
+                assertEquals(14, settings.getTerminalFontSize());
+                assertEquals(14, settings.getTerminalFontFor('中', Font.PLAIN).getSize());
+                assertEquals(baseline + 1, panel.resizes);
+                assertTrue(dispatchWheel(panel, ctrl, 1));
+                assertEquals(13, settings.getTerminalFontSize());
+                assertTrue(dispatchWheel(panel, ctrl, -.4));
+                assertEquals(13, settings.getTerminalFontSize());
+                assertTrue(dispatchWheel(panel, ctrl, -.7));
+                assertEquals(14, settings.getTerminalFontSize());
+                assertEquals(1, normalDispatches.get());
+                assertEquals(13, otherTerminal.getTerminalFontSize());
+
+                settings.updateFontProfile(new FontProfile("Monospaced", 19, false, 1.2));
+                assertEquals(14, settings.getTerminalFontSize());
+                assertEquals(1.2f, settings.getLineSpacing());
+                defaultSize.set(17);
+                panel.setPopupPresenter((invoker, x, y, actions) -> {
+                    var reset = actions.stream().filter(action -> "terminal.action.resetFontSize".equals(action.label()))
+                            .findFirst().orElseThrow();
+                    assertTrue(reset.enabled());
+                    reset.action().run();
+                });
+                panel.createPopupMenu(panel).show(panel, 0, 0);
+                assertEquals(17, settings.getTerminalFontSize());
+                assertEquals(1.2f, settings.getLineSpacing());
+
+                dispatchWheel(panel, ctrl, -40);
+                assertEquals(32, settings.getTerminalFontSize());
+                dispatchWheel(panel, ctrl, 40);
+                assertEquals(8, settings.getTerminalFontSize());
+            } finally {
+                panel.dispose();
+            }
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static boolean dispatchWheel(CountingPanel panel, int modifiers, double rotation) {
+        var event = wheel(panel, modifiers, rotation);
+        panel.dispatchEvent(event);
+        return event.isConsumed();
+    }
+
+    private static MouseWheelEvent wheel(CountingPanel panel, int modifiers, double rotation) {
+        return new MouseWheelEvent(panel, MouseWheelEvent.MOUSE_WHEEL, System.currentTimeMillis(), modifiers,
+                10, 10, 10, 10, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, (int) rotation, rotation);
+    }
 
     @Test
     void existingTextAndHistoryFollowThemeWhileRemoteRgbRemainsLiteral() throws Exception {

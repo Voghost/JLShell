@@ -42,6 +42,7 @@ public class PluginsTabView {
     private final com.jlshell.plugin.api.lifecycle.Registration catalogSubscription;
     private final com.jlshell.plugin.api.lifecycle.Registration programCatalogSubscription;
     public static final String NATIVE_VIEW = "jlshell.plugin.swingView";
+    public static final String TOOL_ICON = "jlshell.plugin.toolIcon";
     private final java.util.concurrent.atomic.AtomicReference<com.jlshell.ui.swing.SwingPluginList> nativeView = new java.util.concurrent.atomic.AtomicReference<>();
     private volatile boolean disposed;
     private volatile long activationGeneration;
@@ -169,14 +170,24 @@ public class PluginsTabView {
                     openedTab.setContent(content);
                     openedTab.getProperties().put("jlshell.hostExtensions", extensions.get());
                     openedTab.getProperties().put("pluginId", item.tabKey());
+                    openedTab.getProperties().put(TOOL_ICON, com.jlshell.ui.swing.PluginIcons.icon(
+                            item.displayName(i18nService.getLocale()), item.icon(), 18, true));
                     openedTab.getProperties().put(NATIVE_VIEW, (java.util.function.Supplier<javax.swing.JComponent>) () -> {
                         javax.swing.JComponent component=content.get();
                         var host=extensions.get();
                         component.putClientProperty("jlshell.hostExtensions",host);
                         var options=host.viewOptions();
                         if(options!=null) {
-                            component.setPreferredSize(new java.awt.Dimension(options.preferredWidth(),options.preferredHeight()));
-                            component.setMinimumSize(new java.awt.Dimension(options.minimumWidth(),options.minimumHeight()));
+                            var preferred=component.getPreferredSize();
+                            var minimum=component.isMinimumSizeSet() ? component.getMinimumSize() : new java.awt.Dimension();
+                            if(options.preferredWidth()>0 || options.preferredHeight()>0)
+                                component.setPreferredSize(new java.awt.Dimension(
+                                        options.preferredWidth()>0 ? options.preferredWidth() : preferred.width,
+                                        options.preferredHeight()>0 ? options.preferredHeight() : preferred.height));
+                            if(options.minimumWidth()>0 || options.minimumHeight()>0)
+                                component.setMinimumSize(new java.awt.Dimension(
+                                        Math.max(options.minimumWidth(),minimum.width),
+                                        Math.max(options.minimumHeight(),minimum.height)));
                         }
                         component.addComponentListener(new java.awt.event.ComponentAdapter() {
                             private void publish() {

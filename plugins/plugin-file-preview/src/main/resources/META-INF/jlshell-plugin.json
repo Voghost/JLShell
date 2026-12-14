@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "com.jlshell.file-preview",
+  "version": "1.0.0",
+  "scope": "PROGRAM",
+  "entrypoint": "com.jlshell.preview.FilePreviewPlugin",
+  "defaultLocale": "zh-CN",
+  "displayName": "文件预览与编辑",
+  "description": "本地与 SFTP 文本高亮、保存前对比和常用图片预览。",
+  "author": "JLShell",
+  "license": "MIT",
+  "repository": "https://github.com/Voghost/JLShell",
+  "minHostVersion": "0.2.4",
+  "maxHostVersion": ""
+}

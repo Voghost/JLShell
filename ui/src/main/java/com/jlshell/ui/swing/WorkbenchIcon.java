@@ -10,7 +10,7 @@ import java.awt.geom.Path2D;
 
 /** 独立的 16px 线条图标，使用逻辑坐标，由 Swing 的 HiDPI 变换缩放。 */
 public record WorkbenchIcon(Kind kind) implements Icon {
-    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, USER, HELP, INFO, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, EXPAND_ALL, COLLAPSE_ALL }
+    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, EXPAND_ALL, COLLAPSE_ALL }
     public int getIconWidth() { return 16; }
     public int getIconHeight() { return 16; }
 
@@ -84,6 +84,11 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                 }
                 case MENU -> { for (int i = 4; i <= 12; i += 4) g.drawLine(3, i, 13, i); }
                 case MONITOR -> { g.drawRoundRect(1, 2, 14, 11, 2, 2); g.drawLine(4, 10, 4, 7); g.drawLine(8, 10, 8, 5); g.drawLine(12, 10, 12, 8); }
+                case COMPUTER -> {
+                    g.drawRoundRect(1, 2, 14, 10, 2, 2);
+                    g.drawLine(8, 12, 8, 14);
+                    g.drawLine(5, 14, 11, 14);
+                }
                 case SPLIT_RIGHT, SPLIT_DOWN -> {
                     // IDEA expui/general/splitVertically、splitHorizontally.svg 的 16px 几何。
                     g.draw(new java.awt.geom.RoundRectangle2D.Double(2.5, 2.5, 11, 11, 3, 3));

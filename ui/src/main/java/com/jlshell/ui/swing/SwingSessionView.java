@@ -2,6 +2,7 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.service.TerminalViewHandle;
 import com.jlshell.terminal.support.SwingExecutors;
+import com.jlshell.terminal.support.JlshellJediTermWidget;
 import com.jlshell.ui.theme.ThemeService;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.view.SessionWorkspaceTab;
@@ -11,11 +12,14 @@ import com.jlshell.ui.model.WorkspacePage;
 import com.jlshell.ui.model.WorkspaceTabs;
 import com.jlshell.plugin.api.lifecycle.Registration;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -46,7 +50,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     private java.util.function.Supplier<SwingSftpBrowser> filesFactory;
     private SwingSftpBrowser files;
     private java.awt.Component fileComponent;
-    private final ThemeService themes;
     private TerminalWorkspaceView terminalView;
     private final String terminalSettingsLabel;
     private final WorkspaceTabs model;
@@ -64,7 +67,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     SwingStatusBar.SessionInfo statusInfo() {
         String encoding = handle == null ? "" : handle.encodingName();
         String terminal = encoding;
-        if (handle != null && handle.component() instanceof com.jlshell.terminal.support.JlshellJediTermWidget widget) {
+        if (handle != null && handle.component() instanceof JlshellJediTermWidget widget) {
             var buffer = widget.getTerminalTextBuffer();
             terminal += " · " + buffer.getWidth() + " × " + buffer.getHeight();
         }
@@ -127,7 +130,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     SwingSessionView(WorkspaceTabs model, ThemeService themes, String monitoringTitle,
                      TerminalWorkspaceView terminalView, String terminalSettingsLabel, I18nService i18n) {
         super(new BorderLayout());
-        this.themes = themes;
         this.i18n = i18n;
         this.model = model;
         this.monitoringTitle = monitoringTitle;
@@ -210,6 +212,28 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         return "";
     }
 
+    Icon pluginToolIcon(String key) {
+        int index = toolIndex(key);
+        return index >= 3 && pageTabs.get(index).getProperties().get(PluginsTabView.TOOL_ICON) instanceof Icon icon
+                ? icon : null;
+    }
+
+    private WorkspacePage closableTool(String key) {
+        int index = key == null ? -1 : toolIndex(key);
+        return index >= 3 && pageTabs.get(index).isClosable() ? pageTabs.get(index) : null;
+    }
+
+    boolean canCloseTool(String key) { return closableTool(key) != null; }
+
+    void closeTool(String key) {
+        WorkspacePage tab = closableTool(key);
+        if (tab == null || !model.pages().contains(tab)) return;
+        followingToolSelection = true;
+        try { model.remove(tab); }
+        finally { followingToolSelection = false; }
+        tab.closed();
+    }
+
     java.awt.Component toolComponent(String key) {
         int index = toolIndex(key);
         if (index == 0) return monitoring;
@@ -227,6 +251,12 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
 
     /** 底部工具窗只保留会话监控；文件和插件页交由右侧工具窗显示。 */
     public JPanel toolWindow() { return monitoring; }
+
+    JComponent monitorSummary() { return status == null ? null : status.summary(); }
+
+    void restoreMonitorSummary() {
+        if (status != null) status.restoreSummary();
+    }
 
     java.awt.Component rightToolWindow() { return rightHost; }
 
@@ -342,7 +372,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         });
         for (int index = 2; index < model.pages().size(); index++) {
             WorkspacePage tab = model.pages().get(index);
-            preparedPages.computeIfAbsent(tab, key -> SwingPluginPage.prepare(key, i18n, themes));
+            preparedPages.computeIfAbsent(tab, SwingPluginPage::prepare);
         }
         List<WorkspacePage> tabs = List.copyOf(model.pages());
         var prepared = new java.util.IdentityHashMap<>(preparedPages);
@@ -354,7 +384,6 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             pageTabs = tabs;
             pageTitles = pages.stream().map(Page::title).toList();
             pagePluginIds = pages.stream().map(Page::pluginId).toList();
-            pluginPages.forEach((tab, page) -> { int index = tabs.indexOf(tab); if (index >= 0) page.updateTitle(pageTitles.get(index)); });
             // 使用不可变页面快照。
             nativePrepared = prepared;
             pluginPages.entrySet().removeIf(entry -> {
@@ -420,6 +449,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         if (status != null) { monitoring.remove(status); status.close(); }
         status = monitorFactory.get();
         monitoring.add(status, BorderLayout.CENTER);
+        toolPagesChanged.run();
         revalidate();
     }
 
@@ -431,6 +461,11 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             javax.swing.JComponent component = viewHandle.component();
             TerminalPopupBridge.install(component, terminalSettingsLabel,
                     () -> SwingUtilities.invokeLater(terminalView::openFontSettings));
+            if (!localSession) {
+                JComponent dropTarget = component instanceof JlshellJediTermWidget widget
+                        ? widget.getTerminalPanel() : component;
+                dropTarget.setTransferHandler(new TerminalFileUpload(viewHandle));
+            }
             component.setVisible(true);
             terminal.setVisible(true);
             terminalBody.add(component, BorderLayout.CENTER);
@@ -438,6 +473,32 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             terminalBody.repaint();
             if(isShowing()) viewHandle.requestFocus();
         });
+    }
+
+    private final class TerminalFileUpload extends TransferHandler {
+        private final TerminalViewHandle dropHandle;
+
+        TerminalFileUpload(TerminalViewHandle dropHandle) {
+            this.dropHandle = dropHandle;
+        }
+
+        @Override public boolean canImport(TransferSupport support) {
+            if (closed || handle != dropHandle || filesFactory == null
+                    || files != null && !files.acceptsTerminalUpload()
+                    || !SwingSftpBrowser.supportsUpload(support)
+                    || (support.getSourceDropActions() & COPY) == 0) return false;
+            support.setDropAction(COPY);
+            return true;
+        }
+
+        @Override public boolean importData(TransferSupport support) {
+            if (!canImport(support)) return false;
+            String cwd = terminalView.cwdProperty().get();
+            return ensureFiles().uploadFromTerminal(support.getTransferable(), cwd, () -> {
+                selectToolPage(1);
+                showToolPage.accept(1);
+            });
+        }
     }
 
     public void disconnected(String reason, Runnable reconnect) {
