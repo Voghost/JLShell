@@ -434,6 +434,166 @@ class SwingSftpBrowserTest {
         } finally { edt(() -> { browser.close(); return null; }); }
     }
 
+    @Test void dropsFilesBothWaysAcrossTheFilePanes() throws Exception {
+        Path source = Files.writeString(temporary.resolve("local.txt"), "local");
+        var session = mock(SshSession.class);
+        var service = mock(SftpService.class);
+        var uploaded = new CompletableFuture<TransferRequest>();
+        var downloaded = new CompletableFuture<TransferRequest>();
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote", List.of(file("/remote/remote.txt", "remote.txt")))));
+        when(service.upload(eq(session), any(), any())).thenAnswer(call -> {
+            uploaded.complete(call.getArgument(1));
+            return CompletableFuture.completedFuture(null);
+        });
+        when(service.download(eq(session), any(), any())).thenAnswer(call -> {
+            downloaded.complete(call.getArgument(1));
+            return CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            return new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary);
+        });
+        var frame = edt(() -> {
+            JFrame window = new JFrame("JLShell file drop test");
+            window.add(browser);
+            window.setSize(650, 540);
+            window.setVisible(true);
+            return window;
+        });
+        try {
+            var local = (JTable) named(browser, "sftp.local.table");
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            await(() -> local.getRowCount() == 1 && remote.getRowCount() == 1);
+            edt(() -> {
+                assertTrue(dropSelected(local, remote));
+                return null;
+            });
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                ((JCheckBox) named(dialog, "sftp.skipDropConfirmation")).setSelected(true);
+                ((JButton) named(dialog, "dialog.ok")).doClick();
+                return null;
+            });
+            assertEquals(source, uploaded.get(5, TimeUnit.SECONDS).localPath());
+            await(() -> browser.activeTransferDescription() == null);
+            edt(() -> {
+                assertTrue(dropSelected(remote, local));
+                return null;
+            });
+            assertEquals(temporary.resolve("remote.txt"), downloaded.get(5, TimeUnit.SECONDS).localPath());
+        } finally {
+            edt(() -> { browser.close(); frame.dispose(); return null; });
+        }
+    }
+
+    private static boolean dropSelected(JTable source, JTable destination) {
+        source.setRowSelectionInterval(0, 0);
+        var clipboard = new java.awt.datatransfer.Clipboard("JLShell test");
+        source.getTransferHandler().exportToClipboard(source, clipboard, TransferHandler.COPY);
+        return ((SwingSftpBrowser.FileTransfer) destination.getTransferHandler())
+                .drop(clipboard.getContents(null), null);
+    }
+
+    private static boolean transferConfirmationIsShowing(Window owner) {
+        return java.util.Arrays.stream(owner.getOwnedWindows())
+                .anyMatch(window -> window.isShowing() && "sftp.dropConfirmation".equals(window.getName()));
+    }
+
+    @Test void confirmsTerminalBatchAndStillConfirmsOverwritesAfterOptOut() throws Exception {
+        Path first = Files.writeString(temporary.resolve("first.txt"), "abc");
+        Path second = Files.writeString(temporary.resolve("second.txt"), "defgh");
+        var i18n = new I18nService(Locale.ENGLISH);
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        var settings = mock(com.jlshell.core.service.AppSettingsService.class);
+        when(settings.get(anyString(), anyString())).thenReturn("false");
+        var collision = new java.util.concurrent.atomic.AtomicBoolean();
+        when(service.listDirectory(eq(session), anyString())).thenAnswer(call -> {
+            String directory = call.getArgument(1);
+            return CompletableFuture.completedFuture(new RemoteDirectoryListing(directory,
+                    collision.get() ? List.of(file(directory + "/first.txt", "first.txt")) : List.of()));
+        });
+        var started = new LinkedBlockingQueue<TransferRequest>();
+        var finishFirst = new CompletableFuture<Void>();
+        when(service.upload(eq(session), any(), any())).thenAnswer(call -> {
+            TransferRequest request = call.getArgument(1);
+            started.add(request);
+            return first.equals(request.localPath()) ? finishFirst : CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            return SwingSftpBrowser.prepare(session, service, i18n, "/default",
+                    com.jlshell.plugin.api.ui.ObservableValue.constant(""), settings).get();
+        });
+        var frame = edt(() -> {
+            JFrame window = new JFrame("JLShell transfer test");
+            window.add(browser);
+            window.setSize(650, 500);
+            window.setVisible(true);
+            return window;
+        });
+        java.awt.datatransfer.Transferable drop = new java.awt.datatransfer.Transferable() {
+            private final java.awt.datatransfer.DataFlavor flavor = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
+            public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() { return new java.awt.datatransfer.DataFlavor[]{flavor}; }
+            public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor candidate) { return flavor.equals(candidate); }
+            public Object getTransferData(java.awt.datatransfer.DataFlavor candidate) { return List.of(first.toFile(), second.toFile()); }
+        };
+        try {
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "/terminal/cwd", () -> {})));
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                assertEquals("/terminal/cwd", ((JTextField) named(dialog, "sftp.dropDestination")).getText());
+                assertTrue(started.isEmpty());
+                ((JCheckBox) named(dialog, "sftp.skipDropConfirmation")).setSelected(true);
+                ((JButton) named(dialog, "dialog.ok")).doClick();
+                return null;
+            });
+            assertEquals("/terminal/cwd/first.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            assertTrue(started.isEmpty());
+            finishFirst.complete(null);
+            assertEquals("/terminal/cwd/second.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            await(() -> browser.activeTransferDescription() == null);
+            edt(() -> {
+                var progress = (SftpTransferProgress) named(browser, "sftp.transferProgress");
+                assertEquals(1.0, progress.fraction());
+                progress.doClick();
+                return null;
+            });
+            await(() -> java.util.Arrays.stream(frame.getOwnedWindows())
+                    .anyMatch(window -> window.isShowing() && "idea.componentPopupWindow".equals(window.getName())));
+            edt(() -> {
+                var popup = namedOwnedWindow(frame, "idea.componentPopupWindow");
+                var table = (JTable) named(popup, "sftp.transferDetails");
+                assertEquals("first.txt", table.getValueAt(0, 0));
+                assertEquals("Completed", table.getValueAt(1, 2));
+                return null;
+            });
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "", () -> {})));
+            assertEquals("/default/first.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            assertEquals("/default/second.txt", started.poll(5, TimeUnit.SECONDS).remotePath());
+            await(() -> browser.activeTransferDescription() == null);
+            verify(settings).set("sftp.skipDropConfirmation", "true");
+
+            collision.set(true);
+            assertTrue(edt(() -> browser.uploadFromTerminal(drop, "/terminal/cwd", () -> {})));
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                assertNull(named(dialog, "sftp.skipDropConfirmation"));
+                ((JButton) named(dialog, "dialog.cancel")).doClick();
+                return null;
+            });
+            assertTrue(started.isEmpty());
+        } finally {
+            edt(() -> { browser.close(); frame.dispose(); return null; });
+        }
+    }
+
     @Test void browsesWithPopupTreeBreadcrumbsTransfersAndThemeChanges() throws Exception {
         Files.createDirectory(temporary.resolve("Documents"));
         Files.createDirectory(temporary.resolve("Projects"));

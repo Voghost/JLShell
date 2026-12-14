@@ -17,6 +17,9 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -55,7 +58,14 @@ public final class ConnectionDialog {
         private final List<ProjectProfile> projects;
         private final int timeout;
         private final JComboBox<ConnectionType> type = new JComboBox<>(ConnectionType.values());
-        private final JTextField name = new JTextField(), host = new JTextField(), port = new JTextField(), user = new JTextField(), keyPath = new JTextField(), remote = new JTextField();
+        private final JTextField name = new JTextField();
+        private final JTextField host = new JTextField() {
+            @Override public void paste() {
+                super.paste();
+                normalizeHost();
+            }
+        };
+        private final JTextField port = new JTextField(), user = new JTextField(), keyPath = new JTextField(), remote = new JTextField();
         private final JPasswordField password = new JPasswordField(), passphrase = new JPasswordField();
         private final JComboBox<AuthenticationType> auth = new JComboBox<>(AuthenticationType.values());
         private final JComboBox<HostKeyVerificationMode> hostKey = new JComboBox<>(HostKeyVerificationMode.values());
@@ -72,7 +82,7 @@ public final class ConnectionDialog {
         private final JPanel passwordRow, keyRow, passphraseRow, localHelp;
         private String vaultId, keyContent;
         private long vaultRevision, listRevision;
-        private boolean closed, updating, loading, testing;
+        private boolean closed, updating, loading, testing, initialFocusSet;
 
         Editor(ConnectionFormData initial, List<ProjectProfile> projects, List<FolderProfile> folders,
                VaultService vault, ConnectionTester tester, int timeout, I18nService i18n, ThemeService themes) {
@@ -141,7 +151,23 @@ public final class ConnectionDialog {
                 public void removeUpdate(DocumentEvent event) { updateValidation(); }
                 public void changedUpdate(DocumentEvent event) { updateValidation(); }
             });
-            addHierarchyListener(event -> SwingUtilities.invokeLater(this::updateValidation));
+            host.setToolTipText(i18n.get("connection.host.input"));
+            host.addFocusListener(new FocusAdapter() {
+                @Override public void focusLost(FocusEvent event) {
+                    if (!event.isTemporary()) normalizeHost();
+                }
+            });
+            addHierarchyListener(event -> {
+                if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0 || !isShowing()) return;
+                SwingUtilities.invokeLater(() -> {
+                    if (closed || !isShowing()) return;
+                    updateValidation();
+                    if (initial.id() == null && !initialFocusSet) {
+                        initialFocusSet = true;
+                        (host.isShowing() ? host : name).requestFocusInWindow();
+                    }
+                });
+            });
             updateAuth(); reloadVault(initial.vaultEntryId());
         }
         private JPanel field(String key, JComponent control) {
@@ -176,16 +202,23 @@ public final class ConnectionDialog {
             updateValidation(); revalidate(); repaint();
         }
         private boolean valid() {
-            if (type.getSelectedItem() == ConnectionType.LOCAL_SHELL) return !name.getText().isBlank();
+            if (type.getSelectedItem() == ConnectionType.LOCAL_SHELL) return true;
             try {
                 int number = Integer.parseInt(port.getText().isBlank() ? "22" : port.getText().strip());
-                return !host.getText().isBlank() && !user.getText().isBlank() && number > 0 && number <= 65535;
+                return !ConnectionHostInput.normalize(host.getText()).isEmpty() && !user.getText().isBlank() && number > 0 && number <= 65535;
             } catch (NumberFormatException invalid) { return false; }
         }
         private void updateValidation() {
             if (closed) return;
+            boolean invalidHost = !host.getText().isBlank() && ConnectionHostInput.normalize(host.getText()).isEmpty();
+            host.putClientProperty("JComponent.outline", invalidHost ? "error" : null);
             JRootPane root = getRootPane();
             if (root != null && root.getDefaultButton() != null) root.getDefaultButton().setEnabled(valid() && !loading);
+        }
+        private String normalizeHost() {
+            String normalized = ConnectionHostInput.normalize(host.getText());
+            if (!normalized.isEmpty() && !normalized.equals(host.getText())) host.setText(normalized);
+            return normalized;
         }
         private void selectManual() {
             vaultRevision++; vaultId = null; keyContent = null; loading = false;
@@ -235,7 +268,11 @@ public final class ConnectionDialog {
             if (loading || !valid()) return null;
             ProjectProfile selectedProject = (ProjectProfile) project.getSelectedItem();
             FolderProfile selectedFolder = (FolderProfile) folder.getSelectedItem();
-            return new ConnectionFormData(initial.id(), name.getText(), host.getText(), Integer.parseInt(port.getText().isBlank() ? "22" : port.getText().strip()),
+            boolean local = type.getSelectedItem() == ConnectionType.LOCAL_SHELL;
+            String address = local ? "" : normalizeHost();
+            String displayName = name.getText().isBlank() ? (local ? i18n.get("connection.type.localShell") : address) : name.getText().strip();
+            int sshPort = local || port.getText().isBlank() ? 22 : Integer.parseInt(port.getText().strip());
+            return new ConnectionFormData(initial.id(), displayName, address, sshPort,
                     user.getText(), (AuthenticationType) auth.getSelectedItem(), secret(password), keyPath.getText(), secret(passphrase),
                     (HostKeyVerificationMode) hostKey.getSelectedItem(), description.getText(), remote.getText(), favorite.isSelected(),
                     selectedProject == null ? null : selectedProject.id(), (ConnectionType) type.getSelectedItem(), selectedFolder == null ? null : selectedFolder.id(), vaultId, keyContent);

@@ -175,6 +175,21 @@ class PresentationUiSmokeTest {
                 assertEquals("fixture-vault",accepted.vaultEntryId());assertEquals("fixture-password",accepted.password());
                 assertEquals("验收连接",accepted.displayName());assertEquals(projectId,accepted.projectId());
             }
+            var autoName = form(i18n,themes,ConnectionFormData.empty(projectId),projects,null,tester);
+            JDialog createDialog = window("jlshell.connection");
+            JComponent createPanel = edt(() -> (JComponent) named(createDialog,"dialog.content"));
+            awaitNative(() -> input(createPanel,"host").isFocusOwner());
+            edt(() -> {
+                input(createPanel,"host").setText("https://[2001:db8::a]:443/files?show=all");
+                input(createPanel,"port").setText("2222");
+                input(createPanel,"user").setText("fixture");
+                return null;
+            });
+            click(createDialog,"dialog.ok");
+            var generated = autoName.get(10,TimeUnit.SECONDS).orElseThrow();
+            assertEquals("2001:db8::a",generated.host());
+            assertEquals(generated.host(),generated.displayName());
+            assertEquals(2222,generated.port());
             // 编辑无操作必须返回原数据，取消则没有数据；本地终端字段退出布局。
             ConnectionFormData initial=new ConnectionFormData("fixture-id",accepted.displayName(),accepted.host(),accepted.port(),
                     accepted.username(),accepted.authenticationType(),accepted.password(),accepted.privateKeyPath(),accepted.passphrase(),
