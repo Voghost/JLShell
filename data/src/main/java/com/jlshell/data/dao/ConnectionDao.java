@@ -56,6 +56,16 @@ public interface ConnectionDao {
             "vault_entry_id=:vaultEntryId, updated_at=:updatedAt WHERE id=:id")
     void update(@BindBean ConnectionEntity entity);
 
+    @SqlUpdate("""
+            UPDATE connections SET display_name=:newName, updated_at=:updatedAt
+            WHERE id=:id AND connection_type='SSH' AND display_name=:oldName
+              AND host=:host AND port=:port AND username=:username
+            """)
+    int renameSshConnection(@Bind("id") String id, @Bind("oldName") String oldName,
+                            @Bind("newName") String newName, @Bind("host") String host,
+                            @Bind("port") int port, @Bind("username") String username,
+                            @Bind("updatedAt") java.time.Instant updatedAt);
+
     @SqlUpdate("UPDATE connections SET favorite=:favorite, updated_at=:updatedAt WHERE id=:id")
     int updateFavorite(@Bind("id") String id, @Bind("favorite") boolean favorite,
                        @Bind("updatedAt") java.time.Instant updatedAt);

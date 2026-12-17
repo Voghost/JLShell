@@ -9,6 +9,10 @@ public interface WorkspaceUi {
         return CompletableFuture.completedFuture(new UiContext(null, null, null, null, null, 0, 0));
     }
     CompletableFuture<String> open(OpenRequest request);
+    default CompletableFuture<Connection> proposeConnection(Connection proposal) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Connection proposals unavailable"));
+    }
+    default void connectionsChanged() {}
     CompletableFuture<Selection> choose(SelectionRequest request);
     CompletableFuture<RoleSelection> chooseRoles(RoleRequest request);
     CompletableFuture<Void> reveal(String sessionId,String terminalId,boolean focus);

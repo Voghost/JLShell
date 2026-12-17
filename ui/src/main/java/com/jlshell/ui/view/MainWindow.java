@@ -24,6 +24,7 @@ import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.service.TerminalViewFactory;
 import com.jlshell.plugin.loader.PluginManager;
 import com.jlshell.program.plugin.loader.ProgramPluginManager;
+import com.jlshell.program.plugin.loader.ProgramPluginDescriptor;
 import com.jlshell.ui.dialog.ProjectManagerDialog;
 import com.jlshell.ui.model.ConnectionFormData;
 import com.jlshell.ui.model.ConnectionProfile;
@@ -198,7 +199,7 @@ public class MainWindow {
                     this::saveSidebarCollapsedFolders,
                     id -> { if (id instanceof WorkspacePage page) workspaceTabs.select(page); },
                     (id, position) -> { if (id instanceof WorkspacePage page) { workspaceTabs.move(page, position); withSwing(view -> view.reorderTabs(new ArrayList<>(workspaceTabs.pages()))); } },
-                    sidebarTreeView::moveItems, (item, reply) -> reply.accept(sidebarTreeView.contextMenuFor(item)),
+                    sidebarTreeView::moveItems, (item, reply) -> reply.accept(sidebarContextMenu(item)),
                     (id, reply) -> { if (id instanceof WorkspacePage page) reply.accept(buildTabContextMenu(page)); },
                     appSettingsService::set, () -> {
                         var profile = connectionProfileForTab(workspaceTabs.selected());
@@ -209,17 +210,18 @@ public class MainWindow {
             com.jlshell.plugin.loader.HostExtensionRegistry.sessionSelector(id -> com.jlshell.terminal.support.SwingExecutors.runOnEdtAsync(() -> {
                 var page=workspaceTabs.pages().stream().filter(candidate -> (candidate instanceof SessionWorkspaceTab sessionTab && id.equals(sessionTab.getSessionId())) || id.equals(candidate.getProperties().get("terminalSessionId"))).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("Session is not open"));
-                workspaceTabs.select(page);
+                selectVisibleWorkspace(page);
             }));
             var view = timing == null ? new SwingWorkbench(actions, texts) : timing.call("swing-workbench-create", () -> new SwingWorkbench(actions, texts));
             swingWorkbench = CompletableFuture.completedFuture(view);
+            refreshProgramWorkbenches(view);
             view.setMenuBar(SwingMenuBridge.create(this::buildMenuBar));
             view.setMenuProvider(reply -> reply.accept(buildMenuBar()), Map.of(
                     "plugins", () -> openPreferences(owner, PreferencesDialog.TAB_PLUGINS),
                     "account", () -> openPreferences(owner, PreferencesDialog.TAB_ACCOUNT),
                     "shortcuts", () -> openPreferences(owner, PreferencesDialog.TAB_SHORTCUTS)));
             registrations.add(viewModel.statusMessageProperty().subscribe(value -> UiThread.run(() -> view.setStatus(value))));
-            registrations.add(workspaceTabs.selectionProperty().subscribe(page -> UiThread.run(() -> { view.selectTab(page); updateWindowTitle(); com.jlshell.plugin.loader.HostExtensionRegistry.activeSession(selectedApiSessionId()); })));
+            registrations.add(workspaceTabs.selectionProperty().subscribe(page -> UiThread.run(() -> { view.selectTab(page, false); updateWindowTitle(); com.jlshell.plugin.loader.HostExtensionRegistry.activeSession(selectedApiSessionId()); })));
             registrations.add(themeService.onThemeChanged(theme -> UiThread.run(() -> {
                 viewModel.activeThemeProperty().set(theme); applyUiFontSettings();
                 if (pluginManager != null) pluginManager.setThemeName(theme.name().toLowerCase(Locale.ROOT));
@@ -261,6 +263,62 @@ public class MainWindow {
         withSwing(SwingWorkbench::close);
     }
 
+    private List<ProgramPluginDescriptor> workbenchPlugins() {
+        if (programPluginManager == null) return List.of();
+        return programPluginManager.getAvailablePlugins().stream()
+                .filter(plugin -> {
+                    try { return plugin.instance().workbenchView(plugin.context()) != null; }
+                    catch (RuntimeException | LinkageError error) {
+                        log.warn("Could not discover Program workbench {}", plugin.id(), error);
+                        return false;
+                    }
+                }).toList();
+    }
+
+    private void refreshProgramWorkbenches(SwingWorkbench view) {
+        var tools = new java.util.LinkedHashMap<String, Runnable>();
+        var plugins = workbenchPlugins();
+        Set<String> enabled = plugins.stream().map(ProgramPluginDescriptor::id).collect(Collectors.toSet());
+        view.retainProgramWorkspaces(enabled);
+        plugins.forEach(plugin -> tools.put(plugin.instance().displayName(i18nService.getLocale()), () -> openProgramWorkbench(plugin, null)));
+        view.setWelcomeTools(tools);
+    }
+
+    private List<Item> sidebarContextMenu(SidebarItem item) {
+        var items = new ArrayList<>(sidebarTreeView.contextMenuFor(item));
+        if (item instanceof SidebarItem.ConnectionItem connection && connection.connectionType() == ConnectionType.SSH) {
+            workbenchPlugins().forEach(plugin -> items.add(SwingMenuBridge.action(
+                    i18nService.get("welcome.addToProgramWorkbench", plugin.instance().displayName(i18nService.getLocale())),
+                    () -> openProgramWorkbench(plugin, connection.id()))));
+        }
+        return items;
+    }
+
+    private void openProgramWorkbench(ProgramPluginDescriptor plugin, String connectionId) {
+        withSwing(view -> {
+            if (!programPluginManager.isPluginEnabled(plugin.id())) return;
+            try {
+                if (connectionId != null) plugin.instance().addWorkbenchConnection(plugin.context(), connectionId);
+                if (view.revealProgramWorkspace(plugin.id())) return;
+                var navigation = new java.util.concurrent.atomic.AtomicReference<javax.swing.JComponent>();
+                var supplier = plugin.instance().workbenchView(plugin.context(), navigation::set,
+                        () -> view.revealProgramWorkspace(plugin.id()));
+                if (supplier == null) return;
+                var content = supplier.get();
+                content.putClientProperty("jlshell.openPluginPreferences", (Runnable) () ->
+                        openPreferences(dialogOwner, PreferencesDialog.TAB_PLUGINS, plugin.id()));
+                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()), content, navigation.get());
+            } catch (RuntimeException | LinkageError error) {
+                log.warn("Could not open Program workbench {}", plugin.id(), error);
+            }
+        });
+    }
+
+    private void selectVisibleWorkspace(WorkspacePage page) {
+        workspaceTabs.select(page);
+        withSwing(view -> view.selectTab(page));
+    }
+
     private List<Item> buildMenuBar() {
         List<Item> projects = new ArrayList<>();
         projects.add(SwingMenuBridge.checked(i18nService.get("project.label.default"), activeProjectId == null, () -> switchProjectWithConfirm(DEFAULT_PROJECT)));
@@ -272,7 +330,7 @@ public class MainWindow {
                 action("vault.menu.manage", () -> com.jlshell.ui.dialog.VaultManagerDialog.show(dialogOwner, vaultService, i18nService, themeService,
                         activeProjectId, projectChoices, () -> UiThread.run(this::loadConnections))), SwingMenuBridge.separator(), action("action.exit", swingQuitAction));
         List<Item> connections = new ArrayList<>();
-        for (WorkspacePage page : workspaceTabs.pages()) connections.add(SwingMenuBridge.checked(page.getText(), page == workspaceTabs.selected(), () -> workspaceTabs.select(page)));
+        for (WorkspacePage page : workspaceTabs.pages()) connections.add(SwingMenuBridge.checked(page.getText(), page == workspaceTabs.selected(), () -> selectVisibleWorkspace(page)));
         if (connections.isEmpty()) connections.add(SwingMenuBridge.disabled(i18nService.get("menu.connections.empty")));
         var view = List.of(action("sidebar.toggle", this::toggleSidebar),
                 SwingMenuBridge.checked(i18nService.get("terminal.statusBar.toggle"), Boolean.parseBoolean(appSettingsService.get(TerminalWorkspaceView.STATUS_BAR_VISIBLE_KEY, "true")),
@@ -388,7 +446,7 @@ public class MainWindow {
         WorkspacePage tab = new WorkspacePage(profile.displayName()); tab.getProperties().put("connectionProfile", profile);
         tab.getProperties().put("terminalSessionId",handle.sessionId().toString());
         tab.getProperties().put("closeAction", (java.util.function.Supplier<CompletableFuture<Void>>) () -> handle.closeAsync().whenComplete((ignored, error) -> UiThread.run(() -> { localShellHandles.remove(handle); terminalRegistration.close(); })));
-        withSwing(view -> { TerminalPopupBridge.install(handle.component()); view.addTab(tab, profile.displayName(), handle.component(), () -> closeTab(tab), profile.summary()); view.selectTab(tab); });
+        withSwing(view -> { TerminalPopupBridge.install(handle.component()); view.addTab(tab, profile.displayName(), handle.component(), () -> closeTab(tab), profile.summary()); view.selectTab(tab, focus); });
         workspaceTabs.add(tab); workspaceTabs.select(tab); if(focus) handle.requestFocus();
         viewModel.statusMessageProperty().set(i18nService.get("status.connected", profile.displayName()));
     }
@@ -493,14 +551,19 @@ public class MainWindow {
     }
 
     private CompletableFuture<Void> openPreferences(Object stage, int initialTabIndex) {
+        return openPreferences(stage, initialTabIndex, null);
+    }
+
+    private CompletableFuture<Void> openPreferences(Object stage, int initialTabIndex, String pluginId) {
         String selectedSessionId = selectedApiSessionId();
         return PreferencesDialog.show(stage, fontProfileService, appSettingsService, i18nService, themeService,
                 connectionProfileService, activeProjectId, apiServer, capabilityBus, programPluginManager,
-                pluginManager, selectedSessionId, memoryReclaimService, accountService, shortcutRegistry, initialTabIndex)
+                pluginManager, selectedSessionId, memoryReclaimService, accountService, shortcutRegistry, initialTabIndex, pluginId)
                 .thenCompose(ignored -> UiThread.supplyAsync(() -> {
                     loadConnections();
                     applyUiFontSettings();
                     refreshShortcuts(null, stage);
+                    withSwing(this::refreshProgramWorkbenches);
                     return null;
                 }));
     }
@@ -910,6 +973,44 @@ public class MainWindow {
                             if (error != null) com.jlshell.plugin.loader.HostExtensionRegistry.error("CONNECTION", null, request.connectionId(), ExceptionMessages.userMessage(error));
                         });
             }
+            @Override public void connectionsChanged() {
+                UiThread.run(MainWindow.this::loadConnections);
+            }
+
+            public CompletableFuture<com.jlshell.program.api.ProgramWorkspaceService.Connection> proposeConnection(
+                    com.jlshell.program.api.ProgramWorkspaceService.Connection proposal) {
+                var result = new CompletableFuture<com.jlshell.program.api.ProgramWorkspaceService.Connection>();
+                UiThread.run(() -> {
+                    if (result.isDone()) return;
+                    try {
+                        var initial = new ConnectionFormData(null, proposal.name(), proposal.host(), proposal.port(), proposal.username(),
+                                null, "", "", "", com.jlshell.core.model.HostKeyVerificationMode.STRICT, "", "", false,
+                                activeProjectId, ConnectionType.SSH, null, null, null);
+                        ConnectionDialog.showAsync(dialogOwner, i18nService, themeService, initial,
+                                connectionProfileService.listProjects(), connectionProfileService.listFolders(activeProjectId),
+                                vaultService, MainWindow.this::testConnection, connectTimeoutSeconds()).whenComplete((form, error) -> {
+                            if (result.isDone()) return;
+                            if (error != null) { result.completeExceptionally(error); return; }
+                            if (form == null) { result.cancel(false); return; }
+                            if (form.connectionType() != ConnectionType.SSH) {
+                                result.completeExceptionally(new IllegalArgumentException("Only SSH connections can be created from Program workbenches"));
+                                return;
+                            }
+                            CompletableFuture.<ConnectionProfile>supplyAsync(() -> {
+                                if (result.isDone()) throw new java.util.concurrent.CancellationException();
+                                return connectionProfileService.save(form);
+                            }, executor).whenComplete((saved, saveError) -> {
+                                if (saveError != null) { result.completeExceptionally(saveError); return; }
+                                UiThread.run(MainWindow.this::loadConnections);
+                                result.complete(new com.jlshell.program.api.ProgramWorkspaceService.Connection(saved.id(),
+                                        saved.displayName(), saved.host(), saved.port(), saved.username(),
+                                        saved.projectId(), saved.folderId(), saved.connectionType().name()));
+                            });
+                        });
+                    } catch (RuntimeException error) { result.completeExceptionally(error); }
+                });
+                return result;
+            }
             public CompletableFuture<com.jlshell.program.api.ProgramWorkspaceService.Selection> choose(com.jlshell.program.api.ProgramWorkspaceService.SelectionRequest request) {
                 return com.jlshell.plugin.loader.HostExtensionRegistry.workspace().sessions().thenCompose(values ->
                         com.jlshell.ui.swing.WorkspaceSelectionDialog.choose(request,values,i18nService,themeService));
@@ -921,7 +1022,7 @@ public class MainWindow {
             public CompletableFuture<Void> reveal(String id,String terminalId,boolean focus) {
                 return ensureApiWorkspace(id,focus).thenCompose(page -> UiThread.supplyAsync(() -> {
                     if(focus) {
-                        workspaceTabs.select(page);
+                        selectVisibleWorkspace(page);
                         if(page instanceof SessionWorkspaceTab ssh) ssh.getTerminalWorkspaceView().focusTerminal(terminalId);
                         else localShellHandles.stream().filter(handle -> handle.sessionId().toString().equals(id)).findFirst().ifPresent(com.jlshell.terminal.service.TerminalViewHandle::requestFocus);
                     }
@@ -1169,7 +1270,7 @@ public class MainWindow {
                                 return;
                             }
                             view.addTab(tab, profile.displayName(), surface, () -> UiThread.run(() -> closeTab(tab)), profile.summary());
-                            if(focus) view.selectTab(tab); else if(previous!=null) view.selectTab(previous);
+                            if(focus) view.selectTab(tab); else if(previous!=null) view.selectTab(previous, false);
                         }));
             }
             workspaceTabs.add(tab);

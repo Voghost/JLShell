@@ -10,7 +10,7 @@ import java.awt.geom.Path2D;
 
 /** 独立的 16px 线条图标，使用逻辑坐标，由 Swing 的 HiDPI 变换缩放。 */
 public record WorkbenchIcon(Kind kind) implements Icon {
-    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, EXPAND_ALL, COLLAPSE_ALL }
+    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, EXPAND_ALL, COLLAPSE_ALL, CHAT }
     public int getIconWidth() { return 16; }
     public int getIconHeight() { return 16; }
 
@@ -113,6 +113,16 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                     g.drawLine(12, 6, 15, 6); g.drawLine(12, 10, 15, 10);
                 }
                 case TERMINAL -> { g.drawRoundRect(1, 2, 14, 12, 2, 2); g.drawLine(4, 5, 7, 8); g.drawLine(7, 8, 4, 11); g.drawLine(9, 11, 12, 11); }
+                case CHAT -> {
+                    Path2D bubble = new Path2D.Double();
+                    bubble.moveTo(4, 2); bubble.lineTo(12, 2); bubble.quadTo(14, 2, 14, 4);
+                    bubble.lineTo(14, 9); bubble.quadTo(14, 11, 12, 11);
+                    bubble.lineTo(8, 11); bubble.lineTo(4, 14); bubble.lineTo(4, 11);
+                    bubble.quadTo(2, 11, 2, 9); bubble.lineTo(2, 4); bubble.quadTo(2, 2, 4, 2);
+                    g.draw(bubble);
+                    g.drawLine(5, 5, 11, 5);
+                    g.drawLine(5, 8, 9, 8);
+                }
                 case REFRESH -> { g.drawArc(3, 3, 10, 10, 30, 290); g.drawLine(12, 2, 13, 6); g.drawLine(13, 6, 9, 6); }
                 case SETTINGS -> { g.drawOval(3, 3, 10, 10); g.drawOval(6, 6, 4, 4); for (int i = 0; i < 8; i++) { g.drawLine(8, 1, 8, 3); g.rotate(Math.PI / 4, 8, 8); } }
                 case EDIT -> { g.drawLine(3, 12, 12, 3); g.drawLine(5, 14, 14, 5); g.drawLine(3, 12, 2, 15); g.drawLine(2, 15, 5, 14); g.drawLine(12, 3, 14, 5); }

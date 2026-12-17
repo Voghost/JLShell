@@ -112,6 +112,11 @@ final class ScopedProgramWorkspaceService implements ProgramWorkspaceService, Au
         };
     }
     public CompletableFuture<List<Connection>> connections(ConnectionQuery query) { check(); return delegate.connections(query); }
+    public CompletableFuture<Connection> renameConnection(Connection expected, String newName) {
+        check();
+        return delegate.renameConnection(expected, newName);
+    }
+    public CompletableFuture<Connection> proposeConnection(Connection proposal) { check(); return delegate.proposeConnection(proposal); }
     public CompletableFuture<Session> open(OpenRequest request) { check(); return delegate.open(request); }
     public CompletableFuture<List<Session>> sessions() { check(); return delegate.sessions(); }
     public CompletableFuture<Session> get(String sessionId) { check(); return delegate.get(sessionId); }

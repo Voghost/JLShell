@@ -80,6 +80,17 @@ public interface ProgramWorkspaceService {
     default CompletableFuture<Checkpoint> checkpoint(String jobId) { return CompletableFuture.failedFuture(new UnsupportedOperationException("Checkpoints unavailable")); }
     default Job resumeJob(String jobId, List<ResumeTarget> targets) { throw new UnsupportedOperationException("Recovery unavailable"); }
     CompletableFuture<List<Connection>> connections(ConnectionQuery query);
+    /** Opens the host's new SSH connection form. Only nonsensitive suggestions and confirmed metadata cross the SDK boundary. */
+    default CompletableFuture<Connection> proposeConnection(Connection proposal) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Connection proposals unavailable"));
+    }
+    /**
+     * Renames a saved SSH profile. The expected profile's ID, display name and address must still match.
+     * This operation updates only the display name and modification timestamp.
+     */
+    default CompletableFuture<Connection> renameConnection(Connection expected, String newName) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Connection renaming unavailable"));
+    }
     CompletableFuture<Session> open(OpenRequest request);
     CompletableFuture<List<Session>> sessions();
     CompletableFuture<Session> get(String sessionId);
