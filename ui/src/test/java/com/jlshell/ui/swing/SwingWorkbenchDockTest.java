@@ -35,6 +35,40 @@ class SwingWorkbenchDockTest {
         assertEquals(new java.awt.Dimension(1480, 920), SwingWorkbench.restoredWindowSize("invalid", screen));
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.MAC)
+    void swingDoesNotMoveTheFrameDuringNativeTitleBarDrag() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            Runnable noop = () -> {};
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
+                    connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {}, (item, reply) -> {}, (tab, reply) -> {});
+            try (var view = new SwingWorkbench(actions, Map.of())) {
+                var frame = view.frame();
+                view.show();
+                var header = ((java.awt.BorderLayout) frame.getContentPane().getLayout())
+                        .getLayoutComponent(java.awt.BorderLayout.NORTH);
+                Point origin = frame.getLocation();
+                int x = header.getWidth() / 2;
+                int y = 16;
+                var now = System.currentTimeMillis();
+                header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_PRESSED, now,
+                        MouseEvent.BUTTON1_DOWN_MASK, x, y, origin.x + x, origin.y + y, 1, false, MouseEvent.BUTTON1));
+                header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_DRAGGED, now + 10,
+                        MouseEvent.BUTTON1_DOWN_MASK, x + 60, y, origin.x + x + 60, origin.y + y, 0, false, MouseEvent.NOBUTTON));
+                header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_RELEASED, now + 20,
+                        0, x + 60, y, origin.x + x + 60, origin.y + y, 1, false, MouseEvent.BUTTON1));
+                assertEquals(origin, frame.getLocation(), "Swing must not issue a second move for a native gesture");
+
+                header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_CLICKED, now + 30,
+                        0, x, y, origin.x + x, origin.y + y, 2, false, MouseEvent.BUTTON1));
+                assertEquals(java.awt.Frame.NORMAL, frame.getExtendedState(),
+                        "Swing must leave a native title-bar double click to macOS");
+            }
+        }).get(15, TimeUnit.SECONDS);
+    }
+
     @Test void windowResizeIsSavedAndRestored() throws Exception {
         var saved = new java.util.concurrent.ConcurrentHashMap<String, String>();
         var ref = new AtomicReference<SwingWorkbench>();

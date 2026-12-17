@@ -567,14 +567,16 @@ public final class SwingWorkbench implements AutoCloseable {
         mainToolbar.addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent event) { updateHeaderMenuVisibility(); }
         });
-        // 控件仍可点击；空白区域拖动窗口。最大化窗口不做手动移动。
-        mainToolbar.addMouseListener(new MouseAdapter() {
-            public void mouseClicked(MouseEvent event) {
-                if (event.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(event)) {
-                    frame.setExtendedState(frame.getExtendedState() == JFrame.NORMAL ? JFrame.MAXIMIZED_BOTH : JFrame.NORMAL);
+        // Honor the user's macOS title-bar double-click preference through AppKit.
+        if (!WindowHeaderSupport.usesNativeMacTitleBar(frame)) {
+            mainToolbar.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent event) {
+                    if (event.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(event)) {
+                        frame.setExtendedState(frame.getExtendedState() == JFrame.NORMAL ? JFrame.MAXIMIZED_BOTH : JFrame.NORMAL);
+                    }
                 }
-            }
-        });
+            });
+        }
         WindowHeaderSupport.installDragSupport(frame, mainToolbar);
         return mainToolbar;
     }
