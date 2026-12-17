@@ -69,5 +69,6 @@ echo "滚动诊断：$preview_trace_scroll"
     -Duser.home="$preview_home" \
     -Djlshell.ui.preview="${JLSHELL_PREVIEW_MODE:-true}" \
     -Djlshell.preview.plugins="$preview_plugins" \
+    -Djlshell.preview.programPlugins="${JLSHELL_PREVIEW_PROGRAM_PLUGINS:-}" \
     -Djlshell.terminal.traceScroll="$preview_trace_scroll" \
     -jar "$preview_jar"

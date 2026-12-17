@@ -28,6 +28,85 @@ class SwingToolWindowMaximizeTest {
     }
 
     @org.junit.jupiter.api.Test
+    void programWorkbenchFillsMainWindowAndKeepsNavigationBelowConnections() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            Runnable noop = () -> {};
+            var view = new java.util.concurrent.atomic.AtomicReference<SwingWorkbench>();
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop,
+                    () -> view.get().setSidebarVisible(true), noop,
+                    connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {},
+                    (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()));
+            var workbench = new SwingWorkbench(actions, Map.of());
+            try {
+                view.set(workbench);
+                var terminal = new JPanel();
+                var program = new JPanel();
+                var history = new JPanel();
+                workbench.setWelcomeTools(Map.of("AI Agent",
+                        () -> {
+                            if (!workbench.revealProgramWorkspace("assistant"))
+                                workbench.addProgramWorkspace("assistant", "AI Agent", program, history);
+                        }));
+                workbench.show();
+                workbench.addTab("terminal", "Terminal", terminal, noop);
+                var frame = workbench.frame();
+                var rail = named(frame, "workspace.leftStripe", JPanel.class);
+                var shortcut = (JToggleButton) named(rail, "workspace.programStripe", JPanel.class).getComponent(0);
+                workbench.setSidebarVisible(false);
+                shortcut.doClick();
+                frame.validate();
+                assertTrue(history.isShowing());
+                workbench.setSidebarVisible(false);
+                assertFalse(history.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                var connections = named(frame, "workspace.connectionTree", JScrollPane.class);
+                var navigation = named(frame, "workspace.programNavigation", JPanel.class);
+                var sidebar = named(frame, "workspace.sidebarSections", JSplitPane.class);
+                var connect = named(frame, "workspace.connect", JButton.class);
+                assertTrue(shortcut.isSelected());
+                assertTrue(connections.isShowing());
+                assertTrue(history.isShowing());
+                assertTrue(program.isShowing());
+                assertFalse(terminal.isShowing());
+                assertSame(frame, SwingUtilities.getWindowAncestor(program));
+                assertSame(frame, SwingUtilities.getWindowAncestor(history));
+                int treeBottom = SwingUtilities.convertPoint(connections, 0, connections.getHeight(), frame).y;
+                assertTrue(SwingUtilities.convertPoint(navigation, 0, 0, frame).y >= treeBottom);
+                int buttonBottom = SwingUtilities.convertPoint(connect, 0, connect.getHeight(), frame).y;
+                assertTrue(buttonBottom <= SwingUtilities.convertPoint(navigation, 0, 0, frame).y);
+                assertTrue(SwingUtilities.convertPoint(program, 0, 0, frame).x
+                        >= SwingUtilities.convertPoint(connections, connections.getWidth(), 0, frame).x);
+                assertTrue(sidebar.isEnabled());
+                int initialHeight = navigation.getHeight();
+                int initialDivider = sidebar.getTopComponent().getHeight();
+                sidebar.setDividerLocation(initialDivider - 50);
+                frame.validate();
+                assertTrue(navigation.getHeight() > initialHeight);
+                sidebar.setDividerLocation(initialDivider + 30);
+                frame.validate();
+                assertTrue(navigation.getHeight() < initialHeight);
+
+                workbench.selectTab("terminal", false);
+                assertTrue(program.isShowing(), "A non-focused terminal update must preserve the Agent view");
+                workbench.selectTab("terminal");
+                frame.validate();
+                assertTrue(terminal.isShowing());
+                assertTrue(history.isShowing(), "Chat navigation stays available from the terminal");
+                assertTrue(workbench.revealProgramWorkspace("assistant"));
+                frame.validate();
+                assertTrue(program.isShowing());
+                workbench.retainProgramWorkspaces(java.util.Set.of());
+                assertFalse(history.isShowing());
+            } finally {
+                workbench.close();
+            }
+        }).get(15, TimeUnit.SECONDS);
+    }
+
+    @org.junit.jupiter.api.Test
     void usesPluginPreferredWidthWithSavedLayoutAndRemembersItsOwnResize() throws Exception {
         Fixture plugin = fixture(false);
         var saved = new java.util.concurrent.atomic.AtomicReference<String>();

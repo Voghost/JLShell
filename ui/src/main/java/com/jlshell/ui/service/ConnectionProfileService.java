@@ -253,6 +253,24 @@ public class ConnectionProfileService {
         return saved;
     }
 
+    public ConnectionProfile renameSshConnection(String id, String oldName, String newName,
+                                                 String host, int port, String username) {
+        if (newName == null || newName.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid connection display name");
+        }
+        String name = newName.strip();
+        if (name.isEmpty() || name.length() > 120) {
+            throw new IllegalArgumentException("Invalid connection display name");
+        }
+        return jdbi.inTransaction(handle -> {
+            var dao = handle.attach(ConnectionDao.class);
+            if (dao.renameSshConnection(id, oldName, name, host, port, username, Instant.now()) != 1) {
+                throw new IllegalArgumentException("SSH connection changed or was removed. Fetch the current profile and try again.");
+            }
+            return toProfile(dao.findById(id).orElseThrow());
+        });
+    }
+
     public void delete(String id) {
         jdbi.useHandle(h -> h.attach(ConnectionDao.class).deleteById(id));
     }

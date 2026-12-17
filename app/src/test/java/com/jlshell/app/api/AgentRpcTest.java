@@ -72,6 +72,50 @@ class AgentRpcTest {
             } finally { server.stop(); }
         } finally { HostExtensionRegistry.workspaceUi(null); HostExtensionRegistry.unbind(id); }
     }
+    @Test void renamesSavedSshConnectionThroughRpcAndRefreshesDesktop() throws Exception {
+        var manager = mock(SessionManager.class);
+        when(manager.listSessions()).thenReturn(List.of());
+        var ui = mock(WorkspaceUi.class);
+        HostExtensionRegistry.workspaceUi(ui);
+        try (var database = com.jlshell.data.config.DatabaseFactory.createDataSource("jdbc:sqlite:" + directory.resolve("rename.db"));
+             var executor = Executors.newVirtualThreadPerTaskExecutor();
+             var client = HttpClient.newHttpClient()) {
+            var jdbi = com.jlshell.data.config.DatabaseFactory.createJdbi(database);
+            com.jlshell.data.config.DatabaseFactory.initSchema(jdbi);
+            jdbi.useHandle(handle -> handle.execute("""
+                    INSERT INTO connections(id, display_name, host, port, username, favorite, created_at, updated_at)
+                    VALUES ('profile-a', 'Old A', 'alpha.example', 2222, 'operator', 1, 0, 0),
+                           ('profile-b', 'Old B', 'beta.example', 22, 'operator', 0, 0, 0)
+                    """));
+            var profiles = new ConnectionProfileService(jdbi, null, null, null);
+            try (var service = new DefaultProgramWorkspaceService(profiles, manager, executor, session -> null)) {
+                var stale = service.connections(null).join().getFirst();
+                var registry = new DefaultProgramApiRegistry();
+                var context = mock(ProgramApiContext.class);
+                when(context.registry()).thenReturn(registry);
+                when(context.workspace()).thenReturn(service);
+                new DefaultProgramApiProvider().activate(context);
+                var server = new ApiServer(new ApiServerConfig(0, "agent-rpc-test", true), mock(CapabilityBus.class), registry);
+                server.start();
+                try {
+                    var updated = call(client, URI.create("http://127.0.0.1:" + server.port() + "/rpc"), "connection.rename",
+                            args("connectionId", "profile-a", "expectedName", "Old A", "newName", "New A")).getAsJsonObject();
+                    assertEquals("New A", updated.get("name").getAsString());
+                    assertEquals("alpha.example", updated.get("host").getAsString());
+                    assertEquals(2222, updated.get("port").getAsInt());
+                    assertEquals("operator", updated.get("username").getAsString());
+                    assertEquals(List.of("profile-a"), profiles.listFavoriteProfiles().stream().map(p -> p.id()).toList());
+                    assertEquals(List.of("New A", "Old B"), profiles.listProfiles().stream().map(p -> p.displayName()).toList());
+                    assertThrows(CompletionException.class, () -> service.renameConnection(stale, "Stale change").join());
+                    var current = service.connections(null).join().getFirst();
+                    jdbi.useHandle(handle -> handle.execute("UPDATE connections SET host='changed.example' WHERE id='profile-a'"));
+                    assertThrows(CompletionException.class, () -> service.renameConnection(current, "Wrong host").join());
+                    verify(ui, times(1)).connectionsChanged();
+                } finally { server.stop(); }
+            }
+        } finally { HostExtensionRegistry.workspaceUi(null); }
+    }
+
     private static JsonObject args(String... fields) {
         JsonObject value=new JsonObject();
         for (int index=0;index<fields.length;index+=2) value.addProperty(fields[index],fields[index+1]);

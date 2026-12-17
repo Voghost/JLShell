@@ -31,6 +31,32 @@ public class CapabilityBusImpl implements CapabilityBus {
     private static final int CODE_ACCESS_DENIED = -32003;
 
     private final PluginManager pluginManager;
+    private volatile com.jlshell.plugin.api.rpc.SessionPluginActivator activator;
+
+    public void bindActivator(com.jlshell.plugin.api.rpc.SessionPluginActivator activator) {
+        this.activator = java.util.Objects.requireNonNull(activator);
+    }
+
+    @Override public java.util.Map<String, String> dormantPlugins(String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || activator == null) return java.util.Map.of();
+        var result = new java.util.LinkedHashMap<String, String>();
+        for (var plugin : pluginManager.getAvailablePlugins()) {
+            if (pluginManager.isPluginActive(sessionId, plugin.id())) continue;
+            if (pluginManager.accessController().evaluate(new PluginAccessRequest(PluginOperation.ACTIVATE,
+                    PluginScope.SESSION, sessionId, plugin.id(), null)).effect() == PluginAccessDecision.Effect.DENY) continue;
+            result.put(plugin.id(), java.util.Objects.requireNonNullElse(plugin.displayName(), plugin.id()));
+        }
+        return java.util.Map.copyOf(result);
+    }
+
+    @Override public CompletableFuture<Void> wakePlugin(String sessionId, String pluginId) {
+        if (pluginId == null || !dormantPlugins(sessionId).containsKey(pluginId))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Plugin unavailable"));
+        return activator.activate(sessionId, pluginId).thenRun(() -> {
+            if (!pluginManager.isPluginActive(sessionId, pluginId))
+                throw new IllegalStateException("Plugin activation failed");
+        });
+    }
 
     public CapabilityBusImpl(PluginManager pluginManager) {
         this.pluginManager = pluginManager;

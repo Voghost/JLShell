@@ -19,6 +19,13 @@ public final class HostExtensionRegistry {
         if(workspaceUi==null) throw new IllegalStateException("Desktop workbench is not ready");
         return workspaceUi;
     }
+    public static void connectionsChanged() {
+        WorkspaceUi current = workspaceUi;
+        if (current != null) {
+            try { current.connectionsChanged(); }
+            catch (RuntimeException error) { report(error); }
+        }
+    }
     public record WorkspaceChange(String type, String sessionId, String relatedId) {}
     private static final CopyOnWriteArrayList<Consumer<WorkspaceChange>> workspaceListeners = new CopyOnWriteArrayList<>();
     public static Registration onWorkspaceChange(Consumer<WorkspaceChange> listener) {

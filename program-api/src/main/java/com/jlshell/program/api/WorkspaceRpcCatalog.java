@@ -22,6 +22,7 @@ public final class WorkspaceRpcCatalog {
             method("job.resume","Rebind unfinished steps to currently connected sessions before resuming.",false,"{\"jobId\":\"job-id\",\"targets\":[{\"stepId\":\"step-id\",\"sessionId\":\"new-session\",\"terminalId\":\"new-terminal\"}]}","jobId", "targets"),
             method("connection.list","Search saved connection metadata.",false,"{\"text\":\"web\",\"projectId\":\"optional\",\"folderId\":\"optional\"}"),
             method("connection.get","Read one saved connection without credentials.",false,"{\"connectionId\":\"connection-id\"}","connectionId"),
+            method("connection.rename","Change a saved SSH display name. Requires the current name and leaves the address and credentials intact.",false,"{\"connectionId\":\"connection-id\",\"expectedName\":\"old label\",\"newName\":\"new label\"}","connectionId","expectedName","newName"),
             method("session.open","Open or reuse a connection, optionally creating a visible terminal tab.",false,"{\"connectionId\":\"connection-id\",\"presentation\":\"TAB\",\"reuse\":\"IF_CONNECTED\",\"focus\":false}","connectionId"),
             method("session.get","Get workspace session state and readiness.",true,"{\"sessionId\":\"session-id\"}","sessionId"),
             method("session.awaitReady","Wait for CONNECTED, TERMINAL or SHELL readiness.",true,"{\"sessionId\":\"session-id\",\"ready\":\"TERMINAL\",\"timeoutSeconds\":30}","sessionId"),

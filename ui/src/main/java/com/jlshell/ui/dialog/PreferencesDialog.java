@@ -22,6 +22,9 @@ import com.jlshell.plugin.loader.store.PluginStoreVersion;
 import com.jlshell.program.api.ProgramApiCatalog;
 import com.jlshell.program.api.ProgramApiDefinition;
 import com.jlshell.program.plugin.loader.ProgramPluginManager;
+import com.jlshell.program.plugin.loader.ProgramPluginDescriptor;
+import com.jlshell.ui.swing.SwingPreferencesDialog;
+import java.util.concurrent.CompletableFuture;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
 import com.jlshell.terminal.service.ColorSchemeRegistry;
@@ -179,6 +182,24 @@ public class PreferencesDialog {
                             AccountService accountService,
                             ShortcutRegistry shortcutRegistry,
                             int initialTabIndex) {
+        return show(owner, fontProfileService, appSettings, i18n, themeService, connectionProfileService,
+                activeProjectId, apiServer, capabilityBus, programPluginManager, pluginManager, selectedSessionId,
+                memoryReclaimService, accountService, shortcutRegistry, initialTabIndex, null);
+    }
+
+    public static java.util.concurrent.CompletableFuture<Void> show(Object owner, FontProfileService fontProfileService, AppSettingsService appSettings,
+                            I18nService i18n, ThemeService themeService,
+                            com.jlshell.ui.service.ConnectionProfileService connectionProfileService,
+                            String activeProjectId,
+                            com.jlshell.api.server.ApiServer apiServer,
+                            CapabilityBus capabilityBus,
+                            ProgramPluginManager programPluginManager,
+                            PluginManager pluginManager,
+                            String selectedSessionId,
+                            MemoryReclaimService memoryReclaimService,
+                            AccountService accountService,
+                            ShortcutRegistry shortcutRegistry,
+                            int initialTabIndex, String pluginId) {
         FontProfile[] pending = { fontProfileService.activeProfile() };
         String[] pendingLang = { appSettings.get("ui.language", null) };
         String[] pendingTheme = { appSettings.get("ui.theme", "DARK") };
@@ -251,9 +272,46 @@ public class PreferencesDialog {
                 pendingAccountSyncEnabled, pendingAccountBaseUrl,
                 accountService, shortcutRegistry, owner,
                 memoryReclaimService, preferenceChanged);
-        return com.jlshell.ui.swing.SwingPreferencesDialog.showAsync(pages, initialTabIndex, i18n, themeService,
+        String group = i18n.get("settings.group.pluginSettings");
+        return CompletableFuture.supplyAsync(() -> {
+            if (programPluginManager == null) return initialTabIndex;
+            try {
+                return addPluginPages(pages, programPluginManager.getAvailablePlugins(), group, pluginId, initialTabIndex);
+            } catch (RuntimeException | LinkageError error) {
+                log.warn("Cannot discover plugin preferences", error);
+            }
+            return initialTabIndex;
+        }).thenCompose(index -> SwingPreferencesDialog.showAsync(pages, index, i18n, themeService,
                 canApply, () -> UiThread.supplyAsync(() -> { apply.run(); themeService.refreshUi(); return null; }),
-                () -> UiThread.supplyAsync(() -> { applyAndClose.run(); themeService.refreshUi(); return null; }));
+                () -> UiThread.supplyAsync(() -> { applyAndClose.run(); themeService.refreshUi(); return null; })));
+    }
+
+    static void addPluginPages(List<SwingPreferencesDialog.Page> pages, List<ProgramPluginDescriptor> plugins, String group) {
+        addPluginPages(pages, plugins, group, null, 0);
+    }
+
+    static int addPluginPages(List<SwingPreferencesDialog.Page> pages, List<ProgramPluginDescriptor> plugins,
+                              String group, String pluginId, int initial) {
+        for (var plugin : plugins) {
+            if (plugin.instance() == null || plugin.context() == null) continue;
+            try {
+                var supplier = plugin.instance().preferencesView(plugin.context());
+                if (supplier == null) continue;
+                if (plugin.id().equals(pluginId)) initial = pages.size();
+                pages.add(new SwingPreferencesDialog.Page(pages.size(), plugin.displayName(), group,
+                        plugin.id() + " " + plugin.description(), () -> CompletableFuture.completedFuture(() -> {
+                    try {
+                        return java.util.Objects.requireNonNull(supplier.get());
+                    } catch (RuntimeException | LinkageError error) {
+                        log.warn("Cannot open preferences for {}", plugin.id(), error);
+                        return new javax.swing.JLabel(plugin.displayName() + " — " + group);
+                    }
+                })));
+            } catch (RuntimeException | LinkageError error) {
+                log.warn("Cannot inspect preferences for {}", plugin.id(), error);
+            }
+        }
+        return initial;
     }
 
     private static void showRestartPrompt(Object owner, I18nService i18n, ThemeService themeService) {

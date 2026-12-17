@@ -151,6 +151,35 @@ public final class DefaultProgramWorkspaceService implements ProgramWorkspaceSer
                             profile.projectId(),profile.folderId(),profile.connectionType().name())).toList();
         },executor);
     }
+    @Override
+    public CompletableFuture<Connection> renameConnection(Connection expected, String newName) {
+        requireOpen();
+        Objects.requireNonNull(expected);
+        if (!"SSH".equals(expected.type())) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a saved SSH connection"));
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            requireOpen();
+            var saved = connections.renameSshConnection(expected.connectionId(), expected.name(), newName,
+                    expected.host(), expected.port(), expected.username());
+            HostExtensionRegistry.connectionsChanged();
+            return new Connection(saved.id(), saved.displayName(), saved.host(), saved.port(), saved.username(),
+                    saved.projectId(), saved.folderId(), saved.connectionType().name());
+        }, executor);
+    }
+
+    public CompletableFuture<Connection> proposeConnection(Connection proposal) {
+        requireOpen();
+        Objects.requireNonNull(proposal);
+        if (proposal.connectionId() != null || !"SSH".equals(proposal.type())
+                || proposal.host() == null || proposal.host().isBlank() || proposal.host().length() > 255
+                || proposal.host().chars().anyMatch(value -> Character.isWhitespace(value) || Character.isISOControl(value))
+                || proposal.port() < 1 || proposal.port() > 65535) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid new SSH connection proposal"));
+        }
+        return HostExtensionRegistry.workspaceUi().proposeConnection(proposal);
+    }
+
     public CompletableFuture<Session> open(OpenRequest request) {
         requireOpen(); Objects.requireNonNull(request);
         if(request.reuse()==Reuse.NEVER) return openNew(request);
