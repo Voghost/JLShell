@@ -122,6 +122,10 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel workspace = new IslandPanel(new CardLayout(), "canvas");
     private final JPanel welcome = new JPanel(new BorderLayout());
     private final JPanel welcomeTools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
+    private final JPanel connectionSection = new IslandPanel(new BorderLayout(), "panel");
+    private boolean connectionsVisible = true;
+    private double sidebarSplitRatio = -1;
+    private String navigationBeforeFocus;
     private final ResizeSplitPane sidebarSections = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
     private final JPanel programNavigation = new IslandPanel(new CardLayout(), "canvas");
     private final JPanel programBody = new JPanel(new CardLayout());
@@ -616,7 +620,8 @@ public final class SwingWorkbench implements AutoCloseable {
         rail.setPreferredSize(new Dimension(36, 0));
         JPanel top = stripeColumn();
         top.setBorder(BorderFactory.createEmptyBorder(4, 3, 0, 3));
-        projectStripe.setSelected(sidebarVisible);
+        projectStripe.setName("workspace.connectionStripe");
+        projectStripe.setSelected(connectionsVisible);
         addStripe(top, projectStripe);
         programStripe.setName("workspace.programStripe");
         programStripe.setVisible(false);
@@ -774,7 +779,6 @@ public final class SwingWorkbench implements AutoCloseable {
         scroll.setName("workspace.connectionTree");
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());
-        JPanel connectionSection = new IslandPanel(new BorderLayout(), "panel");
         connectionSection.setName("workspace.connections");
         connectionSection.add(top, BorderLayout.NORTH);
         connectionSection.setMinimumSize(new Dimension(0, 156));
@@ -896,9 +900,21 @@ public final class SwingWorkbench implements AutoCloseable {
             shortcut.putClientProperty("JLShell.programTitle", title);
             shortcut.putClientProperty("JButton.buttonType", "toolBarButton");
             shortcut.setFocusable(false);
-            shortcut.setPreferredSize(new Dimension(29, 29));
+            shortcut.setPreferredSize(new Dimension(30, 30));
             shortcut.setMaximumSize(shortcut.getPreferredSize());
-            shortcut.addActionListener(event -> open.run());
+            shortcut.addActionListener(event -> {
+                // Once created, the list can be toggled without replacing the current terminal or chat.
+                for (var entry : programPages.entrySet()) {
+                    var page = entry.getValue();
+                    if (page.navigation() != null && page.title().equals(title)) {
+                        String id = entry.getKey();
+                        showProgramNavigation(id.equals(navigationProgram) ? null : id);
+                        return;
+                    }
+                }
+                open.run();
+                updateProgramStripe();
+            });
             programStripe.add(shortcut);
         });
         welcomeTools.setVisible(!tools.isEmpty());
@@ -935,11 +951,7 @@ public final class SwingWorkbench implements AutoCloseable {
     public boolean revealProgramWorkspace(String id) {
         ProgramPage page = programPages.get(id);
         if (page == null) return false;
-        if (page.navigation() != null && !sidebarVisible) actions.toggleSidebar().run();
-        if (id.equals(activeProgram)) {
-            updateProgramStripe();
-            return true;
-        }
+        if (id.equals(activeProgram)) return true;
         if (activeProgram == null) {
             restoreMaximizedTool = rightToolMaximized;
             if (rightToolMaximized) updateRightDockWidth(false);
@@ -954,7 +966,7 @@ public final class SwingWorkbench implements AutoCloseable {
         programTitle.setText(page.title());
         programTitle.setIcon(PluginIcons.icon(page.title(), null, 16, true));
         ((CardLayout) programBody.getLayout()).show(programBody, id);
-        showProgramNavigation(page.navigation() == null ? null : id);
+        if (page.navigation() != null) showProgramNavigation(id);
         ((CardLayout) workspace.getLayout()).show(workspace, "program");
         updateProgramStripe();
         root.revalidate();
@@ -965,13 +977,39 @@ public final class SwingWorkbench implements AutoCloseable {
     private void showProgramNavigation(String id) {
         navigationProgram = id;
         if (id != null) ((CardLayout) programNavigation.getLayout()).show(programNavigation, id);
-        boolean visible = id != null;
-        JComponent bottom = visible ? programNavigation : null;
-        if (sidebarSections.getBottomComponent() == bottom) return;
-        sidebarSections.setBottomComponent(bottom);
-        sidebarSections.setDividerSize(visible ? 4 : 0);
-        sidebarSections.setEnabled(visible);
-        if (visible) sidebarSections.resetToPreferredSizes();
+        layoutSidebar();
+        updateProgramStripe();
+    }
+
+    /** Focus mode temporarily folds both lists without changing their individual switches. */
+    public void setNavigationFocusMode(boolean enabled) {
+        if (enabled) {
+            navigationBeforeFocus = navigationProgram;
+            showProgramNavigation(null);
+        } else {
+            if (navigationProgram == null && programPages.containsKey(navigationBeforeFocus))
+                showProgramNavigation(navigationBeforeFocus);
+            navigationBeforeFocus = null;
+        }
+    }
+
+    private void layoutSidebar() {
+        JComponent top = connectionsVisible ? connectionSection : null;
+        JComponent bottom = navigationProgram != null ? programNavigation : null;
+        if (sidebarSections.getTopComponent() == top && sidebarSections.getBottomComponent() == bottom) return;
+        int available = sidebarSections.getHeight() - sidebarSections.getDividerSize();
+        if (sidebarSections.isEnabled() && available > 0 && connectionSection.getHeight() > 0)
+            sidebarSplitRatio = (double) connectionSection.getHeight() / available;
+
+        if (sidebarSections.getTopComponent() != top) sidebarSections.setTopComponent(top);
+        if (sidebarSections.getBottomComponent() != bottom) sidebarSections.setBottomComponent(bottom);
+        boolean both = top != null && bottom != null;
+        sidebarSections.setDividerSize(both ? 4 : 0);
+        sidebarSections.setEnabled(both);
+        sidebarSections.resetToPreferredSizes();
+        if (both && sidebarSplitRatio > 0 && sidebarSplitRatio < 1 && sidebarSections.getHeight() > 4)
+            sidebarSections.setDividerLocation(sidebarSplitRatio);
+        setSidebarContainerVisible(top != null || bottom != null);
         sidebarSections.revalidate();
         sidebarSections.repaint();
     }
@@ -986,10 +1024,14 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void updateProgramStripe() {
-        var selected = programPages.get(activeProgram);
+        var navigation = programPages.get(navigationProgram);
+        var active = programPages.get(activeProgram);
         for (Component item : programStripe.getComponents()) {
-            if (item instanceof JToggleButton button)
-                button.setSelected(selected != null && selected.title().equals(button.getClientProperty("JLShell.programTitle")));
+            if (item instanceof JToggleButton button) {
+                Object title = button.getClientProperty("JLShell.programTitle");
+                button.setSelected((navigation != null && navigation.title().equals(title))
+                        || (active != null && active.navigation() == null && active.title().equals(title)));
+            }
         }
         programStripe.revalidate();
         programStripe.repaint();
@@ -998,6 +1040,7 @@ public final class SwingWorkbench implements AutoCloseable {
     public void retainProgramWorkspaces(Set<String> enabled) {
         for (String id : List.copyOf(programPages.keySet())) {
             if (enabled.contains(id)) continue;
+            if (id.equals(navigationBeforeFocus)) navigationBeforeFocus = null;
             if (id.equals(activeProgram)) hideProgramWorkspace();
             if (id.equals(navigationProgram)) showProgramNavigation(null);
             var removed = programPages.remove(id);
@@ -1701,14 +1744,22 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void setSidebarVisible(boolean visible) {
+        connectionsVisible = visible;
+        projectStripe.setSelected(visible);
+        layoutSidebar();
+    }
+
+    private void setSidebarContainerVisible(boolean visible) {
         if (sidebarVisible == visible) return;
         sidebarVisible = visible;
         JSplitPane activeSplit = rightToolMaximized ? maximizedSplit : split;
-        if (!visible) { sidebarWidth = activeSplit.getDividerLocation(); sidebar.setMinimumSize(new Dimension(0, 0)); }
+        if (!visible) {
+            if (activeSplit.getDividerLocation() > 0) sidebarWidth = activeSplit.getDividerLocation();
+            sidebar.setMinimumSize(new Dimension(0, 0));
+        }
         else sidebar.setMinimumSize(new Dimension(240, 0));
         sidebar.setVisible(visible);
         activeSplit.setDividerSize(visible ? 4 : 0);
-        projectStripe.setSelected(visible);
         activeSplit.setDividerLocation(visible ? sidebarWidth : 0);
     }
 
@@ -1745,7 +1796,7 @@ public final class SwingWorkbench implements AutoCloseable {
         bottomLeftKey = "monitor"; bottomRightKey = null; rightKey = "files";
         rightToolWindowVisible = false; toolWindowVisible = true; bottomRightWindowVisible = false;
         rightToolMaximized = false;
-        if (!sidebarVisible) setSidebarVisible(true);
+        if (!connectionsVisible) actions.toggleSidebar().run();
         split.setDividerLocation(280);
         syncToolWindow(); persistToolLayout();
     }
@@ -1899,7 +1950,7 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void toggleSearch() {
-        if (!sidebarVisible) actions.toggleSidebar().run();
+        if (!connectionsVisible) actions.toggleSidebar().run();
         boolean show = !searchBar.isVisible();
         searchBar.setVisible(show);
         if (show) search.requestFocusInWindow();

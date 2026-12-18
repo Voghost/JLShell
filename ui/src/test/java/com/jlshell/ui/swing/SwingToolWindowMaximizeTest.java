@@ -34,7 +34,7 @@ class SwingToolWindowMaximizeTest {
             Runnable noop = () -> {};
             var view = new java.util.concurrent.atomic.AtomicReference<SwingWorkbench>();
             var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop,
-                    () -> view.get().setSidebarVisible(true), noop,
+                    () -> view.get().setSidebarVisible(!named(view.get().frame(), "workspace.connectionStripe", JButton.class).isSelected()), noop,
                     connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
                     (tab, position) -> {}, (items, folder) -> {},
                     (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()));
@@ -54,18 +54,37 @@ class SwingToolWindowMaximizeTest {
                 var frame = workbench.frame();
                 var rail = named(frame, "workspace.leftStripe", JPanel.class);
                 var shortcut = (JToggleButton) named(rail, "workspace.programStripe", JPanel.class).getComponent(0);
-                workbench.setSidebarVisible(false);
-                shortcut.doClick();
-                frame.validate();
-                assertTrue(history.isShowing());
-                workbench.setSidebarVisible(false);
-                assertFalse(history.isShowing());
-                shortcut.doClick();
-                frame.validate();
+                var connectionButton = named(rail, "workspace.connectionStripe", JButton.class);
                 var connections = named(frame, "workspace.connectionTree", JScrollPane.class);
-                var navigation = named(frame, "workspace.programNavigation", JPanel.class);
                 var sidebar = named(frame, "workspace.sidebarSections", JSplitPane.class);
                 var connect = named(frame, "workspace.connect", JButton.class);
+                connectionButton.doClick();
+                frame.validate();
+                assertFalse(sidebar.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                var navigation = named(frame, "workspace.programNavigation", JPanel.class);
+                assertTrue(history.isShowing());
+                assertTrue(shortcut.isSelected());
+                assertFalse(connectionButton.isSelected());
+                assertFalse(connections.isShowing());
+                assertEquals(sidebar.getHeight(), navigation.getHeight());
+                assertEquals(0, sidebar.getDividerSize());
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(sidebar.isShowing());
+                assertTrue(workbench.revealProgramWorkspace("assistant"));
+                assertFalse(history.isShowing(), "Revealing the active chat must preserve folded navigation");
+                assertFalse(shortcut.isSelected());
+                assertTrue(program.isShowing());
+                connectionButton.doClick();
+                frame.validate();
+                assertTrue(connections.isShowing());
+                assertTrue(connectionButton.isSelected());
+                assertFalse(history.isShowing());
+                assertEquals(sidebar.getHeight(), sidebar.getTopComponent().getHeight());
+                shortcut.doClick();
+                frame.validate();
                 assertInstanceOf(IslandPanel.class, sidebar.getTopComponent());
                 assertInstanceOf(IslandPanel.class, sidebar.getBottomComponent());
                 assertSame(navigation, sidebar.getBottomComponent());
@@ -96,12 +115,43 @@ class SwingToolWindowMaximizeTest {
                 frame.validate();
                 assertTrue(navigation.getHeight() < initialHeight);
 
+                int resized = navigation.getHeight();
+                connectionButton.doClick();
+                frame.validate();
+                assertTrue(history.isShowing());
+                assertFalse(connect.isShowing());
+                assertEquals(sidebar.getHeight(), navigation.getHeight());
+                connectionButton.doClick();
+                frame.validate();
+                assertEquals(resized, navigation.getHeight(), 1);
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(history.isShowing());
+                assertTrue(connections.isShowing());
+                assertTrue(program.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                assertEquals(resized, navigation.getHeight(), 1);
+
                 workbench.selectTab("terminal", false);
                 assertTrue(program.isShowing(), "A non-focused terminal update must preserve the Agent view");
                 workbench.selectTab("terminal");
                 frame.validate();
                 assertTrue(terminal.isShowing());
                 assertTrue(history.isShowing(), "Chat navigation stays available from the terminal");
+                assertTrue(shortcut.isSelected());
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(history.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                assertTrue(history.isShowing());
+                assertTrue(terminal.isShowing());
+                workbench.setNavigationFocusMode(true);
+                assertFalse(history.isShowing());
+                workbench.setNavigationFocusMode(false);
+                frame.validate();
+                assertTrue(history.isShowing());
                 assertTrue(workbench.revealProgramWorkspace("assistant"));
                 frame.validate();
                 assertTrue(program.isShowing());

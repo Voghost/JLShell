@@ -648,6 +648,7 @@ public class MainWindow {
             return;
         }
         focusMode = enabled;
+        withSwing(view -> view.setNavigationFocusMode(enabled));
         if (enabled) {
             sidebarVisibleBeforeFocus = sidebarVisible;
             appSettingsService.set(SETTINGS_FOCUS_SIDEBAR_BEFORE, String.valueOf(sidebarVisibleBeforeFocus));
