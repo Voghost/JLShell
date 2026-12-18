@@ -73,9 +73,9 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         }
         return new SwingStatusBar.SessionInfo(statusName, statusAddress, localSession, connectionState, connectedAt, terminal, encoding);
     }
-    String activeTransfer() {
+    SwingStatusBar.TransferItem activeTransfer() {
         String transfer = files == null ? null : files.activeTransferDescription();
-        return transfer == null ? null : statusName + " · " + transfer;
+        return transfer == null ? null : new SwingStatusBar.TransferItem(statusName + " · " + transfer, files.activeDownload(), true);
     }
 
     private volatile int selectedPageIndex;
