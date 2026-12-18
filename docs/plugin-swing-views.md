@@ -15,6 +15,22 @@
 
 插件激活在后台串行执行，页面工厂与组件更新在 Swing EDT 执行。激活期间登记页面即可提前绘制，网络或文件操作继续异步完成。
 
+## 设置中心的统一操作
+
+Program 插件可通过 `preferencesView(context)` 提供独立页面。宿主按需创建页面，切换分类保留编辑内容，窗口关闭时释放实现了 `AutoCloseable` 的页面。
+
+要使用设置中心的表单样式和底部「应用」「确定」，在页面根组件上通过 `putClientProperty` 设置以下属性。此约定使用 Swing 和 JDK 类型，无需引入宿主实现。
+
+| 属性 | 用途 |
+| --- | --- |
+| `jlshell.preferences.apply` | 创建页面时设置 `Supplier<CompletableFuture<Boolean>>`。宿主从 EDT 调用，插件在后台保存。返回 true 表示成功，返回 false 时窗口保留并显示出错页面，由插件提示错误。 |
+| `jlshell.preferences.dirty` | 编辑后设为 true，加载或成功保存后设为 false。宿主会处理已访问且有更改的页面。 |
+| `jlshell.preferences.busy` | 加载、保存等操作期间设为 true，完成后恢复为 false。在此期间宿主禁用「应用」「确定」。 |
+| `jlshell.preferences.invalidField` | 校验失败时可设置为本页内的错误控件，宿主会在恢复页面后滚动并聚焦它。修正后清空。 |
+| `jlshell.preferences.integrated` | 由支持该约定的宿主在接管保存后设为 true。监听此属性再隐藏插件自己的保存按钮，旧版宿主可继续独立保存。 |
+
+在 EDT 上更新这些属性。取消关闭不会调用保存函数。独立执行的删除等即时操作应在操作前明确提示。多个页面按顺序保存，不提供跨页回滚。
+
 ## 页面工厂
 
 ```java

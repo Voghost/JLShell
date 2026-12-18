@@ -50,7 +50,7 @@ public final class SwingImportSettingsPage extends JPanel implements AutoCloseab
         this.service = service;
         this.projectId = projectId;
         this.i18n = i18n;
-        setBorder(BorderFactory.createEmptyBorder(16, 24, 20, 24));
+        SettingsStyle.page(this);
         String[] columns = Arrays.stream(KEYS).map(key -> i18n.get("import.column." + key)).toArray(String[]::new);
         columns[7] = i18n.get("connection.privateKeyPath");
         columns[8] = i18n.get("connection.description");
@@ -98,13 +98,9 @@ public final class SwingImportSettingsPage extends JPanel implements AutoCloseab
         content.add(sourceSection("xshell", "xsh", path -> parse(() -> new XshellXshParser(projectId).parseFile(path)), true));
         content.add(Box.createVerticalStrut(24));
         content.add(manualSection());
-        JScrollPane scroll = new JScrollPane(content);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getVerticalScrollBar().setUnitIncrement(18);
-        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        add(scroll);
+        add(SettingsStyle.scroll(content));
         add(status, BorderLayout.SOUTH);
-        IdeaFormStyle.applyTree(content);
+        SettingsStyle.controls(content);
     }
 
     private JPanel sourceSection(String source, String extension, Function<Path, List<ConnectionFormData>> parser, boolean directory) {
@@ -119,7 +115,7 @@ public final class SwingImportSettingsPage extends JPanel implements AutoCloseab
             found.setText(i18n.get("import.found", values.size()));
             apply.setEnabled(!values.isEmpty() && !importing);
         }));
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel actions = SettingsStyle.row();
         actions.add(load);
         if (directory) {
             JButton folder = new JButton(i18n.get("import.xshell.browseDir"));
@@ -142,16 +138,17 @@ public final class SwingImportSettingsPage extends JPanel implements AutoCloseab
     private JPanel manualSection() {
         JPanel section = section("import.section.manual", "import.manual.hint");
         JScrollPane scroll = new JScrollPane(table);
-        scroll.setPreferredSize(new Dimension(700, 220));
+        scroll.setPreferredSize(new Dimension(700, 200));
+        scroll.setAlignmentX(LEFT_ALIGNMENT);
         section.add(scroll);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel actions = SettingsStyle.row();
         JButton load = new JButton(i18n.get("import.manual.browseJson"));
         load.addActionListener(event -> choose(load, false, "json", path -> parse(() -> new ManualJsonParser(projectId).parse(path)), this::setRows));
         actions.add(load);
         JButton add = new JButton(i18n.get("import.manual.addRow"));
         add.addActionListener(event -> model.addRow(new Object[]{null, "", "", "22", "", "PASSWORD", "", "", "", "", null}));
         actions.add(add);
-        JButton remove = new JButton(i18n.get("action.delete"));
+        JButton remove = new JButton(i18n.get("import.manual.removeRow"));
         remove.addActionListener(event -> {
             if (table.isEditing()) table.getCellEditor().stopCellEditing();
             int[] selected = table.getSelectedRows();
@@ -301,12 +298,11 @@ public final class SwingImportSettingsPage extends JPanel implements AutoCloseab
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setAlignmentX(LEFT_ALIGNMENT);
-        JLabel title = new JLabel(i18n.get(titleKey));
-        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 1));
-        panel.add(title);
+        panel.add(SettingsStyle.section(i18n.get(titleKey)));
         panel.add(Box.createVerticalStrut(8));
         JTextArea hint = new JTextArea(i18n.get(descriptionKey));
         hint.setEditable(false);
+        hint.setAlignmentX(LEFT_ALIGNMENT);
         hint.setLineWrap(true);
         hint.setWrapStyleWord(true);
         hint.setOpaque(false);

@@ -29,9 +29,9 @@ public final class SwingShortcutSettingsPage extends JPanel implements AutoClose
         this.registry = registry;
         this.i18n = i18n;
         this.changed = changed;
-        setBorder(BorderFactory.createEmptyBorder(12, 24, 24, 24));
+        SettingsStyle.page(this);
         search.setName("settings-shortcuts-search");
-        search.putClientProperty("JTextField.placeholderText", i18n.get("shortcut.search.prompt"));
+        WorkbenchControls.search(search, i18n.get("shortcut.search.prompt"));
         JButton reset = new JButton(i18n.get("shortcut.resetDefaults"));
         reset.setEnabled(registry != null);
         reset.addActionListener(event -> SwingFormDialog.showAsync(i18n.get("preferences.tab.shortcuts"),
@@ -52,6 +52,8 @@ public final class SwingShortcutSettingsPage extends JPanel implements AutoClose
         JPanel top = new JPanel(new BorderLayout(0, 6));
         top.add(toolbar);
         top.add(results, BorderLayout.SOUTH);
+        SettingsStyle.controls(top);
+        SettingsStyle.secondary(results);
         add(top, BorderLayout.NORTH);
         rows.setName("settings.actionsTree");
         JScrollPane scroll = new JScrollPane(rows);
@@ -84,8 +86,7 @@ public final class SwingShortcutSettingsPage extends JPanel implements AutoClose
             if (!query.isBlank() && !text.toLowerCase(Locale.ROOT).contains(query)) continue;
             if (!category.equals(definition.category())) {
                 category = definition.category();
-                JLabel title = new JLabel(i18n.get("shortcut.category." + category));
-                title.setFont(title.getFont().deriveFont(Font.BOLD));
+                var title = SettingsStyle.section(i18n.get("shortcut.category." + category));
                 GridBagConstraints heading = constraints(row++, 0);
                 heading.gridwidth = 3;
                 heading.insets = new Insets(16, 0, 8, 0);
@@ -102,7 +103,7 @@ public final class SwingShortcutSettingsPage extends JPanel implements AutoClose
         filler.weighty = 1;
         rows.add(Box.createVerticalGlue(), filler);
         results.setText(i18n.get("shortcut.search.results", count));
-        IdeaFormStyle.applyTree(rows);
+        SettingsStyle.controls(rows);
         rows.revalidate();
         rows.repaint();
     }
@@ -122,7 +123,9 @@ public final class SwingShortcutSettingsPage extends JPanel implements AutoClose
                     changed.run();
                     return null;
                 })));
-        JButton clear = new JButton("×");
+        JButton clear = new JButton(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE));
+        clear.putClientProperty("JButton.buttonType", "toolBarButton");
+        clear.setPreferredSize(new Dimension(26, 26));
         clear.setToolTipText(i18n.get("shortcut.clear"));
         clear.addActionListener(event -> {
             if (primary) registry.setUserPrimary(definition.id(), null);

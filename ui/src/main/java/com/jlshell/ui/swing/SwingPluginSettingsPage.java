@@ -63,7 +63,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         marketScope = scopes();
         search = new JButton(i18n.get("plugins.store.searchButton"));
         updates = new JButton(i18n.get("plugins.store.checkUpdates"));
-        setBorder(BorderFactory.createEmptyBorder(8, 16, 16, 16));
+        SettingsStyle.page(this);
         installedList.setFixedCellHeight(84);
         marketList.setFixedCellHeight(84);
         installedList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.metadata().displayName(),
@@ -72,8 +72,8 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         marketList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.displayName(),
                 entry.description(), entry.scope() + " · " + entry.latestVersion() + " · ↓ " + entry.downloads()
                         + (isInstalled(entry) ? " · " + i18n.get("plugins.store.installedBadge") : ""), PluginIcons.remote(entry.iconUrl()), selected));
-        marketSearch.putClientProperty("JTextField.placeholderText", i18n.get("plugins.store.search"));
-        installedSearch.putClientProperty("JTextField.placeholderText", i18n.get("plugins.store.searchInstalled"));
+        WorkbenchControls.search(marketSearch, i18n.get("plugins.store.search"));
+        WorkbenchControls.search(installedSearch, i18n.get("plugins.store.searchInstalled"));
         progress.setVisible(false);
         marketDetail.add(empty("plugins.store.selectHint"));
         installedDetail.add(empty("plugins.store.selectInstalledHint"));
@@ -89,6 +89,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         installedTab.addActionListener(event -> ((CardLayout) cards.getLayout()).show(cards, "installed"));
         header.setOpaque(false);
         header.add(marketTab); header.add(installedTab);
+        SettingsStyle.controls(header);
         putClientProperty("jlshell.header", header);
         add(cards);
         search.addActionListener(event -> search());
@@ -103,7 +104,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         marketList.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showMarket(marketList.getSelectedValue()); });
         installedList.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showInstalled(installedList.getSelectedValue()); });
         updates.addActionListener(event -> checkUpdates());
-        IdeaFormStyle.applyTree(this);
+        SettingsStyle.controls(this);
         refreshInstalled();
         search();
     }
@@ -218,6 +219,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             details.addTab(i18n.get("plugins.store.releaseNotes"), text(version == null ? "—" : version.releaseNotes()));
             details.addTab(i18n.get("plugins.store.additionalInfo"), text(listing.pluginId()));
             body.add(details);
+            SettingsStyle.controls(body);
             replace(marketDetail, body);
         }));
     }
@@ -261,6 +263,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             JButton cancelTasks=new JButton(i18n.get("plugin.diagnostics.cancelTasks")); cancelTasks.setEnabled(!tasks.isEmpty());
             cancelTasks.addActionListener(e -> { com.jlshell.plugin.loader.HostExtensionRegistry.tasks(entry.metadata().id()).forEach(task -> task.cancel().run()); cancelTasks.setEnabled(false); });
             footer.add(cancelTasks); panel.add(footer,BorderLayout.SOUTH);
+            SettingsStyle.controls(footer);
             dialog.add(panel); dialog.setSize(760,420); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
         });
         body.add(heading(entry.metadata().displayName(), entry.metadata().author() + " · " + entry.metadata().scope(), toggle, uninstall,diagnostics), BorderLayout.NORTH);
@@ -270,6 +273,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         if (entry.enabled() && entry.settings() != null) {
             String key = entry.metadata().scope() + ":" + entry.metadata().id();
             JComponent page = settingsPages.computeIfAbsent(key, ignored -> settings(entry));
+            page.putClientProperty("jlshell.ideaForm", false);
             overview.add(page);
         }
         detailTabs.addTab(i18n.get("plugins.store.overview"), overview);
@@ -278,7 +282,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 + metadata.minHostVersionInclusive() + " - " + metadata.maxHostVersionInclusive() + "\n" + metadata.compatibilityStatus().name()));
         body.add(detailTabs);
         replace(installedDetail, body);
-        IdeaFormStyle.applyTree(body);
+        SettingsStyle.controls(body);
     }
 
     private JComponent settings(Entry entry) {
@@ -379,9 +383,9 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         name.setName("plugins.detail.title");
         name.setFont(name.getFont().deriveFont(Font.BOLD, name.getFont().getSize2D() + 6));
         labels.add(name);
-        labels.add(new JLabel(subtitle));
+        labels.add(SettingsStyle.secondary(new JLabel(subtitle)));
         heading.add(labels, BorderLayout.NORTH);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JPanel buttons = SettingsStyle.row();
         for (JButton button : actions) buttons.add(button);
         heading.add(buttons);
         return heading;

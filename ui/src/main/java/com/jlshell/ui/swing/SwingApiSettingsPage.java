@@ -23,7 +23,7 @@ public final class SwingApiSettingsPage extends JPanel {
                                  I18nService i18n, BiConsumer<Boolean, String> changed) {
         super(new BorderLayout(0, 20));
         setName("settings.apiForm");
-        setBorder(BorderFactory.createEmptyBorder(16, 24, 24, 24));
+        SettingsStyle.page(this);
         JCheckBox active = new JCheckBox(i18n.get("api.enabled"), enabled);
         JTextField port = new JTextField(savedPort, 6);
         port.setEnabled(enabled);
@@ -35,9 +35,9 @@ public final class SwingApiSettingsPage extends JPanel {
         copyToken.addActionListener(event -> copy(copyToken, token.get(), i18n));
         JPanel configuration = new JPanel(new BorderLayout(0, 10));
         configuration.setOpaque(false);
-        configuration.add(heading(i18n.get("api.config.title")), BorderLayout.NORTH);
-        configuration.add(row(active, new JLabel(i18n.get("api.port")), port, new JLabel(status), copyToken));
-        configuration.add(new JLabel(i18n.get("api.tokenHint") + "  ·  " + i18n.get("api.restartRequired")), BorderLayout.SOUTH);
+        configuration.add(SettingsStyle.section(i18n.get("api.config.title")), BorderLayout.NORTH);
+        configuration.add(SettingsStyle.row(active, new JLabel(i18n.get("api.port")), port, new JLabel(status), copyToken));
+        configuration.add(SettingsStyle.secondary(new JLabel(i18n.get("api.tokenHint") + "  ·  " + i18n.get("api.restartRequired"))), BorderLayout.SOUTH);
         add(configuration, BorderLayout.NORTH);
 
         DefaultListModel<Entry> model = new DefaultListModel<>();
@@ -63,18 +63,29 @@ public final class SwingApiSettingsPage extends JPanel {
         detail.setOpaque(false);
         JButton copyAll = new JButton(i18n.get("api.docs.copy"));
         copyAll.addActionListener(event -> copy(copyAll, text.getText(), i18n));
-        JPanel copies = row(new JLabel("JSON-RPC"), copyAll);
+        JButton sections = new JButton(i18n.get("api.docs.copySection"), new WorkbenchIcon(WorkbenchIcon.Kind.CHEVRON_DOWN));
+        sections.setHorizontalTextPosition(SwingConstants.LEFT);
+        var menu = new JPopupMenu();
+        sections.addActionListener(e -> menu.show(sections, 0, sections.getHeight()));
+        JPanel copies = new JPanel(new BorderLayout(8, 0));
+        copies.setOpaque(false);
+        copies.add(new JLabel("JSON-RPC"));
+        JPanel copyActions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
+        copyActions.setOpaque(false);
+        copyActions.add(copyAll);
+        copyActions.add(sections);
+        copies.add(copyActions, BorderLayout.EAST);
         String[] keys = {"api.docs.copyMethod", "api.docs.copyEndpoint", "api.docs.copyRequest", "api.docs.copySchema"};
         for (int index = 0; index < keys.length; index++) {
             int section = index;
-            JButton button = new JButton(i18n.get(keys[index]));
+            JMenuItem button = new JMenuItem(i18n.get(keys[index]));
             button.addActionListener(event -> {
                 Entry selected = list.getSelectedValue();
                 if (selected == null) return;
                 String value = switch (section) { case 0 -> selected.method(); case 1 -> selected.endpoint(); case 2 -> selected.request(); default -> selected.schema(); };
-                copy(button, value, i18n);
+                copy(sections, value, i18n);
             });
-            copies.add(button);
+            menu.add(button);
         }
         detail.add(copies, BorderLayout.NORTH);
         detail.add(new JScrollPane(text));
@@ -83,11 +94,12 @@ public final class SwingApiSettingsPage extends JPanel {
             Entry selected = list.getSelectedValue();
             text.showCode(selected == null ? "" : selected.detail());
             copyAll.setEnabled(selected != null);
+            sections.setEnabled(selected != null);
         });
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(list), detail);
         split.setResizeWeight(.3); split.setDividerLocation(230); split.setBorder(BorderFactory.createEmptyBorder());
         JTextField search = new JTextField();
-        search.putClientProperty("JTextField.placeholderText", i18n.get("api.docs.search"));
+        WorkbenchControls.search(search, i18n.get("api.docs.search"));
         search.setName("settings-api-search");
         Runnable filter = () -> {
             String query = search.getText().strip().toLowerCase(Locale.ROOT);
@@ -98,9 +110,11 @@ public final class SwingApiSettingsPage extends JPanel {
         watch(search, filter);
         JPanel browser = new JPanel(new BorderLayout(0, 12)); browser.setOpaque(false);
         browser.add(search, BorderLayout.NORTH); browser.add(split);
-        browser.add(new JLabel(i18n.get("api.docs.hint")), BorderLayout.SOUTH);
+        browser.add(SettingsStyle.secondary(new JLabel(i18n.get("api.docs.hint"))), BorderLayout.SOUTH);
         add(browser);
-        IdeaFormStyle.applyTree(configuration); IdeaFormStyle.applyTree(copies); IdeaFormStyle.applyTree(search);
+        SettingsStyle.controls(configuration); SettingsStyle.controls(browser);
+        copyAll.setEnabled(false);
+        sections.setEnabled(false);
         filter.run();
     }
 
@@ -110,14 +124,6 @@ public final class SwingApiSettingsPage extends JPanel {
             public void removeUpdate(DocumentEvent event) { action.run(); }
             public void changedUpdate(DocumentEvent event) { action.run(); }
         });
-    }
-    private static JPanel row(JComponent... controls) {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4)); panel.setOpaque(false);
-        for (JComponent control : controls) panel.add(control);
-        return panel;
-    }
-    private static JLabel heading(String text) {
-        JLabel label = new JLabel(text); label.setFont(label.getFont().deriveFont(Font.BOLD, label.getFont().getSize2D() + 1)); return label;
     }
     private static void copy(JButton button, String value, I18nService i18n) {
         Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(value == null ? "" : value), null);

@@ -81,7 +81,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final Map<String, String> texts;
     private String sidebarSort = "name";
     private boolean foldersAlwaysOnTop = true;
-    private final JPanel sidebar = new IslandPanel(new BorderLayout(), "panel");
+    private final JPanel sidebar = new JPanel(new BorderLayout());
     private TreePath hoveredConnectionPath;
     private final JTree tree = new JTree(new DefaultMutableTreeNode()) {
         @Override public boolean getScrollableTracksViewportWidth() { return true; }
@@ -122,7 +122,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel welcome = new JPanel(new BorderLayout());
     private final JPanel welcomeTools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
     private final ResizeSplitPane sidebarSections = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
-    private final JPanel programNavigation = new JPanel(new CardLayout());
+    private final JPanel programNavigation = new IslandPanel(new CardLayout(), "canvas");
     private final JPanel programBody = new JPanel(new CardLayout());
     private final JPanel programWorkspace = new JPanel(new BorderLayout());
     private final JLabel programTitle = new JLabel();
@@ -664,8 +664,7 @@ public final class SwingWorkbench implements AutoCloseable {
         tools.add(sidebarButton(WorkbenchIcon.Kind.HIDE, "sidebar.toggle", actions.toggleSidebar()));
         header.add(tools, BorderLayout.EAST);
         top.add(header, BorderLayout.NORTH);
-        search.putClientProperty("JTextField.placeholderText", text("sidebar.search.prompt"));
-        search.putClientProperty("JTextField.showClearButton", true);
+        WorkbenchControls.search(search, text("sidebar.search.prompt"));
         searchBar.setOpaque(false);
         searchBar.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
         searchBar.add(search);
@@ -675,7 +674,7 @@ public final class SwingWorkbench implements AutoCloseable {
             public void actionPerformed(java.awt.event.ActionEvent event) { toggleSearch(); }
         });
         top.add(searchBar, BorderLayout.SOUTH);
-        sidebar.add(top, BorderLayout.NORTH);
+        sidebar.setOpaque(false);
         tree.setOpaque(false);
         tree.addMouseMotionListener(new MouseMotionAdapter() {
             @Override public void mouseMoved(MouseEvent event) {
@@ -774,9 +773,10 @@ public final class SwingWorkbench implements AutoCloseable {
         scroll.setName("workspace.connectionTree");
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());
-        JPanel connectionSection = new JPanel(new BorderLayout());
-        connectionSection.setOpaque(false);
-        connectionSection.setMinimumSize(new Dimension(0, 112));
+        JPanel connectionSection = new IslandPanel(new BorderLayout(), "panel");
+        connectionSection.setName("workspace.connections");
+        connectionSection.add(top, BorderLayout.NORTH);
+        connectionSection.setMinimumSize(new Dimension(0, 156));
         connectionSection.add(scroll, BorderLayout.CENTER);
         JPanel footer = new JPanel(new BorderLayout());
         footer.setOpaque(false);
@@ -784,7 +784,7 @@ public final class SwingWorkbench implements AutoCloseable {
         runButton.setName("workspace.connect");
         runButton.setText(text("action.connect"));
         runButton.setHorizontalAlignment(SwingConstants.LEFT);
-        runButton.putClientProperty("JButton.buttonType", "roundRect");
+        WorkbenchControls.action(runButton, false);
         runButton.setMargin(new Insets(5, 10, 5, 10));
         runButton.setPreferredSize(new Dimension(0, 32));
         footer.add(runButton);
@@ -824,13 +824,11 @@ public final class SwingWorkbench implements AutoCloseable {
         JPanel actionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0)); actionsRow.setOpaque(false);
         actionsRow.setBorder(BorderFactory.createEmptyBorder(0,-10,0,0)); actionsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         JButton create = new JButton(text("action.newConnection")); create.setName("welcome.create");
-        create.putClientProperty("JButton.buttonType", "roundRect");
-        create.setBackground(UIManager.getColor("Component.focusColor")); create.setForeground(Color.WHITE);
-        create.putClientProperty("JLShell.primaryAction", true);
+        WorkbenchControls.action(create, true);
         create.setFont(create.getFont().deriveFont(Font.BOLD));
         create.setMargin(new Insets(10, 22, 10, 22)); create.addActionListener(event -> actions.create().run()); actionsRow.add(create);
         JButton folder = new JButton(text("sidebar.newFolder"), new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER));
-        folder.setName("welcome.folder"); folder.putClientProperty("JButton.buttonType", "roundRect");
+        folder.setName("welcome.folder"); WorkbenchControls.action(folder, false);
         folder.setMargin(new Insets(10,16,10,16)); folder.addActionListener(event -> actions.folder().run()); actionsRow.add(folder);
         introduction.add(actionsRow);
         welcomeTools.setOpaque(false);
@@ -970,7 +968,7 @@ public final class SwingWorkbench implements AutoCloseable {
         JComponent bottom = visible ? programNavigation : null;
         if (sidebarSections.getBottomComponent() == bottom) return;
         sidebarSections.setBottomComponent(bottom);
-        sidebarSections.setDividerSize(visible ? 6 : 0);
+        sidebarSections.setDividerSize(visible ? 4 : 0);
         sidebarSections.setEnabled(visible);
         if (visible) sidebarSections.resetToPreferredSizes();
         sidebarSections.revalidate();

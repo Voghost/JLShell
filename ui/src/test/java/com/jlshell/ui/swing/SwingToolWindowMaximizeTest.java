@@ -66,6 +66,13 @@ class SwingToolWindowMaximizeTest {
                 var navigation = named(frame, "workspace.programNavigation", JPanel.class);
                 var sidebar = named(frame, "workspace.sidebarSections", JSplitPane.class);
                 var connect = named(frame, "workspace.connect", JButton.class);
+                assertInstanceOf(IslandPanel.class, sidebar.getTopComponent());
+                assertInstanceOf(IslandPanel.class, sidebar.getBottomComponent());
+                assertSame(navigation, sidebar.getBottomComponent());
+                assertTrue(SwingUtilities.isDescendingFrom(connect, sidebar.getTopComponent()));
+                assertTrue(SwingUtilities.isDescendingFrom(connections, sidebar.getTopComponent()));
+                assertEquals(4, sidebar.getDividerSize());
+                assertEquals(sidebar.getTopComponent().getWidth(), navigation.getWidth());
                 assertTrue(shortcut.isSelected());
                 assertTrue(connections.isShowing());
                 assertTrue(history.isShowing());

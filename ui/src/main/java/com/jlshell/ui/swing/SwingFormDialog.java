@@ -81,8 +81,7 @@ public final class SwingFormDialog {
                 SwingDialogChrome.configure(dialog);
                 IdeaFormStyle.applyTree(form.content());
                 dialog.add(form.content(), BorderLayout.CENTER);
-                JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 10));
-                footer.setBorder(SwingTheme.border(1, 0, 0, 0));
+                JPanel footer = SettingsStyle.footer();
                 JButton cancel = new JButton(i18n.get("dialog.cancel"));
                 cancel.setName("dialog.cancel");
                 JButton ok = new JButton(form.submitText() == null ? i18n.get(closeOnly ? "dialog.close" : "dialog.ok") : form.submitText());
@@ -98,6 +97,7 @@ public final class SwingFormDialog {
                 }
                 if (!closeOnly) footer.add(cancel);
                 if (form.choices().isEmpty()) footer.add(ok);
+                SettingsStyle.controls(footer);
                 dialog.add(footer, BorderLayout.SOUTH);
                 Runnable close = () -> { dialog.dispose(); result.complete(null); };
                 cancel.addActionListener(event -> close.run());
