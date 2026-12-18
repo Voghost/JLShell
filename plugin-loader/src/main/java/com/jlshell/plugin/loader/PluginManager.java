@@ -166,10 +166,10 @@ public class PluginManager {
                     jarTiming.finish("success");
                 } catch (Exception error) {
                     jarTiming.failed(error);
-                    log.warn("Failed to load plugin JAR: {}", jarPath.getFileName(), error);
+                    log.warn("Failed to load plugin JAR: {}", jarPath.toAbsolutePath(), error);
                 } catch (LinkageError | java.util.ServiceConfigurationError error) {
                     jarTiming.failed(error);
-                    log.warn("Cannot load incompatible plugin JAR {}. Rebuild it against the current Swing SDK.", jarPath.getFileName(), error);
+                    log.warn("Cannot load incompatible plugin JAR {}. Rebuild it against the current Swing SDK.", jarPath.toAbsolutePath(), error);
                 } catch (Error error) { jarTiming.failed(error); throw error; }
             }
         }

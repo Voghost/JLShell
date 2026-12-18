@@ -11,7 +11,7 @@ import java.awt.event.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CompletableFuture;
 
 /** Native settings navigation, cached lazy pages and apply/cancel lifecycle. */
 public final class SwingPreferencesDialog {
@@ -39,6 +39,7 @@ public final class SwingPreferencesDialog {
     private record Entry(String title, Page page) { public String toString() { return title; } }
 
     private final JDialog dialog;
+    private final JPanel navigation = new JPanel(new BorderLayout(0, 12));
     private final JTree tree = new JTree();
     private final JTextField search = new JTextField();
     private final JLabel breadcrumb = new JLabel();
@@ -55,6 +56,7 @@ public final class SwingPreferencesDialog {
     private boolean restoringHistory;
     private final JButton back = new JButton(historyIcon(false));
     private final JButton forward = new JButton(historyIcon(true));
+    private boolean hostDirty;
     private boolean busy;
     private boolean disposed;
     private final JPanel inputBlocker = new JPanel();
@@ -91,28 +93,32 @@ public final class SwingPreferencesDialog {
         inputBlocker.setVisible(false);
         JPanel windowHeader=SwingDialogChrome.configure(dialog);
         windowHeader.setPreferredSize(new Dimension(0, com.formdev.flatlaf.util.SystemInfo.isMacOS ? 28 : 34));
-        JPanel navigation = new JPanel(new BorderLayout(0, 10));
-        navigation.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
+        navigation.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         search.setName("settings.search");
-        search.putClientProperty("JTextField.leadingIcon", new WorkbenchIcon(WorkbenchIcon.Kind.SEARCH));
-        search.putClientProperty("JTextField.placeholderText", i18n.get("settings.search"));
-        search.putClientProperty("JTextField.showClearButton", true);
-        search.setPreferredSize(new Dimension(220, 26));
-        IdeaFormStyle.apply(search);
+        WorkbenchControls.search(search, i18n.get("settings.search"));
         navigation.add(search, BorderLayout.NORTH);
         tree.setName("settings.tree");
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
-        styleTreeSelection();
-        tree.setRowHeight(Math.max(22, tree.getFontMetrics(tree.getFont()).getHeight() + 6));
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.setCellRenderer(new DefaultTreeCellRenderer() {
             @Override public Component getTreeCellRendererComponent(JTree t, Object value, boolean selected,
                     boolean expanded, boolean leaf, int row, boolean focus) {
                 super.getTreeCellRendererComponent(t, value, selected, expanded, leaf, row, false);
                 Entry entry = (Entry) ((DefaultMutableTreeNode) value).getUserObject();
-                setIcon(null);
-                setBackgroundNonSelectionColor(UIManager.getColor("JLShell.formBackground"));
+                setIcon(entry.page() == null ? null : new WorkbenchIcon(switch (entry.page().index()) {
+                    case 0 -> WorkbenchIcon.Kind.SETTINGS;
+                    case 1 -> WorkbenchIcon.Kind.USER;
+                    case 2 -> WorkbenchIcon.Kind.TERMINAL;
+                    case 3 -> WorkbenchIcon.Kind.FOLDER;
+                    case 4 -> WorkbenchIcon.Kind.SERVER;
+                    case 6 -> WorkbenchIcon.Kind.COMPUTER;
+                    case 7 -> WorkbenchIcon.Kind.INFO;
+                    default -> WorkbenchIcon.Kind.PLUGIN;
+                }));
+                setIconTextGap(8);
+                setBackgroundNonSelectionColor(null);
+                setForeground(UIManager.getColor("Label.foreground"));
                 setText(entry.title());
                 putClientProperty("html.disable", true);
                 setFont(t.getFont().deriveFont(entry.page() == null ? Font.BOLD : Font.PLAIN));
@@ -120,6 +126,7 @@ public final class SwingPreferencesDialog {
                 return this;
             }
         });
+        styleTreeSelection();
         tree.addTreeSelectionListener(e -> {
             DefaultMutableTreeNode node = (DefaultMutableTreeNode) tree.getLastSelectedPathComponent();
             if (node == null) return;
@@ -129,25 +136,28 @@ public final class SwingPreferencesDialog {
         });
         JScrollPane treeScroll = new JScrollPane(tree);
         treeScroll.setBorder(BorderFactory.createEmptyBorder());
+        treeScroll.setOpaque(false);
+        treeScroll.getViewport().setOpaque(false);
         treeScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         navigation.add(treeScroll);
 
         JPanel editor = new JPanel(new BorderLayout());
         breadcrumb.setName("settings.breadcrumb");
-        breadcrumb.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 8));
-        breadcrumb.setFont(breadcrumb.getFont().deriveFont(Font.BOLD, Math.max(11,breadcrumb.getFont().getSize2D()-1)));
+        breadcrumb.setBorder(BorderFactory.createEmptyBorder(12, 24, 12, 8));
+        breadcrumb.setFont(breadcrumb.getFont().deriveFont(Font.BOLD, breadcrumb.getFont().getSize2D()+1));
         JPanel pageHeader = new JPanel(new BorderLayout());
         pageTabs.setName("settings.pageTabs");
         pageHeader.add(breadcrumb, BorderLayout.WEST);
         pageHeader.add(pageTabs, BorderLayout.CENTER);
         pageHeader.setName("settings.pageHeader");
+        pageHeader.setBorder(SwingTheme.border(0, 0, 1, 0));
         pageHeader.setOpaque(false); pageTabs.setOpaque(false); breadcrumb.setOpaque(false);
-        JPanel historyToolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        JPanel historyToolbar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 9));
         historyToolbar.setOpaque(false);
         configureHistoryButton(back,"settings.back",i18n.get("settings.navigation.back"),()->navigateHistory(-1));
         configureHistoryButton(forward,"settings.forward",i18n.get("settings.navigation.forward"),()->navigateHistory(1));
         historyToolbar.add(back); historyToolbar.add(forward);
-        historyToolbar.setBorder(BorderFactory.createEmptyBorder(0,0,0,8));
+        historyToolbar.setBorder(BorderFactory.createEmptyBorder(0,0,0,18));
         pageHeader.add(historyToolbar,BorderLayout.EAST);
         breadcrumb.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         breadcrumb.setToolTipText(i18n.get("settings.navigation.pages"));
@@ -165,10 +175,7 @@ public final class SwingPreferencesDialog {
         dialog.getRootPane().registerKeyboardAction(event->navigateHistory(1),KeyStroke.getKeyStroke("alt RIGHT"),JComponent.WHEN_IN_FOCUSED_WINDOW);
         editor.add(pageHeader, BorderLayout.NORTH);
         contentHost.setName("settings.contentHost");
-        contentHost.setBackground(UIManager.getColor("JLShell.formBackground"));
-        editor.setBackground(UIManager.getColor("JLShell.formBackground"));
-        pageHeader.setBackground(UIManager.getColor("JLShell.formBackground"));
-        navigation.setBackground(UIManager.getColor("JLShell.formBackground"));
+        contentHost.setOpaque(false);
         editor.add(contentHost);
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, navigation, editor);
         split.setBorder(BorderFactory.createEmptyBorder());
@@ -182,19 +189,16 @@ public final class SwingPreferencesDialog {
         cancel.setName("settings.cancel");
         apply = new JButton(i18n.get("preferences.apply"));
         apply.setName("settings.apply");
-        apply.setEnabled(!applyDisabled);
+        hostDirty = !applyDisabled;
+        apply.setEnabled(hostDirty);
         ok = new JButton(i18n.get("settings.ok"));
         ok.setName("settings.ok");
-        ok.putClientProperty("JButton.buttonType", "default");
+        ok.putClientProperty("JLShell.primaryAction", true);
         dialog.getRootPane().setDefaultButton(ok);
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 10));
+        JPanel footer = SettingsStyle.footer();
         footer.setName("settings.footer");
-        footer.setBorder(SwingTheme.border(1, 0, 0, 0));
-        for (JButton button : List.of(cancel, apply, ok)) {
-            button.putClientProperty("jlshell.primary",button==ok);
-            IdeaFormStyle.apply(button);
-            footer.add(button);
-        }
+        for (JButton button : List.of(cancel, apply, ok)) footer.add(button);
+        SettingsStyle.controls(footer);
         cancel.addActionListener(e -> { if (!busy) dialog.dispose(); });
         apply.addActionListener(e -> runAction(applyAction, false));
         ok.addActionListener(e -> runAction(okAction, true));
@@ -237,20 +241,44 @@ public final class SwingPreferencesDialog {
         rebuildTree(initial);
     }
 
+    private void updateActions() {
+        boolean available = !busy && nativePages.values().stream().noneMatch(PreferencesForm::busy);
+        apply.setEnabled(available && (hostDirty || nativePages.values().stream().anyMatch(PreferencesForm::dirty)));
+        ok.setEnabled(available);
+    }
+
     private void runAction(java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> action, boolean close) {
-        if (busy) return;
+        if (busy || !ok.isEnabled()) return;
         busy = true;
         busyFocus = dialog.getFocusOwner();
         inputBlocker.setVisible(true);
         inputBlocker.requestFocusInWindow();
-        java.util.concurrent.CompletableFuture<Void> result;
-        try { result = action.get(); }
-        catch (RuntimeException error) { result = java.util.concurrent.CompletableFuture.failedFuture(error); }
-        result.whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
+        updateActions();
+        CompletableFuture<Page> validation = CompletableFuture.completedFuture(null);
+        for (Page page : pages) {
+            JComponent form = nativePages.get(page.index());
+            if (!PreferencesForm.dirty(form)) continue;
+            validation = validation.thenComposeAsync(failed -> failed != null
+                    ? CompletableFuture.completedFuture(failed)
+                    : PreferencesForm.apply(form).thenApply(saved -> saved ? null : page), SwingUtilities::invokeLater);
+        }
+        validation.thenComposeAsync(failed -> failed == null
+                ? action.get().thenApply(ignored -> (Page) null)
+                : CompletableFuture.completedFuture(failed), SwingUtilities::invokeLater)
+                .whenComplete((failed, error) -> SwingUtilities.invokeLater(() -> {
             if (disposed) return;
             busy = false;
+            updateActions();
             inputBlocker.setVisible(false);
-            if (error != null) {
+            if (failed != null) {
+                if (selected != failed) revealPage(failed);
+                JComponent form = nativePages.get(failed.index());
+                if (form.getClientProperty("jlshell.preferences.invalidField") instanceof JComponent field
+                        && SwingUtilities.isDescendingFrom(field, form)) {
+                    field.scrollRectToVisible(new Rectangle(0, 0, field.getWidth(), field.getHeight()));
+                    field.requestFocusInWindow();
+                } else form.requestFocusInWindow();
+            } else if (error != null) {
                 org.slf4j.LoggerFactory.getLogger(SwingPreferencesDialog.class).warn("Cannot apply settings", error);
                 JLabel failure = new JLabel(pageLoadFailed);
                 contentHost.add(failure, BorderLayout.SOUTH);
@@ -262,7 +290,7 @@ public final class SwingPreferencesDialog {
                 refreshTheme();
                 if (close) dialog.dispose();
             }
-            if (!close && busyFocus != null) busyFocus.requestFocusInWindow();
+            if (failed == null && !close && busyFocus != null) busyFocus.requestFocusInWindow();
             busyFocus = null;
         }));
     }
@@ -316,10 +344,15 @@ public final class SwingPreferencesDialog {
 
     private void attachPage(Page page) {
         contentHost.removeAll();
-        JComponent nativePage = nativePages.computeIfAbsent(page.index(), ignored -> page.nativeView().get());
+        JComponent nativePage = nativePages.computeIfAbsent(page.index(), ignored -> {
+            JComponent view = page.nativeView().get();
+            PreferencesForm.bind(view, this::updateActions);
+            return view;
+        });
+        updateActions();
         nativePage.setName("settings.nativePage." + page.index());
         contentHost.add(nativePage);
-        SwingUtilities.invokeLater(() -> { if (selected == page && !disposed) resetInitialScroll(nativePage); });
+        SwingUtilities.invokeLater(() -> { if (selected == page && !disposed && nativePage.getClientProperty("jlshell.preferences.invalidField") == null) resetInitialScroll(nativePage); });
         contentHost.revalidate(); contentHost.repaint();
         refreshPageTabs(page);
     }
@@ -376,12 +409,18 @@ public final class SwingPreferencesDialog {
     }
 
     private void styleTreeSelection() {
-        tree.setRowHeight(Math.max(22, tree.getFontMetrics(tree.getFont()).getHeight() + 6));
+        int line = tree.getFontMetrics(tree.getFont()).getHeight();
+        search.setPreferredSize(new Dimension(220, Math.max(30, line + 10)));
+        Color base = SwingTheme.color("panel");
+        navigation.setBackground(new Color(base.getRGB()));
+        Color accent = UIManager.getColor("Component.focusColor");
+        Color highlight = com.formdev.flatlaf.util.ColorFunctions.mix(accent, base, .24f);
+        if (tree.getCellRenderer() instanceof DefaultTreeCellRenderer renderer)
+            renderer.setBackgroundSelectionColor(highlight);
         tree.putClientProperty("FlatLaf.style", java.util.Map.of(
-                "background", UIManager.getColor("JLShell.formBackground"),
-                "selectionBackground", SwingTheme.color("popupSelection"),
-                "selectionInactiveBackground", SwingTheme.color("popupSelection"),
-                "selectionInsets", new Insets(0, 0, 0, 4), "selectionArc", 0));
+                "background", base, "rowHeight", Math.max(30, line + 12),
+                "selectionBackground", highlight, "selectionInactiveBackground", highlight,
+                "selectionInsets", new Insets(1, 0, 1, 0), "selectionArc", 10));
     }
 
     private void rebuildTree(int preferred) {
@@ -428,7 +467,7 @@ public final class SwingPreferencesDialog {
                     result.complete(null);
                 });
                 registrations.add(canApply.subscribe(enabled -> SwingUtilities.invokeLater(() -> {
-                    if (!view.disposed) view.apply.setEnabled(enabled);
+                    if (!view.disposed) { view.hostDirty = enabled; view.updateActions(); }
                 })));
                 registrations.add(themes.onThemeChanged(theme -> SwingUtilities.invokeLater(() -> { if (!view.disposed) view.refreshTheme(); })));
                 registrations.add(themes.onAccentColorChanged(accent -> SwingUtilities.invokeLater(() -> { if (!view.disposed) view.refreshTheme(); })));

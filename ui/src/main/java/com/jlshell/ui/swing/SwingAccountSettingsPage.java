@@ -37,7 +37,7 @@ public final class SwingAccountSettingsPage extends JPanel {
                 message.accept(error == null ? i18n.get("account.logout.success") : error.getMessage());
             }));
         });
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        JPanel actions = SettingsStyle.row();
         actions.setOpaque(false);
         for (JButton button : new JButton[]{web, password, register, logout, changePassword}) actions.add(button);
         JPanel profile = new JPanel(new GridBagLayout());
@@ -67,19 +67,12 @@ public final class SwingAccountSettingsPage extends JPanel {
         JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setOpaque(false);
-        body.setBorder(BorderFactory.createEmptyBorder(16, 24, 24, 24));
+        SettingsStyle.page(body);
         body.add(section("preferences.account.profileSection", "preferences.account.profileSection.description", profile));
         body.add(Box.createVerticalStrut(28));
         body.add(section("preferences.account.syncSection", "preferences.account.syncSection.description", synchronization));
-        JPanel tracking = new JPanel(new BorderLayout());
-        tracking.setOpaque(false);
-        tracking.add(body, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(tracking);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.getVerticalScrollBar().setUnitIncrement(18);
-        add(scroll);
-        IdeaFormStyle.applyTree(body);
+        add(SettingsStyle.scroll(body));
+        SettingsStyle.controls(body);
         refresh();
     }
 
@@ -120,9 +113,7 @@ public final class SwingAccountSettingsPage extends JPanel {
         section.setOpaque(false);
         JPanel header = new JPanel(new BorderLayout(0, 8));
         header.setOpaque(false);
-        JLabel heading = new JLabel(i18n.get(title));
-        heading.setFont(heading.getFont().deriveFont(Font.BOLD, heading.getFont().getSize2D() + 1));
-        header.add(heading, BorderLayout.NORTH);
+        header.add(SettingsStyle.section(i18n.get(title)), BorderLayout.NORTH);
         header.add(comment(i18n.get(hint)));
         section.add(header, BorderLayout.NORTH);
         section.add(content);

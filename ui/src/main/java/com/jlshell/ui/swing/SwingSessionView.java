@@ -73,9 +73,9 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         }
         return new SwingStatusBar.SessionInfo(statusName, statusAddress, localSession, connectionState, connectedAt, terminal, encoding);
     }
-    String activeTransfer() {
+    SwingStatusBar.TransferItem activeTransfer() {
         String transfer = files == null ? null : files.activeTransferDescription();
-        return transfer == null ? null : statusName + " · " + transfer;
+        return transfer == null ? null : new SwingStatusBar.TransferItem(statusName + " · " + transfer, files.activeDownload(), true);
     }
 
     private volatile int selectedPageIndex;
@@ -247,6 +247,23 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         if (index == 1) fileComponent = result;
         selectPage(selected, false);
         return result;
+    }
+
+    void refreshToolTheme(java.util.function.Consumer<java.awt.Component> refresh) {
+        refresh.accept(navigation);
+        refresh.accept(rightHost);
+        refresh.accept(monitoring);
+        if (status != null) {
+            refresh.accept(status.summary());
+            refresh.accept(status.detailContent());
+        }
+        if (files != null) {
+            refresh.accept(files);
+            refresh.accept(files.bottomToolbar());
+        } else if (fileComponent != null) {
+            refresh.accept(fileComponent);
+        }
+        pluginPages.values().forEach(refresh);
     }
 
     /** 底部工具窗只保留会话监控；文件和插件页交由右侧工具窗显示。 */

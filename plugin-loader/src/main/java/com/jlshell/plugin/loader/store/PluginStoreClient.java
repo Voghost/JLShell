@@ -129,6 +129,10 @@ public final class PluginStoreClient {
             normalized = normalized.substring(1);
         }
         normalized = normalized.replaceFirst("(?i)(?:\\.RELEASE|\\.FINAL|\\.GA|-SNAPSHOT)$", "");
+        // 历史 macOS 打包版本可能省略 patch（例如 1.191）；商店契约始终发送完整 SemVer。
+        if (normalized.matches("(0|[1-9]\\d*)\\.(0|[1-9]\\d*)")) {
+            normalized += ".0";
+        }
         SemVer.parse(normalized);
         return normalized;
     }

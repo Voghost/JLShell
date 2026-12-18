@@ -57,17 +57,19 @@ final class IdeaFormStyle {
             return;
         }
         Map<String,Object> style = new HashMap<>();
-        style.put("arc", 8); style.put("focusWidth", 1); style.put("innerFocusWidth", 0f);
+        boolean settings = Boolean.TRUE.equals(component.getClientProperty("jlshell.settingsControl"));
+        style.put("arc", settings ? 12 : 8); style.put("focusWidth", 1); style.put("innerFocusWidth", 0f);
         style.put("borderWidth", 1f); style.put("borderColor", border);
         style.put("disabledBorderColor", muted); style.put("focusedBorderColor", accent); style.put("focusColor", accent);
         if (component instanceof JButton button) {
             boolean link = "borderless".equals(button.getClientProperty("JButton.buttonType"));
-            boolean primary = Boolean.TRUE.equals(button.getClientProperty("jlshell.primary"));
+            boolean primary = Boolean.TRUE.equals(button.getClientProperty("jlshell.primary"))
+                    || Boolean.TRUE.equals(button.getClientProperty("JLShell.primaryAction"));
             style.put("background", background); style.put("hoverBackground", raised);
             style.put("pressedBackground", UIManager.getColor("JLShell.formPressed"));
             style.put("hoverBorderColor", UIManager.getColor("JLShell.formHoverBorder"));
             style.put("pressedBorderColor", border); style.put("minimumWidth", link ? 0 : 72);
-            style.put("margin", new Insets(3, link ? 2 : 12, 3, link ? 2 : 12));
+            style.put("margin", new Insets(settings ? 5 : 3, link ? 2 : 12, settings ? 5 : 3, link ? 2 : 12));
             style.put("default.background", accent); style.put("default.borderColor", accent);
             style.put("default.focusedBorderColor", accent); style.put("default.focusColor", accent);
             style.put("default.hoverBackground", accent.brighter()); style.put("default.pressedBackground", accent.darker());
@@ -80,13 +82,14 @@ final class IdeaFormStyle {
             if (link) style.put("foreground", UIManager.getColor("JLShell.formLink"));
         } else if (component instanceof JSpinner) {
             style.put("background", background); style.put("buttonBackground", background);
+            if (settings) style.put("padding", new Insets(5, 8, 5, 8));
         } else if (component instanceof JComboBox<?>) {
             style.put("background", raised); style.put("buttonBackground", raised);
-            style.put("buttonStyle", "none"); style.put("padding", new Insets(2, 8, 2, 8));
+            style.put("buttonStyle", "none"); style.put("padding", new Insets(settings ? 4 : 2, 8, settings ? 4 : 2, 8));
             style.put("popupBackground",SwingTheme.color("popup"));
         } else if (component instanceof JTextComponent text) {
             style.put("background", background); style.put("inactiveBackground", background);
-            text.setMargin(new Insets(3, 8, 3, 8));
+            text.setMargin(new Insets(settings ? 5 : 3, 8, settings ? 5 : 3, 8));
         } else if (!(component instanceof JScrollPane)) return;
         component.putClientProperty(FlatClientProperties.STYLE, style);
     }

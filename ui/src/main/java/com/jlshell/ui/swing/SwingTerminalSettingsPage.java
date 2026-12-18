@@ -47,15 +47,18 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         this.registry = themes.registry(); this.allSchemes = new ArrayList<>(colors);
         setName("settings.terminalForm");
         JPanel body = new JPanel(); body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS)); body.setOpaque(false);
-        body.setBorder(BorderFactory.createEmptyBorder(16, 24, 24, 24));
+        SettingsStyle.page(body);
         body.add(section("preferences.terminal.typographySection", "preferences.terminal.typographySection.description",
                 typography(initial, monospaceFonts, chineseFonts)));
         opacity = new JSlider(0, 100, (int) Math.round(initial.scheme().opacity() * 100));
         opacity.setName("terminal.opacity");
         JPanel palette = new JPanel(new BorderLayout(0, 10)); palette.setOpaque(false);
         JPanel heading = vertical(); currentLabel.setName("terminal.colorScheme.current"); pendingLabel.setName("terminal.colorScheme.preview");
+        currentLabel.setAlignmentX(LEFT_ALIGNMENT);
+        pendingLabel.setAlignmentX(LEFT_ALIGNMENT);
+        search.setAlignmentX(LEFT_ALIGNMENT);
         heading.add(currentLabel); heading.add(pendingLabel);
-        search.setName("terminal.colorSchemes.filter"); search.putClientProperty("JTextField.placeholderText", i18n.get("preferences.terminal.colorScheme.filter"));
+        search.setName("terminal.colorSchemes.filter"); WorkbenchControls.search(search, i18n.get("preferences.terminal.colorScheme.filter"));
         heading.add(Box.createVerticalStrut(8)); heading.add(search); palette.add(heading, BorderLayout.NORTH);
         schemes.setName("terminal.colorSchemes"); schemes.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         schemes.setCellRenderer((list, scheme, index, selected, focus) -> schemeCell(list, scheme, selected));
@@ -108,9 +111,8 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         body.add(section("highlight.title", "highlight.description", TerminalHighlightEditor.create(initial.highlights(), i18n, highlights -> {
             draft = new Values(draft.font(), draft.scheme(), draft.scrollback(), highlights); publish();
         })));
-        JScrollPane scroll = new JScrollPane(new Tracking(body)); scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER); scroll.getVerticalScrollBar().setUnitIncrement(18); add(scroll);
-        IdeaFormStyle.applyTree(body);
+        add(SettingsStyle.scroll(body));
+        SettingsStyle.controls(body);
         filter(); preview.update(draft.scheme()); updateSchemeStatus();
         schemeSubscription = themes.onColorSchemeChanged(scheme -> SwingUtilities.invokeLater(() -> {
             if (closed) return;
@@ -155,7 +157,12 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         for (int index = 0; index < controls.length; index++) {
             GridBagConstraints c = new GridBagConstraints(); c.gridy = index; c.gridx = 0; c.anchor = GridBagConstraints.WEST; c.insets = new Insets(5, 0, 5, 12);
             fields.add(new JLabel(labels[index] == null ? "" : i18n.get(labels[index])), c);
-            c.gridx = 1; c.weightx = 1; c.fill = GridBagConstraints.HORIZONTAL; fields.add(controls[index], c);
+            c.gridx = 1;
+            c.weightx = 1;
+            c.fill = controls[index] instanceof JComboBox<?> ? GridBagConstraints.HORIZONTAL : GridBagConstraints.NONE;
+            if (controls[index] instanceof JSpinner spinner)
+                ((JSpinner.DefaultEditor) spinner.getEditor()).getTextField().setColumns(7);
+            fields.add(controls[index], c);
         }
         JPanel previewPanel = new JPanel(new BorderLayout(0, 12)); previewPanel.setOpaque(false);
         previewPanel.setBorder(BorderFactory.createEmptyBorder(4, 20, 4, 0));
@@ -219,20 +226,13 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     private JButton button(String key, Runnable action) { JButton button = new JButton(i18n.get(key)); button.addActionListener(event -> action.run()); return button; }
     private JPanel section(String title, String hint, JComponent content) {
         JPanel panel = new JPanel(new BorderLayout(0, 12)); panel.setOpaque(false);
-        JPanel header = vertical(); JLabel label = new JLabel(i18n.get(title)); label.setFont(label.getFont().deriveFont(Font.BOLD, label.getFont().getSize2D() + 1));
-        header.add(label); JTextArea description = new JTextArea(i18n.get(hint)); description.setEditable(false); description.setFocusable(false); description.setLineWrap(true);
-        description.setWrapStyleWord(true); description.setOpaque(false); description.setFont(label.getFont().deriveFont(Font.PLAIN)); header.add(description);
+        JPanel header = vertical();
+        header.add(SettingsStyle.section(i18n.get(title)));
+        header.add(Box.createVerticalStrut(8)); JTextArea description = new JTextArea(i18n.get(hint)); description.setEditable(false); description.setFocusable(false); description.setLineWrap(true);
+        description.setWrapStyleWord(true); description.setOpaque(false); description.setFont(UIManager.getFont("defaultFont")); description.setAlignmentX(LEFT_ALIGNMENT); header.add(description);
         panel.add(header, BorderLayout.NORTH); panel.add(content); return panel;
     }
     private static JPanel vertical() { JPanel panel = new JPanel(); panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS)); panel.setOpaque(false); return panel; }
     private static JPanel row(JComponent... components) { JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6)); row.setOpaque(false); for (JComponent component : components) row.add(component); return row; }
     @Override public void close() { closed = true; schemeSubscription.close(); }
-    private static final class Tracking extends JPanel implements Scrollable {
-        Tracking(JComponent content) { super(new BorderLayout()); setOpaque(false); add(content, BorderLayout.NORTH); }
-        public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
-        public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 18; }
-        public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return Math.max(18, r.height - 18); }
-        public boolean getScrollableTracksViewportWidth() { return true; }
-        public boolean getScrollableTracksViewportHeight() { return false; }
-    }
 }

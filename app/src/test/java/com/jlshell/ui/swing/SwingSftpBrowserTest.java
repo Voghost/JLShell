@@ -193,6 +193,10 @@ class SwingSftpBrowserTest {
                 var remoteTools = named(toolbar, "sftp.remote.titleRow");
                 assertTrue(localTools.isShowing() && remoteTools.isShowing());
                 assertTrue(remoteTools.getX() > localTools.getX());
+                for (String name : List.of("sftp.local.home", "sftp.local.refresh", "sftp.remote.home",
+                        "sftp.remote.refresh", "sftp.followTerminal")) {
+                    assertTrue(named(toolbar, name).isShowing(), name);
+                }
                 assertNull(named(toolbar, "sftp.local.tree"));
                 assertNull(named(toolbar, "sftp.remote.tree"));
                 for (var pane : List.of(local, remote)) {
@@ -254,7 +258,8 @@ class SwingSftpBrowserTest {
                 var actions = java.util.stream.IntStream.range(0, model.getSize()).mapToObj(model::getElementAt)
                         .filter(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::isInstance)
                         .map(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::cast).toList();
-                assertTrue(actions.stream().anyMatch(row -> row.title().contains("下载") && row.enabled()));
+                assertTrue(actions.stream().anyMatch(row -> row.title().equals("下载") && row.enabled()));
+                assertTrue(actions.stream().anyMatch(row -> row.title().equals("下载到指定目录…") && row.enabled()));
                 browser.setBottomDocked(false);
                 frame.validate();
                 return null;
@@ -272,6 +277,93 @@ class SwingSftpBrowserTest {
             });
             verify(service,times(1)).listDirectory(eq(session),anyString());
         } finally { edt(() -> { browser.close();frame.dispose();return null; }); }
+    }
+
+    @Test void doubleClickingThePathBarEditsTheCurrentPathAndJumpsToTheEnteredDirectory() throws Exception {
+        Path localDestination = Files.createDirectory(temporary.resolve("local destination"));
+        Files.writeString(localDestination.resolve("local.txt"), "fixture");
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenAnswer(call -> {
+            String path = call.getArgument(1);
+            return CompletableFuture.completedFuture(new RemoteDirectoryListing(path,
+                    path.equals("/home/fixture") ? List.of() : List.of(file(path + "/remote.txt", "remote.txt"))));
+        });
+        var browser = edt(() -> new SwingSftpBrowser(session, service,
+                new I18nService(Locale.ENGLISH), "/home/fixture", temporary));
+        var frame = edt(() -> {
+            var owner = new JFrame();
+            owner.add(browser.bottomToolbar(), BorderLayout.NORTH);
+            owner.add(browser);
+            browser.setBottomDocked(true);
+            owner.setSize(1020, 450);
+            owner.setVisible(true);
+            return owner;
+        });
+        try {
+            var remote = (JTextField) named(browser, "sftp.remote.path");
+            var local = (JTextField) named(browser, "sftp.local.path");
+            await(() -> "/home/fixture".equals(remote.getText()) && temporary.toString().equals(local.getText()));
+            edt(() -> {
+                JButton segment = all(remote.getParent(), JButton.class).stream()
+                        .filter(button -> button.isShowing() && "/home".equals(button.getToolTipText()))
+                        .findFirst().orElseThrow();
+                postPathClicks(segment, 2);
+                return null;
+            });
+            await(remote::isShowing);
+            edt(() -> {
+                assertNull(popupTree());
+                assertEquals("/home/fixture", remote.getSelectedText());
+                remote.setText("/another");
+                remote.postActionEvent();
+                return null;
+            });
+            await(() -> !remote.isShowing() && "/another".equals(remote.getText())
+                    && ((JTable) named(browser, "sftp.remote.table")).getRowCount() == 1);
+            edt(() -> {
+                // The unused area to the right of the breadcrumb buttons also accepts double-clicks.
+                var breadcrumbs = local.getParent().getComponent(0);
+                postPathClicks(breadcrumbs, 2);
+                return null;
+            });
+            await(local::isShowing);
+            edt(() -> {
+                assertEquals(temporary.toString(), local.getSelectedText());
+                local.setText(localDestination.toString());
+                local.postActionEvent();
+                return null;
+            });
+            await(() -> !local.isShowing() && localDestination.toString().equals(local.getText())
+                    && "local.txt".equals(((JTable) named(browser, "sftp.local.table")).getValueAt(0, 0)));
+            edt(() -> {
+                JButton segment = all(remote.getParent(), JButton.class).stream()
+                        .filter(button -> button.isShowing() && "/another".equals(button.getToolTipText()))
+                        .findFirst().orElseThrow();
+                postPathClicks(segment, 1);
+                return null;
+            });
+            await(() -> popupTree() != null);
+            assertFalse(edt(remote::isShowing));
+        } finally {
+            edt(() -> { browser.close(); frame.dispose(); return null; });
+        }
+    }
+
+    private static void postPathClicks(Component target, int count) {
+        var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
+        var when = System.currentTimeMillis();
+        int x = target instanceof JButton ? target.getWidth() / 2 : target.getWidth() - 8;
+        int y = target.getHeight() / 2;
+        for (int click = 1; click <= count; click++) {
+            queue.postEvent(new java.awt.event.MouseEvent(target, java.awt.event.MouseEvent.MOUSE_PRESSED,
+                    when, java.awt.event.InputEvent.BUTTON1_DOWN_MASK, x, y, click, false, java.awt.event.MouseEvent.BUTTON1));
+            queue.postEvent(new java.awt.event.MouseEvent(target, java.awt.event.MouseEvent.MOUSE_RELEASED,
+                    when, 0, x, y, click, false, java.awt.event.MouseEvent.BUTTON1));
+            queue.postEvent(new java.awt.event.MouseEvent(target, java.awt.event.MouseEvent.MOUSE_CLICKED,
+                    when, 0, x, y, click, false, java.awt.event.MouseEvent.BUTTON1));
+        }
     }
 
     private static boolean toolbarFollowsDivider(JComponent toolbar, Component local, Component remote) {
@@ -466,6 +558,7 @@ class SwingSftpBrowserTest {
             var local = (JTable) named(browser, "sftp.local.table");
             var remote = (JTable) named(browser, "sftp.remote.table");
             await(() -> local.getRowCount() == 1 && remote.getRowCount() == 1);
+            localFileExport(local, source);
             edt(() -> {
                 assertTrue(dropSelected(local, remote));
                 return null;
@@ -487,6 +580,173 @@ class SwingSftpBrowserTest {
         } finally {
             edt(() -> { browser.close(); frame.dispose(); return null; });
         }
+    }
+
+    private static void localFileExport(JTable table, Path path) throws Exception {
+        var files = new java.awt.datatransfer.Clipboard("JLShell export test");
+        edt(() -> {
+            table.setRowSelectionInterval(0, 0);
+            table.getTransferHandler().exportToClipboard(table, files, TransferHandler.COPY);
+            return null;
+        });
+        assertEquals(List.of(path.toFile()), files.getData(java.awt.datatransfer.DataFlavor.javaFileListFlavor));
+    }
+
+    @Test void downloadsToChosenDirectoryAndRetainsActualLocationAfterClosingTheBrowser() throws Exception {
+        Path destination = Files.createTempDirectory(temporary, "destination");
+        Path expected = destination.resolve("sample.txt");
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote", List.of(file("/remote/sample.txt", "sample.txt")))));
+        var request = new CompletableFuture<TransferRequest>();
+        var finish = new CompletableFuture<Void>();
+        when(service.download(eq(session), any(), any())).thenAnswer(call -> {
+            request.complete(call.getArgument(1));
+            return finish;
+        });
+        var browser = edt(() -> new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary));
+        var status = edt(() -> new SwingStatusBar(new I18nService(Locale.ENGLISH)::get,
+                new com.jlshell.core.support.RecentApplicationLogs()));
+        var frame = edt(() -> {
+            var owner = new JFrame();
+            owner.add(browser);
+            owner.add(status, BorderLayout.SOUTH);
+            owner.setSize(600, 550);
+            owner.setVisible(true);
+            return owner;
+        });
+        try {
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            await(() -> remote.getRowCount() == 1);
+            CompletableFuture<Void> choose = new CompletableFuture<>();
+            SwingUtilities.invokeLater(() -> {
+                try {
+                    showContext(remote, 0);
+                    var action = menuAction("Download to folder…");
+                    SwingUtilities.getWindowAncestor(popupList()).dispose();
+                    action.action().run();
+                    choose.complete(null);
+                } catch (Throwable error) {
+                    choose.completeExceptionally(error);
+                }
+            });
+            await(() -> all(frame, JFileChooser.class).stream().anyMatch(Component::isShowing)
+                    || java.util.Arrays.stream(Window.getWindows()).filter(Window::isShowing)
+                            .anyMatch(window -> !all(window, JFileChooser.class).isEmpty()));
+            edt(() -> {
+                var chooser = java.util.Arrays.stream(Window.getWindows()).filter(Window::isShowing)
+                        .flatMap(window -> all(window, JFileChooser.class).stream()).findFirst().orElseThrow();
+                assertEquals(JFileChooser.DIRECTORIES_ONLY, chooser.getFileSelectionMode());
+                chooser.setSelectedFile(destination.toFile());
+                chooser.approveSelection();
+                return null;
+            });
+            choose.get(5, TimeUnit.SECONDS);
+            assertEquals(expected, request.get(5, TimeUnit.SECONDS).localPath());
+            assertEquals(new SftpDownloadLocation(expected, false), edt(browser::activeDownload));
+            edt(() -> {
+                ((JButton) named(browser, "sftp.transferProgress")).doClick();
+                var popup = namedOwnedWindow(frame, "idea.componentPopupWindow");
+                var details = (JTable) named(popup, "sftp.transferDetails");
+                showContext(details, 0);
+                assertOpenFolderMenu();
+                return null;
+            });
+            Files.writeString(expected, "fixture");
+            finish.complete(null);
+            await(() -> SftpDownloadHistory.recent().stream().anyMatch(download -> download.path().equals(expected)));
+            edt(() -> {
+                browser.close();
+                assertTrue(SftpDownloadHistory.recent().stream().anyMatch(download -> download.path().equals(expected)));
+                status.refresh();
+                var historyButton = (JButton) named(status, "status.transfers");
+                assertTrue(historyButton.isVisible());
+                historyButton.doClick();
+                var history = (JList<?>) named(namedOwnedWindow(frame, "idea.contentPopup"), "status.transferList");
+                var entry = (SwingStatusBar.TransferItem) history.getModel().getElementAt(0);
+                assertEquals(new SftpDownloadLocation(expected, true), entry.location());
+                Rectangle cell = history.getCellBounds(0, 0);
+                history.dispatchEvent(new java.awt.event.MouseEvent(history, java.awt.event.MouseEvent.MOUSE_RELEASED,
+                        System.currentTimeMillis(), 0, cell.x + 10, cell.y + 5, 1, true, java.awt.event.MouseEvent.BUTTON3));
+                assertOpenFolderMenu();
+                return null;
+            });
+        } finally {
+            edt(() -> {
+                java.util.Arrays.stream(Window.getWindows()).flatMap(window -> all(window, JFileChooser.class).stream())
+                        .filter(Component::isShowing).forEach(JFileChooser::cancelSelection);
+                status.close();
+                browser.close();
+                frame.dispose();
+                return null;
+            });
+        }
+    }
+
+    private static void assertOpenFolderMenu() {
+        var manager = MenuSelectionManager.defaultManager();
+        var menu = (JPopupMenu) manager.getSelectedPath()[0];
+        assertEquals("Open containing folder", ((JMenuItem) menu.getComponent(0)).getText());
+        menu.setVisible(false);
+    }
+
+    @Test void preparesMultipleRemoteFilesAsNativeDragFiles() throws Exception {
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote", List.of(file("/remote/a b.txt", "a b.txt"), file("/remote/中文.txt", "中文.txt")))));
+        when(service.download(eq(session), any(), any())).thenAnswer(call -> {
+            TransferRequest request = call.getArgument(1);
+            Files.writeString(request.localPath(), request.remotePath());
+            return CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary));
+        var frame = edt(() -> {
+            var owner = new JFrame();
+            owner.add(browser);
+            owner.setSize(600, 550);
+            owner.setVisible(true);
+            return owner;
+        });
+        try {
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            await(() -> remote.getRowCount() == 2);
+            var clipboard = new java.awt.datatransfer.Clipboard("JLShell native drag payload");
+            var fileList = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
+            edt(() -> {
+                remote.setRowSelectionInterval(0, 1);
+                showContext(remote, 0);
+                var prepare = menuAction("Prepare drag to file manager");
+                assertTrue(prepare.enabled());
+                SwingUtilities.getWindowAncestor(popupList()).dispose();
+                prepare.action().run();
+                return null;
+            });
+            await(() -> {
+                remote.getTransferHandler().exportToClipboard(remote, clipboard, TransferHandler.COPY);
+                return clipboard.isDataFlavorAvailable(fileList);
+            });
+            @SuppressWarnings("unchecked")
+            var exported = (List<java.io.File>) clipboard.getData(fileList);
+            assertEquals(2, exported.size());
+            for (var file : exported) {
+                assertEquals("/remote/" + file.getName(), Files.readString(file.toPath()));
+            }
+            var uriList = new java.awt.datatransfer.DataFlavor("text/uri-list;class=java.lang.String");
+            assertTrue(clipboard.getData(uriList).toString().contains("a%20b.txt"));
+        } finally { edt(() -> { browser.close(); frame.dispose(); return null; }); }
+    }
+
+    private static com.jlshell.ui.swing.idea.IdeaListPopup.Row menuAction(String title) {
+        var popup = popupList();
+        var model = popup.getModel();
+        return java.util.stream.IntStream.range(0, model.getSize()).mapToObj(model::getElementAt)
+                .filter(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::isInstance)
+                .map(com.jlshell.ui.swing.idea.IdeaListPopup.Row.class::cast)
+                .filter(row -> title.equals(row.title())).findFirst().orElseThrow();
     }
 
     private static boolean dropSelected(JTable source, JTable destination) {

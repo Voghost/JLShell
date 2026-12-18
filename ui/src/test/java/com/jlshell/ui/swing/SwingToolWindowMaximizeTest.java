@@ -34,7 +34,7 @@ class SwingToolWindowMaximizeTest {
             Runnable noop = () -> {};
             var view = new java.util.concurrent.atomic.AtomicReference<SwingWorkbench>();
             var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop,
-                    () -> view.get().setSidebarVisible(true), noop,
+                    () -> view.get().setSidebarVisible(!named(view.get().frame(), "workspace.connectionStripe", JButton.class).isSelected()), noop,
                     connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
                     (tab, position) -> {}, (items, folder) -> {},
                     (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()));
@@ -54,18 +54,44 @@ class SwingToolWindowMaximizeTest {
                 var frame = workbench.frame();
                 var rail = named(frame, "workspace.leftStripe", JPanel.class);
                 var shortcut = (JToggleButton) named(rail, "workspace.programStripe", JPanel.class).getComponent(0);
-                workbench.setSidebarVisible(false);
-                shortcut.doClick();
-                frame.validate();
-                assertTrue(history.isShowing());
-                workbench.setSidebarVisible(false);
-                assertFalse(history.isShowing());
-                shortcut.doClick();
-                frame.validate();
+                var connectionButton = named(rail, "workspace.connectionStripe", JButton.class);
                 var connections = named(frame, "workspace.connectionTree", JScrollPane.class);
-                var navigation = named(frame, "workspace.programNavigation", JPanel.class);
                 var sidebar = named(frame, "workspace.sidebarSections", JSplitPane.class);
                 var connect = named(frame, "workspace.connect", JButton.class);
+                connectionButton.doClick();
+                frame.validate();
+                assertFalse(sidebar.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                var navigation = named(frame, "workspace.programNavigation", JPanel.class);
+                assertTrue(history.isShowing());
+                assertTrue(shortcut.isSelected());
+                assertFalse(connectionButton.isSelected());
+                assertFalse(connections.isShowing());
+                assertEquals(sidebar.getHeight(), navigation.getHeight());
+                assertEquals(0, sidebar.getDividerSize());
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(sidebar.isShowing());
+                assertTrue(workbench.revealProgramWorkspace("assistant"));
+                assertFalse(history.isShowing(), "Revealing the active chat must preserve folded navigation");
+                assertFalse(shortcut.isSelected());
+                assertTrue(program.isShowing());
+                connectionButton.doClick();
+                frame.validate();
+                assertTrue(connections.isShowing());
+                assertTrue(connectionButton.isSelected());
+                assertFalse(history.isShowing());
+                assertEquals(sidebar.getHeight(), sidebar.getTopComponent().getHeight());
+                shortcut.doClick();
+                frame.validate();
+                assertInstanceOf(IslandPanel.class, sidebar.getTopComponent());
+                assertInstanceOf(IslandPanel.class, sidebar.getBottomComponent());
+                assertSame(navigation, sidebar.getBottomComponent());
+                assertTrue(SwingUtilities.isDescendingFrom(connect, sidebar.getTopComponent()));
+                assertTrue(SwingUtilities.isDescendingFrom(connections, sidebar.getTopComponent()));
+                assertEquals(4, sidebar.getDividerSize());
+                assertEquals(sidebar.getTopComponent().getWidth(), navigation.getWidth());
                 assertTrue(shortcut.isSelected());
                 assertTrue(connections.isShowing());
                 assertTrue(history.isShowing());
@@ -89,12 +115,43 @@ class SwingToolWindowMaximizeTest {
                 frame.validate();
                 assertTrue(navigation.getHeight() < initialHeight);
 
+                int resized = navigation.getHeight();
+                connectionButton.doClick();
+                frame.validate();
+                assertTrue(history.isShowing());
+                assertFalse(connect.isShowing());
+                assertEquals(sidebar.getHeight(), navigation.getHeight());
+                connectionButton.doClick();
+                frame.validate();
+                assertEquals(resized, navigation.getHeight(), 1);
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(history.isShowing());
+                assertTrue(connections.isShowing());
+                assertTrue(program.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                assertEquals(resized, navigation.getHeight(), 1);
+
                 workbench.selectTab("terminal", false);
                 assertTrue(program.isShowing(), "A non-focused terminal update must preserve the Agent view");
                 workbench.selectTab("terminal");
                 frame.validate();
                 assertTrue(terminal.isShowing());
                 assertTrue(history.isShowing(), "Chat navigation stays available from the terminal");
+                assertTrue(shortcut.isSelected());
+                shortcut.doClick();
+                frame.validate();
+                assertFalse(history.isShowing());
+                shortcut.doClick();
+                frame.validate();
+                assertTrue(history.isShowing());
+                assertTrue(terminal.isShowing());
+                workbench.setNavigationFocusMode(true);
+                assertFalse(history.isShowing());
+                workbench.setNavigationFocusMode(false);
+                frame.validate();
+                assertTrue(history.isShowing());
                 assertTrue(workbench.revealProgramWorkspace("assistant"));
                 frame.validate();
                 assertTrue(program.isShowing());
@@ -184,6 +241,74 @@ class SwingToolWindowMaximizeTest {
         }
         var restored = ToolDockState.decode(saved.get());
         assertEquals(requestedResize.get(), restored.widths.get("plugin:test.editor"), 4);
+    }
+
+    @org.junit.jupiter.api.Test
+    void refreshesDetachedSessionToolsWhenAnotherWindowAlreadyInstalledTheTheme() throws Exception {
+        Fixture first = fixture(false), second = fixture(false);
+        SwingExecutors.runOnEdtAsync(() -> {
+            var i18n = new I18nService(Locale.ENGLISH);
+            SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
+            Runnable noop = () -> {};
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
+                    connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {},
+                    (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()));
+            try (var workbench = new SwingWorkbench(actions, Map.of())) {
+                SwingTheme.update(first.editor);
+                first.editor.setText("unsaved plugin text");
+                JTable table = new JTable(new Object[][]{{"file.txt"}}, new Object[]{"Name"});
+                first.files.add(new JScrollPane(table));
+                SwingTheme.update(first.files);
+                try (var monitor = new SwingServerMonitor(i18n, type -> CompletableFuture.completedFuture(""))) {
+                    first.view.toolWindow().add(monitor);
+                    var lightTable = table.getBackground();
+                    var lightEditor = first.editor.getForeground();
+                    var lightMonitor = monitor.getBackground();
+                    workbench.addTab("first", "First", first.view, noop);
+                    workbench.addTab("second", "Second", second.view, noop);
+                    workbench.moveTool("files", ToolDockState.Anchor.BOTTOM_RIGHT);
+                    workbench.selectTab("first");
+                    first.view.selectPage(3, true);
+                    assertTrue(SwingUtilities.isDescendingFrom(first.editor, workbench.frame()));
+                    assertTrue(SwingUtilities.isDescendingFrom(table, workbench.frame()));
+                    assertTrue(SwingUtilities.isDescendingFrom(monitor, workbench.frame()));
+
+                    workbench.selectTab("second");
+                    assertFalse(SwingUtilities.isDescendingFrom(first.editor, workbench.frame()));
+                    assertFalse(SwingUtilities.isDescendingFrom(table, workbench.frame()));
+                    assertFalse(SwingUtilities.isDescendingFrom(monitor, workbench.frame()));
+
+                    // Opening themed settings can install the look and feel before the workbench receives it.
+                    SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+                    workbench.applyTheme(AppTheme.DARK, "#3574f0", null, 13);
+                    assertNotEquals(lightTable, table.getBackground());
+                    assertEquals(UIManager.getColor("Table.background"), table.getBackground());
+                    assertEquals(UIManager.getColor("TableHeader.foreground"), table.getTableHeader().getForeground());
+                    assertNotEquals(lightEditor, first.editor.getForeground());
+                    assertEquals(UIManager.getColor("TextArea.foreground"), first.editor.getForeground());
+                    assertNotEquals(lightMonitor, monitor.getBackground());
+                    assertEquals(UIManager.getColor("Panel.background"), monitor.getBackground());
+                    assertEquals(UIManager.getColor("Label.foreground"),
+                            descendants(named(monitor, "monitor.cpu", JButton.class)).stream()
+                                    .filter(JLabel.class::isInstance)
+                                    .filter(label -> !Boolean.TRUE.equals(((JLabel) label).getClientProperty("JLShell.secondaryForeground")))
+                                    .findFirst().orElseThrow().getForeground());
+
+                    workbench.selectTab("first");
+                    assertTrue(SwingUtilities.isDescendingFrom(table, workbench.frame()));
+                    assertTrue(SwingUtilities.isDescendingFrom(monitor, workbench.frame()));
+                    assertTrue(SwingUtilities.isDescendingFrom(first.editor, workbench.frame()));
+                    assertEquals("unsaved plugin text", first.editor.getText());
+                    workbench.selectTab("second");
+                    workbench.applyTheme(AppTheme.LIGHT, "#3574f0", null, 13);
+                    workbench.selectTab("first");
+                    assertEquals(lightTable, table.getBackground());
+                    assertEquals(lightEditor, first.editor.getForeground());
+                    assertEquals(lightMonitor, monitor.getBackground());
+                }
+            }
+        }).get(15, TimeUnit.SECONDS);
     }
 
     @ParameterizedTest @EnumSource(AppTheme.class)

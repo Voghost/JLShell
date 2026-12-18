@@ -26,7 +26,7 @@ class SwingStatusBarTest {
                     JLabel old=new JLabel(" "); old.setBorder(BorderFactory.createEmptyBorder(3,12,3,12));
                     assertEquals(old.getPreferredSize().height,bar.getPreferredSize().height);
                     logs.append(Instant.parse("2026-11-01T15:48:12Z"),"INFO","Workbench","已连接到开发服务器");
-                    bar.sources(()->new SwingStatusBar.SessionInfo("test","user@example.invalid:22",false,"connected",Instant.now().minusSeconds(123),"UTF-8 · 80 × 24","UTF-8"),()->List.of("upload.zip · 31 / 50 MB"));
+                    bar.sources(()->new SwingStatusBar.SessionInfo("test","user@example.invalid:22",false,"connected",Instant.now().minusSeconds(123),"UTF-8 · 80 × 24","UTF-8"),()->List.of(new SwingStatusBar.TransferItem("upload.zip · 31 / 50 MB", null, true)));
                     frame.add(new JPanel()); frame.add(bar,BorderLayout.SOUTH);frame.setSize(900,500);frame.setVisible(true);frame.validate();bar.refresh();
                     int height=bar.getHeight();assertEquals(old.getPreferredSize().height,height);
                     JButton session=find(bar,"status.session");assertTrue(session.getText().contains("SSH"));
