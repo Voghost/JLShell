@@ -223,7 +223,8 @@ public class MainWindow {
             registrations.add(viewModel.statusMessageProperty().subscribe(value -> UiThread.run(() -> view.setStatus(value))));
             registrations.add(workspaceTabs.selectionProperty().subscribe(page -> UiThread.run(() -> { view.selectTab(page, false); updateWindowTitle(); com.jlshell.plugin.loader.HostExtensionRegistry.activeSession(selectedApiSessionId()); })));
             registrations.add(themeService.onThemeChanged(theme -> UiThread.run(() -> {
-                viewModel.activeThemeProperty().set(theme); applyUiFontSettings();
+                viewModel.activeThemeProperty().set(theme);
+                view.applyTheme(theme, themeService.accentColor().color(), themeService.uiFontFamily(), themeService.uiFontSize());
                 if (pluginManager != null) pluginManager.setThemeName(theme.name().toLowerCase(Locale.ROOT));
                 if (programPluginManager != null) programPluginManager.setThemeName(theme.name().toLowerCase(Locale.ROOT));
             })));
@@ -576,36 +577,29 @@ public class MainWindow {
         var checking = new com.jlshell.ui.swing.SwingProgressDialog(themeService, i18nService,
                 "jlshell.updates.checking", i18nService.get("updates.checking"));
         updateService.checkLatest(PreferencesDialog.getVersion())
-                .whenComplete((response, error) -> UiThread.run(() -> {
-                    checking.close();
+                .whenComplete((response, error) -> checking.finish(() -> {
                     if (error != null) {
                         showUpdateError(stage, error);
-                        return;
-                    }
-                    if (response == null || !response.updateAvailable() || updateService.isIgnored(response)) {
+                    } else if (response == null || !response.updateAvailable() || updateService.isIgnored(response)) {
                         showUpdateMessage(stage, i18nService.get("updates.upToDate"));
-                        return;
+                    } else {
+                        showUpdateAvailable(stage, response);
                     }
-                    showUpdateAvailable(stage, response);
                 }));
     }
 
     private void downloadUpdate(Object stage, UpdateService.UpdateResponse response) {
-        var downloadDialog = new com.jlshell.ui.swing.SwingProgressDialog(themeService, i18nService,
+        var progress = new com.jlshell.ui.swing.SwingProgressDialog(themeService, i18nService,
                 "jlshell.updates.download", i18nService.get("updates.downloading"));
-        updateService.downloadAndStage(response, downloadDialog::update).whenComplete((result, error) -> UiThread.run(() -> {
-            downloadDialog.close();
+        updateService.downloadAndStage(response, progress::update).whenComplete((result, error) -> progress.finish(() -> {
             if (error != null) {
                 showUpdateError(stage, error);
-                return;
-            }
-            if (result.restartRequired()) {
-                showRestartRequiredDialog(stage, result.file().toString());
+            } else if (result.restartRequired()) {
+                showRestartRequiredDialog(stage);
             } else {
-                showUpdateMessage(stage, i18nService.get("updates.downloadedInstaller", result.file().toString()));
+                showInstallerDownloaded(stage, result.file());
             }
         }));
-
     }
 
     private static String rootMessage(Throwable error) {
@@ -1446,15 +1440,67 @@ public class MainWindow {
                 .thenAccept(choice -> { if (download.equals(choice)) downloadUpdate(stage, response); else if (ignore.equals(choice)) updateService.ignoreVersion(response.latestVersion()); });
     }
     private void showUpdateMessage(Object stage, String message) { SwingMessages.show(i18nService.get("updates.title"), message, themeService, i18nService); }
-    private void showRestartRequiredDialog(Object stage, String filePath) {
-        String restart = i18nService.get("updates.restartNow");
-        SwingMessages.choose(i18nService.get("updates.restartTitle"), i18nService.get("updates.downloadedRestart", filePath), List.of(restart), themeService, i18nService)
-                .thenAccept(choice -> {
-                    if (!restart.equals(choice)) return;
-                    try { com.jlshell.ui.support.RestartHelper.scheduleRestart(); }
-                    catch (IllegalStateException error) { showUpdateError(stage, new UpdateService.UpdateException("Failed to restart", error, "updates.error.restartFailed")); }
-                });
+    private void showRestartRequiredDialog(Object stage) {
+        SwingMessages.confirm(i18nService.get("updates.restartTitle"), i18nService.get("updates.downloadedRestart"),
+                i18nService.get("updates.restartNow"), themeService, i18nService).thenAccept(accepted -> {
+            if (!accepted) return;
+            CompletableFuture.runAsync(com.jlshell.ui.support.RestartHelper::startReplacementProcess, executor)
+                    .whenComplete((ignored, error) -> UiThread.run(() -> {
+                        if (error == null) {
+                            swingQuitAction.run();
+                        } else {
+                            showUpdateError(stage, new UpdateService.UpdateException(
+                                    "Failed to restart", error, "updates.error.restartFailed"));
+                        }
+                    }));
+        });
     }
+
+    private void showInstallerDownloaded(Object stage, java.nio.file.Path file) {
+        String fileName = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        boolean archive = fileName.endsWith(".zip") || fileName.endsWith(".tar.gz");
+        boolean appImage = fileName.endsWith(".appimage");
+        boolean openable = archive || fileName.endsWith(".msi") || fileName.endsWith(".deb");
+        String instruction = appImage ? "updates.appImageInstallHelp"
+                : archive ? "updates.archiveInstallHelp" : "updates.installerInstallHelp";
+        String message = i18nService.get("updates.downloadedInstaller", file)
+                + "\n\n" + i18nService.get(instruction);
+        SwingMessages.confirm(i18nService.get("updates.installerTitle"), message,
+                i18nService.get(openable ? "updates.openInstaller" : "updates.showInstaller"), themeService, i18nService).thenAccept(accepted -> {
+            if (!accepted) return;
+            CompletableFuture.runAsync(() -> openUpdatePackage(file, openable), executor)
+                    .whenComplete((ignored, error) -> {
+                        if (error != null) UiThread.run(() -> {
+                            log.warn("Unable to open the downloaded update package", error);
+                            showUpdateMessage(stage, i18nService.get("updates.error.openInstaller", file));
+                        });
+                    });
+        });
+    }
+
+    private static void openUpdatePackage(java.nio.file.Path file, boolean openable) {
+        try {
+            if (!java.awt.Desktop.isDesktopSupported()) throw new UnsupportedOperationException("Desktop is unavailable");
+            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
+            // Some desktops lack a handler for an otherwise supported package type.
+            if (openable && desktop.isSupported(java.awt.Desktop.Action.OPEN)) {
+                try {
+                    desktop.open(file.toFile());
+                    return;
+                } catch (java.io.IOException error) {
+                    log.debug("No desktop handler could open the update package", error);
+                }
+            }
+            if (desktop.isSupported(java.awt.Desktop.Action.BROWSE_FILE_DIR)) {
+                desktop.browseFileDirectory(file.toFile());
+            } else {
+                desktop.open(file.getParent().toFile());
+            }
+        } catch (java.io.IOException | RuntimeException error) {
+            throw new java.util.concurrent.CompletionException(error);
+        }
+    }
+
     private void showUpdateError(Object stage, Throwable error) {
         log.warn("JLShell update UI flow failed", error);
         SwingMessages.show(i18nService.get("updates.title"), i18nService.get("updates.failed", i18nService.get(UpdateService.userMessageKey(error))), themeService, i18nService);

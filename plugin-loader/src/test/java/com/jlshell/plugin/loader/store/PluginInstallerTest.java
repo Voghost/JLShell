@@ -234,6 +234,7 @@ class PluginInstallerTest {
         assertThat(PluginStoreClient.normalizeHostVersion("0.1.0-SNAPSHOT")).isEqualTo("0.1.0");
         assertThat(PluginStoreClient.normalizeHostVersion("v1.2.3")).isEqualTo("1.2.3");
         assertThat(PluginStoreClient.normalizeHostVersion("1.2.3-rc.1")).isEqualTo("1.2.3-rc.1");
+        assertThat(PluginStoreClient.normalizeHostVersion("1.191")).isEqualTo("1.191.0");
     }
 
     private static PluginStoreVersion version(String version, byte[] bytes) throws Exception {

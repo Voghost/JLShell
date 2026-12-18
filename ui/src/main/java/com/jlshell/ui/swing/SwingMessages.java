@@ -32,6 +32,13 @@ public final class SwingMessages {
         return SwingFormDialog.showAsync(title, "jlshell.confirm", i18n, themes,
                 () -> new SwingFormDialog.Form<>(content(message), () -> true), 560, 260).thenApply(Boolean.TRUE::equals);
     }
+    public static CompletableFuture<Boolean> confirm(String title, String message, String action,
+                                                     ThemeService themes, I18nService i18n) {
+        return SwingFormDialog.showAsync(title, "jlshell.confirm", i18n, themes,
+                () -> new SwingFormDialog.Form<>(content(message), () -> true, action),
+                560, Math.max(260, messageHeight(message) + 110)).thenApply(Boolean.TRUE::equals);
+    }
+
     public static CompletableFuture<String> choose(String title, String message, List<String> choices, ThemeService themes, I18nService i18n) {
         return SwingFormDialog.showAsync(title, "jlshell.choice", i18n, themes,
                 () -> new SwingFormDialog.Form<>(content(message), () -> null, null,

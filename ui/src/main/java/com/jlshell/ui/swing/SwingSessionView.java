@@ -249,6 +249,23 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         return result;
     }
 
+    void refreshToolTheme(java.util.function.Consumer<java.awt.Component> refresh) {
+        refresh.accept(navigation);
+        refresh.accept(rightHost);
+        refresh.accept(monitoring);
+        if (status != null) {
+            refresh.accept(status.summary());
+            refresh.accept(status.detailContent());
+        }
+        if (files != null) {
+            refresh.accept(files);
+            refresh.accept(files.bottomToolbar());
+        } else if (fileComponent != null) {
+            refresh.accept(fileComponent);
+        }
+        pluginPages.values().forEach(refresh);
+    }
+
     /** 底部工具窗只保留会话监控；文件和插件页交由右侧工具窗显示。 */
     public JPanel toolWindow() { return monitoring; }
 

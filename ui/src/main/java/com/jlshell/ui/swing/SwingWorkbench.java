@@ -77,6 +77,7 @@ public final class SwingWorkbench implements AutoCloseable {
             "sidebar.sort.foldersFirst", "sidebar.expandAll", "sidebar.collapseAll", "sidebar.focus");
 
     private final JFrame frame = new JFrame("JLShell");
+    private long appliedThemeRevision = SwingTheme.revision();
     private final Actions actions;
     private final Map<String, String> texts;
     private String sidebarSort = "name";
@@ -1866,14 +1867,27 @@ public final class SwingWorkbench implements AutoCloseable {
     public JFrame frame() { return frame; }
 
     public void applyTheme(AppTheme theme, String accent, String family, int fontSize) {
-        if (SwingTheme.isCurrent(theme, accent, family, fontSize)) return;
         SwingTheme.install(theme, accent, family, fontSize);
-        SwingTheme.update(frame);
+        long revision = SwingTheme.revision();
+        if (appliedThemeRevision == revision) return;
+
+        Set<Component> updated = Collections.newSetFromMap(new IdentityHashMap<>());
+        Consumer<Component> refresh = component -> SwingTheme.update(component, updated);
+        refresh.accept(frame);
+        // Hidden docks and tools from inactive sessions may have no parent in the frame.
+        refresh.accept(toolDock);
+        refresh.accept(bottomRightDock);
+        refresh.accept(rightDockContainer);
+        for (Component view : tabViews.values()) {
+            refresh.accept(view);
+            if (view instanceof SwingSessionView session) session.refreshToolTheme(refresh);
+        }
         SwingDialogChrome.refreshPreviews();
         root.setBackground(SwingTheme.color("frame"));
         status.applyTheme();
         connectionName.setForeground(SwingTheme.color("secondary"));
-        for (JMenu menu : mainMenus) SwingTheme.update(menu);
+        mainMenus.forEach(refresh);
+        appliedThemeRevision = revision;
         updateTreeRowHeight();
         updateHeaderMenuVisibility();
         frame.revalidate(); frame.repaint();

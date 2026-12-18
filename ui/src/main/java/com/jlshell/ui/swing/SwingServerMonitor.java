@@ -181,6 +181,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     JComponent summary() { return summary; }
 
+    JComponent detailContent() { return detailView; }
+
     void restoreSummary() {
         if (summary.getParent() != this) add(summary, BorderLayout.NORTH);
     }

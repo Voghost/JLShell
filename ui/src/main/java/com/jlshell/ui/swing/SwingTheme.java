@@ -12,6 +12,9 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Font;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 /** 统一 Swing 控件、HiDPI 和 IDEA New UI 的主题配置。仅在 EDT 使用。 */
 public final class SwingTheme {
@@ -19,6 +22,9 @@ public final class SwingTheme {
     private static AppTheme installedTheme;
     private static String installedAccent, installedFamily;
     private static int installedSize;
+    private static long revision;
+
+    static long revision() { return revision; }
 
     public static boolean isCurrent(AppTheme theme, String accent, String family, int size) {
         return registered && theme == installedTheme && java.util.Objects.equals(accent, installedAccent)
@@ -72,6 +78,7 @@ public final class SwingTheme {
         UIManager.put("JLShell.previousFont", previous == null ? base : previous);
         installedTheme = theme; installedAccent = accent;
         installedFamily = java.util.Objects.toString(family, ""); installedSize = size;
+        revision++;
     }
 
     public static Color color(String key) {
@@ -99,8 +106,12 @@ public final class SwingTheme {
     }
 
     public static void update(Component component) {
-        // 保留 JediTerm 的自绘终端面板和滚动条 UI；不能让 LAF 遍历重装它们。
-        if (component instanceof JediTermWidget) return;
+        update(component, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    static void update(Component component, Set<Component> updated) {
+        // 保留 JediTerm 的自绘终端面板和滚动条 UI；终端配色由会话的配色监听器更新。
+        if (component instanceof JediTermWidget || !updated.add(component)) return;
         if (component instanceof JComponent jc) {
             Font original = jc.getFont(), previous = UIManager.getFont("JLShell.previousFont");
             if (jc.getClientProperty("jlshell.fontScale") == null && original != null
@@ -123,11 +134,11 @@ public final class SwingTheme {
         }
         // TreeCellRenderer 不在组件子树中，其缓存颜色也必须随主题更新。
         if (component instanceof javax.swing.JTree tree && tree.getCellRenderer() instanceof Component renderer) {
-            update(renderer);
+            update(renderer, updated);
         }
-        if (component instanceof javax.swing.JMenu menu) update(menu.getPopupMenu());
+        if (component instanceof javax.swing.JMenu menu) update(menu.getPopupMenu(), updated);
         if (component instanceof Container container) {
-            for (Component child : container.getComponents()) update(child);
+            for (Component child : container.getComponents()) update(child, updated);
         }
     }
 }

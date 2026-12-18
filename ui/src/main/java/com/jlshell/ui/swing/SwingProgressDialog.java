@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.ui.service.I18nService;
+import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.theme.ThemeService;
 import javax.swing.*;
 import java.awt.*;
@@ -74,9 +75,22 @@ public final class SwingProgressDialog implements AutoCloseable {
         percentage.setText(value < 0 ? "…" : Math.round(value * 100) + "%");
     }
 
+    /** Dismiss the progress window before creating a result dialog. Also works after backgrounding. */
+    public void finish(Runnable showResult) {
+        UiThread.run(() -> {
+            close();
+            SwingUtilities.invokeLater(showResult);
+        });
+    }
+
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        SwingUtilities.invokeLater(() -> { if (dialog != null) dialog.dispose(); });
+        UiThread.run(() -> {
+            if (dialog != null) {
+                dialog.dispose();
+                dialog = null;
+            }
+        });
         registrations.forEach(com.jlshell.plugin.api.lifecycle.Registration::close);
     }
 }

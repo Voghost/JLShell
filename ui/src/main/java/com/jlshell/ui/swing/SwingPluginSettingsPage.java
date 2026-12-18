@@ -163,16 +163,22 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         long revision = ++searchRevision;
         search.setEnabled(false);
         marketStatus.setText(i18n.get("plugins.store.loading"));
-        client.search(new PluginStoreSearch(marketSearch.getText(), selectedScope(marketScope), hostVersion, i18n.getLocale(), 0, 20, PluginStoreSearch.Sort.UPDATED))
-                .whenComplete((page, error) -> SwingUtilities.invokeLater(() -> {
-                    if (closed || revision != searchRevision) return;
-                    search.setEnabled(true);
-                    if (error != null) { fail(marketStatus, error); return; }
-                    marketModel.clear();
-                    marketModel.addAll(page.content());
-                    marketStatus.setText(i18n.get("plugins.store.results", page.totalElements()));
-                    if (!marketModel.isEmpty()) marketList.setSelectedIndex(0);
-                }));
+        CompletableFuture<PluginStorePage> request;
+        try {
+            request = client.search(new PluginStoreSearch(marketSearch.getText(), selectedScope(marketScope),
+                    hostVersion, i18n.getLocale(), 0, 20, PluginStoreSearch.Sort.UPDATED));
+        } catch (RuntimeException invalid) {
+            request = CompletableFuture.failedFuture(invalid);
+        }
+        request.whenComplete((page, error) -> SwingUtilities.invokeLater(() -> {
+            if (closed || revision != searchRevision) return;
+            search.setEnabled(true);
+            if (error != null) { fail(marketStatus, error); return; }
+            marketModel.clear();
+            marketModel.addAll(page.content());
+            marketStatus.setText(i18n.get("plugins.store.results", page.totalElements()));
+            if (!marketModel.isEmpty()) marketList.setSelectedIndex(0);
+        }));
     }
 
     private void refreshInstalled() {

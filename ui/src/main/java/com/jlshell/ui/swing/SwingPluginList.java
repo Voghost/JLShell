@@ -56,7 +56,12 @@ public final class SwingPluginList extends JPanel {
             if (!(entry.name() + " " + entry.description()).toLowerCase(Locale.ROOT).contains(query)) continue;
             visible++; rows.add(new Card(entry)); rows.add(Box.createVerticalStrut(8));
         }
-        if (visible == 0) { JLabel empty = new JLabel(emptyText); empty.setForeground(SwingTheme.color("secondary")); rows.add(empty); }
+        if (visible == 0) {
+            JLabel empty = new JLabel(emptyText);
+            empty.putClientProperty("JLShell.secondaryForeground", true);
+            empty.setForeground(SwingTheme.color("secondary"));
+            rows.add(empty);
+        }
         count.setText(visible + (Locale.getDefault().getLanguage().equals("zh") ? " 个插件" : " plugins")); rows.revalidate(); rows.repaint();
     }
 
