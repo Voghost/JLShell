@@ -2,7 +2,7 @@
 
 ## 当前源码契约
 
-`analysis/remove-javafx` 分支将 Plugin SDK 的页面、设置与项目扩展接口统一为 Swing 工厂，移除了 SDK、会话加载器和 Program 加载器的 OpenJFX 依赖。此改动尚未发布到 Maven Central。
+Plugin SDK 的页面、设置与项目扩展接口使用 Swing 工厂。开发前请参考[插件开发检查表](plugin-development-agent-guide.md)。排查 0.1.68 Beta 的旧包时，可查阅[历史兼容性说明](legacy-plugin-self-check.md)。
 
 - `PluginView.createView(PluginContext)` 返回 `Supplier<JComponent>`。
 - `PluginContext.openTab(String, Supplier<JComponent>)` 委托给 `openSwingTab`。工厂在 EDT 执行，插件激活时可以只登记工厂。
@@ -68,4 +68,4 @@ subscription.close();
 
 宿主 SDK 使用 `provided` 作用域。插件 fat JAR 保留自身业务依赖及资源，排除 SDK、OpenJFX、SLF4J 和宿主内部模块。仓库内的脚本片段、Session Demo、Program Demo 和系统监控插件均已使用 Swing。
 
-使用 JDK 21，在桌面仓库执行 `mvn -Pwith-plugins package` 可同时验证 SDK 与四个插件。宿主启动、工作台、设置与对话框已迁移至 Swing，构建及发布脚本使用普通 JDK。
+使用 JDK 25，在桌面仓库执行 `mvn -Pwith-plugins package` 可同时验证 SDK 与内置插件。SDK 的编译目标仍为 Java 21。宿主启动、工作台、设置与对话框已迁移至 Swing，构建及发布脚本使用普通 JDK。
