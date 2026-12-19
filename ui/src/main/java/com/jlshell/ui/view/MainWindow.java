@@ -215,6 +215,15 @@ public class MainWindow {
             var view = timing == null ? new SwingWorkbench(actions, texts) : timing.call("swing-workbench-create", () -> new SwingWorkbench(actions, texts));
             swingWorkbench = CompletableFuture.completedFuture(view);
             refreshProgramWorkbenches(view);
+            if (programPluginManager != null) registrations.add(programPluginManager.onRestartRequired(() ->
+                    javax.swing.SwingUtilities.invokeLater(() -> showRestartRequiredDialog(owner, "plugins.store.restartRecovery"))));
+            if (programPluginManager != null) registrations.add(programPluginManager.onReplacement(id ->
+                    javax.swing.SwingUtilities.invokeLater(() -> {
+                        boolean reopen = view.removeProgramWorkspace(id);
+                        refreshProgramWorkbenches(view);
+                        if (reopen) workbenchPlugins().stream().filter(d -> d.id().equals(id)).findFirst()
+                                .ifPresent(d -> openProgramWorkbench(d, null));
+                    })));
             view.setMenuBar(SwingMenuBridge.create(this::buildMenuBar));
             view.setMenuProvider(reply -> reply.accept(buildMenuBar()), Map.of(
                     "plugins", () -> openPreferences(owner, PreferencesDialog.TAB_PLUGINS),
@@ -1442,7 +1451,11 @@ public class MainWindow {
     }
     private void showUpdateMessage(Object stage, String message) { SwingMessages.show(i18nService.get("updates.title"), message, themeService, i18nService); }
     private void showRestartRequiredDialog(Object stage) {
-        SwingMessages.confirm(i18nService.get("updates.restartTitle"), i18nService.get("updates.downloadedRestart"),
+        showRestartRequiredDialog(stage, "updates.downloadedRestart");
+    }
+
+    private void showRestartRequiredDialog(Object stage, String messageKey) {
+        SwingMessages.confirm(i18nService.get("updates.restartTitle"), i18nService.get(messageKey),
                 i18nService.get("updates.restartNow"), themeService, i18nService).thenAccept(accepted -> {
             if (!accepted) return;
             CompletableFuture.runAsync(com.jlshell.ui.support.RestartHelper::startReplacementProcess, executor)

@@ -250,6 +250,12 @@ public final class PluginStoreClient {
         return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
     }
 
+    public String iconLocation(String path) {
+        if (path == null || path.isBlank()) return null;
+        try { return endpoint(path).toString(); }
+        catch (IllegalArgumentException invalid) { return null; }
+    }
+
     private URI endpoint(String path) {
         return baseUri.resolve(path.startsWith("/") ? path.substring(1) : path);
     }

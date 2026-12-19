@@ -106,7 +106,7 @@ public final class PluginIcons {
     }
 
     private static String initial(String name) {
-        String value = name == null ? "" : name.strip();
+        String value = name == null ? "" : name.strip().replaceFirst("(?i)^JLShell\\s+", "");
         return value.isEmpty() ? "P" : new String(Character.toChars(value.codePointAt(0))).toUpperCase(java.util.Locale.ROOT);
     }
 
@@ -120,7 +120,7 @@ public final class PluginIcons {
         private int tintColor;
         Artwork(String initial, Source source, int size, boolean monochrome) {
             this.initial = initial; this.source = source; this.size = size; this.monochrome = monochrome;
-            if (source != null) source.image().thenRun(() -> SwingUtilities.invokeLater(() -> viewers.keySet().forEach(Component::repaint)));
+            if (source != null && !source.image().isDone()) source.image().thenRun(() -> SwingUtilities.invokeLater(() -> viewers.keySet().forEach(Component::repaint)));
         }
         public int getIconWidth() { return size; }
         public int getIconHeight() { return size; }
