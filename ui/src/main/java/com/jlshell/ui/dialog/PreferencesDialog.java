@@ -360,6 +360,8 @@ public class PreferencesDialog {
         if (pendingScheme[0] != null && (prevTheme.equals(pendingTheme[0])
                 || pendingScheme[0].isLight() == "LIGHT".equals(pendingTheme[0]))) {
             themeService.setActiveColorScheme(pendingScheme[0]);
+        } else if (pendingScheme[0] != null) {
+            themeService.setActiveColorScheme(themeService.activeColorScheme().withOpacity(pendingScheme[0].opacity()));
         }
         pendingScheme[0] = themeService.activeColorScheme();
 

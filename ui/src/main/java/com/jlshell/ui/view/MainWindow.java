@@ -212,7 +212,9 @@ public class MainWindow {
                         .orElseThrow(() -> new IllegalArgumentException("Session is not open"));
                 selectVisibleWorkspace(page);
             }));
-            var view = timing == null ? new SwingWorkbench(actions, texts) : timing.call("swing-workbench-create", () -> new SwingWorkbench(actions, texts));
+            boolean glass = themeService.activeColorScheme().opacity() < 1;
+            var view = timing == null ? new SwingWorkbench(actions, texts, glass)
+                    : timing.call("swing-workbench-create", () -> new SwingWorkbench(actions, texts, glass));
             swingWorkbench = CompletableFuture.completedFuture(view);
             refreshProgramWorkbenches(view);
             if (programPluginManager != null) registrations.add(programPluginManager.onRestartRequired(() ->
@@ -240,6 +242,7 @@ public class MainWindow {
             registrations.add(themeService.onAccentColorChanged(accent -> UiThread.run(this::applyUiFontSettings)));
             registrations.add(themeService.onUiFontChanged(font -> UiThread.run(this::applyUiFontSettings)));
             registrations.add(themeService.onColorSchemeChanged(scheme -> UiThread.run(() -> {
+                view.applyTerminalBackdrop(scheme);
                 workspaceTabs.pages().stream().filter(SessionWorkspaceTab.class::isInstance).map(SessionWorkspaceTab.class::cast).forEach(tab -> tab.applyColorScheme(scheme));
                 localShellHandles.forEach(handle -> handle.updateColorScheme(scheme));
             })));
@@ -250,7 +253,9 @@ public class MainWindow {
             view.setSidebarVisible(sidebarVisible);
             installSwingShortcuts(quit);
             if (timing != null) view.firstPaint().thenRun(() -> timing.finish("workbench-first-paint"));
-            view.show(); loadConnections(); publishSwingProjects(); updateWindowTitle();
+            view.show();
+            view.applyTerminalBackdrop(themeService.activeColorScheme());
+            loadConnections(); publishSwingProjects(); updateWindowTitle();
             scheduleAutomaticUpdateCheck(owner); validateAccountSession(owner);
             return null;
         });

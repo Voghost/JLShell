@@ -77,6 +77,11 @@ public final class SwingWorkbench implements AutoCloseable {
             "sidebar.sort.foldersFirst", "sidebar.expandAll", "sidebar.collapseAll", "sidebar.focus");
 
     private final JFrame frame = new JFrame("JLShell");
+    private final TerminalBackdrop backdrop = new TerminalBackdrop(frame);
+
+    public void applyTerminalBackdrop(com.jlshell.terminal.model.TerminalColorScheme scheme) {
+        backdrop.update(scheme);
+    }
     private long appliedThemeRevision = SwingTheme.revision();
     private final Actions actions;
     private final Map<String, String> texts;
@@ -291,6 +296,10 @@ public final class SwingWorkbench implements AutoCloseable {
     };
 
     public SwingWorkbench(Actions actions, Map<String, String> texts) {
+        this(actions, texts, false);
+    }
+
+    public SwingWorkbench(Actions actions, Map<String, String> texts, boolean glass) {
         if (!SwingUtilities.isEventDispatchThread()) throw new IllegalStateException("Workbench requires EDT");
         this.actions = actions;
         this.texts = Map.copyOf(texts);
@@ -327,6 +336,7 @@ public final class SwingWorkbench implements AutoCloseable {
         settingsButton.getAccessibleContext().setAccessibleName(text("action.preferences"));
         settingsButton.addActionListener(event -> showSettingsMenu());
         configureWindowHeader();
+        backdrop.prepare(glass);
         frame.getRootPane().putClientProperty("jlshell.workbench", this);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(shortcutDispatcher);
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);

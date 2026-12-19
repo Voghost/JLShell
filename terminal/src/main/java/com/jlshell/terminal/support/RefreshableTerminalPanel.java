@@ -40,6 +40,20 @@ import org.jetbrains.annotations.NotNull;
  * 覆盖右键菜单，使其与应用主题颜色一致并支持多语言。
  */
 public class RefreshableTerminalPanel extends TerminalPanel {
+    public static final String BACKDROP_ACTIVE = "jlshell.terminal.backdropActive";
+
+    private boolean usesBackdrop() {
+        if (jlshellSettings == null || jlshellSettings.opacity() >= 1) return false;
+        var root = getRootPane();
+        return root != null && Boolean.TRUE.equals(root.getClientProperty(BACKDROP_ACTIVE));
+    }
+
+    Color backdropTint() {
+        if (!usesBackdrop()) return null;
+        Color bg = getBackground();
+        int alpha = (int) Math.round(Math.max(.5, jlshellSettings.opacity()) * 255);
+        return new Color(bg.getRed(), bg.getGreen(), bg.getBlue(), alpha);
+    }
 
     // JediTerm 硬编码的英文菜单项名 → i18n key 映射
     private static final Map<String, String> ACTION_KEY_MAP = Map.ofEntries(
@@ -380,7 +394,8 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             applyScrollPosition(false);
             if (!scrolling.animating()) stopScrollTimer();
         }
-        if (viewportBlitEnabled
+        // The fast scroll cache is RGB-only. Never flatten a translucent viewport onto it.
+        if (viewportBlitEnabled && !usesBackdrop()
                 && System.nanoTime() - lastScrollInput < 250_000_000L && scrolling.active()
                 && getVerticalScrollModel().getValue() < 0
                 && !getTerminalTextBuffer().isUsingAlternateBuffer() && getSelection() == null && getFindResult() == null) {
@@ -447,7 +462,9 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     }
 
     private void paintTerminal(Graphics graphics) {
-        var glyphs = new TerminalGlyphGraphics((Graphics2D)graphics.create(),glyphLayouts);
+        Color tint = backdropTint();
+        var glyphs = new TerminalGlyphGraphics((Graphics2D) graphics.create(), glyphLayouts,
+                tint == null ? null : getBackground(), tint);
         try { paintTerminalContent(glyphs); } finally { glyphs.dispose(); }
     }
 

@@ -158,9 +158,14 @@ public class JlshellJediTermWidget extends JediTermWidget {
 
         @Override
         protected void paintTrack(Graphics g, JComponent c, Rectangle trackBounds) {
-            // 不透明窄轨道避免 thumb 拖动把脏区域向上扩大到整个终端。
-            g.setColor(activeSettingsProvider().backgroundColor());
-            g.fillRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height);
+            // Replace the track background just like the grid, leaving search markers and thumb opaque.
+            Graphics2D track = (Graphics2D) g.create();
+            try {
+                Color tint = terminalPanel == null ? null : terminalPanel.backdropTint();
+                if (tint != null) track.setComposite(java.awt.AlphaComposite.Src);
+                track.setColor(tint != null ? tint : activeSettingsProvider().backgroundColor());
+                track.fillRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height);
+            } finally { track.dispose(); }
             if (terminalPanel == null) return;
             com.jediterm.terminal.ui.TerminalPanel panel = getTerminalPanel();
             com.jediterm.terminal.SubstringFinder.FindResult result = panel.getFindResult();

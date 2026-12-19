@@ -49,7 +49,7 @@ public record TerminalColorScheme(
                 || brightBlue == null || brightPurple == null || brightCyan == null || brightWhite == null) {
             throw new IllegalArgumentException("terminal color scheme colors must not be null");
         }
-        if (opacity < 0.0 || opacity > 1.0) {
+        if (!Double.isFinite(opacity) || opacity < 0.0 || opacity > 1.0) {
             throw new IllegalArgumentException("opacity must be between 0.0 and 1.0");
         }
     }
