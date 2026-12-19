@@ -18,6 +18,7 @@ final class ImagePreview extends JPanel implements AutoCloseable {
     private boolean fit = true;
     private final Canvas canvas = new Canvas();
     private final JScrollPane scroll = new JScrollPane(canvas);
+    private final Box toolbar = Box.createHorizontalBox();
     private final JLabel scale = new JLabel();
 
     static Decoded decode(byte[] bytes) throws IOException {
@@ -60,17 +61,21 @@ final class ImagePreview extends JPanel implements AutoCloseable {
         } finally { reader.dispose(); }
     }
     ImagePreview(Decoded decoded) {
-        super(new BorderLayout(0, 8));
+        super(new BorderLayout());
         image = decoded.image();
-        var toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
-        toolbar.add(new JLabel(decoded.width() + " × " + decoded.height()
+        var details = PreviewBar.strip(false);
+        details.add(PreviewBar.muted(decoded.width() + " × " + decoded.height() + " px"
                 + (image.getWidth() != decoded.width() ? " · 已优化预览分辨率" : "")));
-        button(toolbar, "适应窗口", () -> { fit = true; refresh(); });
-        button(toolbar, "100%", () -> { fit = false; zoom = 1; refresh(); });
-        button(toolbar, "−", () -> changeZoom(1 / 1.25));
-        button(toolbar, "+", () -> changeZoom(1.25));
+        details.add(PreviewBar.muted("图片预览"), BorderLayout.EAST);
+        add(details, BorderLayout.SOUTH);
+        button(PreviewBar.Glyph.FIT, "适应窗口", () -> { fit = true; refresh(); });
+        button(PreviewBar.Glyph.MINUS, "缩小", () -> changeZoom(1 / 1.25));
         toolbar.add(scale);
-        add(toolbar, BorderLayout.NORTH);
+        button(PreviewBar.Glyph.PLUS, "放大", () -> changeZoom(1.25));
+        toolbar.add(Box.createHorizontalStrut(8));
+        var actual = new JButton("100%");
+        actual.addActionListener(e -> { fit = false; zoom = 1; refresh(); });
+        toolbar.add(actual);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         add(scroll);
         scroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
@@ -78,9 +83,11 @@ final class ImagePreview extends JPanel implements AutoCloseable {
         });
         refresh();
     }
-    private void button(JPanel panel, String text, Runnable action) {
-        var button = new JButton(text);
-        button.addActionListener(event -> action.run()); panel.add(button);
+    JComponent actions() { return toolbar; }
+
+    private void button(PreviewBar.Glyph icon, String text, Runnable action) {
+        var button = PreviewBar.tool(icon, text);
+        button.addActionListener(event -> action.run()); toolbar.add(button);
     }
     private void changeZoom(double factor) { fit = false; zoom = Math.clamp(zoom * factor, 0.05, 8); refresh(); }
     private void refresh() {

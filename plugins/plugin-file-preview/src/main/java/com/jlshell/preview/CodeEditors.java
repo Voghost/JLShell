@@ -10,8 +10,14 @@ import org.fife.ui.rtextarea.RTextScrollPane;
 final class CodeEditors {
     private CodeEditors() {}
     static RSyntaxTextArea create(String name, boolean editable) {
-        var editor = new RSyntaxTextArea(24, 80);
-        editor.setSyntaxEditingStyle(FileTypeUtil.get().guessContentType(new File(name)));
+        var editor = new RSyntaxTextArea();
+        editor.setSyntaxEditingStyle(switch (name) {
+            case ".bashrc", ".bash_profile", ".bash_logout", ".zshrc", ".zprofile", ".profile", ".zshenv" ->
+                    SyntaxConstants.SYNTAX_STYLE_UNIX_SHELL;
+            default -> FileTypeUtil.get().guessContentType(new File(name));
+        });
+        editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, Math.max(13, UIManager.getFont("Label.font").getSize())));
+        editor.setMargin(new Insets(8, 10, 8, 10));
         editor.setCodeFoldingEnabled(true);
         editor.setAntiAliasingEnabled(true);
         editor.setTabSize(4);
@@ -24,7 +30,7 @@ final class CodeEditors {
         var scroll = new RTextScrollPane(editor) {
             @Override public void updateUI() {
                 super.updateUI();
-                setBorder(BorderFactory.createLineBorder(color("formBorder", "controlShadow")));
+                setBorder(BorderFactory.createEmptyBorder());
                 if (getViewport() != null && getViewport().getView() instanceof RSyntaxTextArea area) {
                     Font font = area.getFont();
                     SwingUtilities.invokeLater(() -> {
@@ -36,6 +42,7 @@ final class CodeEditors {
                 }
             }
         };
+        scroll.setBorder(BorderFactory.createEmptyBorder());
         theme(editor);
         return scroll;
     }
@@ -65,8 +72,19 @@ final class CodeEditors {
             palette.foldIndicatorBG = background;
             palette.foldIndicatorFG = palette.lineNumberColor;
             palette.foldIndicatorArmedFG = palette.currentLineNumberColor;
+            if (dark) {
+                palette.scheme.getStyle(Token.COMMENT_EOL).foreground = new Color(0x929daa);
+                palette.scheme.getStyle(Token.COMMENT_MULTILINE).foreground = new Color(0x929daa);
+                palette.scheme.getStyle(Token.LITERAL_STRING_DOUBLE_QUOTE).foreground = new Color(0xaad49a);
+                palette.scheme.getStyle(Token.LITERAL_CHAR).foreground = new Color(0xaad49a);
+                palette.scheme.getStyle(Token.VARIABLE).foreground = new Color(0xbeb0fa);
+                palette.scheme.getStyle(Token.RESERVED_WORD).foreground = new Color(0x85b7ff);
+            }
             palette.apply(editor);
+            editor.setBackground(background);
             editor.setForeground(palette.caretColor);
+            editor.setCurrentLineHighlightColor(palette.currentLineHighlight);
+            if (editor.getParent() instanceof JViewport viewport) viewport.setBackground(background);
         } catch (java.io.IOException error) { /* Keep the editor's usable default theme. */ }
     }
     static void font(RSyntaxTextArea editor, FontSpec spec) {

@@ -12,16 +12,25 @@ import javax.swing.*;
 import javax.swing.event.*;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
+import org.fife.ui.rtextarea.SearchContext;
+import org.fife.ui.rtextarea.SearchEngine;
+import static com.jlshell.preview.PreviewBar.*;
 
 final class TextEditor extends JPanel implements AutoCloseable {
     private final FileRef file;
     private final FileStore store;
     private final Executor executor;
     private final RSyntaxTextArea editor;
-    private final JLabel status = new JLabel();
+    private final JLabel status = muted("");
+    private final JLabel position = muted("");
+    private final JLabel format = muted("");
+    private final Box actions = Box.createHorizontalBox();
+    private final JTextField query = new JTextField();
+    private final JPanel search = strip(true);
+    private final JLabel result = muted("");
     private final JButton save = new JButton("保存…");
     private final JButton compare = new JButton("对比修改");
-    private final JButton reload = new JButton("重新加载");
+    private final JButton reload = tool(Glyph.RELOAD, "重新加载");
     private final JComboBox<String> encoding = new JComboBox<>(new String[]{"UTF-8", "GB18030", "UTF-16LE", "UTF-16BE", "ISO-8859-1"});
     private final List<Registration> subscriptions = new ArrayList<>();
     private FileStore.Loaded original;
@@ -32,23 +41,42 @@ final class TextEditor extends JPanel implements AutoCloseable {
 
     TextEditor(FileRef file, FileStore store, FileStore.Loaded original, TextContent content,
                ProgramPluginContext context, Executor executor) {
-        super(new BorderLayout(0, 8));
+        super(new BorderLayout());
         this.file = file; this.store = store; this.executor = executor;
         editor = CodeEditors.create(file.name(), true);
         save.putClientProperty("jlshell.primary", true);
-        status.putClientProperty("JLShell.secondaryForeground", true);
-        status.setForeground(CodeEditors.color("secondary", "Label.foreground"));
-        var toolbar = new JPanel(new BorderLayout(16, 0));
-        var actions = Box.createHorizontalBox();
-        actions.add(save); actions.add(Box.createHorizontalStrut(8));
-        actions.add(compare); actions.add(Box.createHorizontalStrut(8)); actions.add(reload);
-        toolbar.add(actions, BorderLayout.WEST);
-        encoding.getAccessibleContext().setAccessibleName("文件编码");
-        encoding.setToolTipText("文件编码");
-        toolbar.add(encoding, BorderLayout.EAST);
-        add(toolbar, BorderLayout.NORTH);
+        save.putClientProperty("jlshell.settingsControl", true);
+        compare.putClientProperty("jlshell.settingsControl", true);
+        var find = tool(Glyph.SEARCH, "查找 (⌘ / Ctrl + F)");
+        var wrap = tool(Glyph.WRAP, "自动换行");
+        wrap.setModel(new JToggleButton.ToggleButtonModel());
+        wrap.addActionListener(e -> editor.setLineWrap(wrap.isSelected()));
+        find.addActionListener(e -> openSearch());
+        actions.add(find);
+        actions.add(wrap);
+        actions.add(reload);
+        actions.add(Box.createHorizontalStrut(10));
+        actions.add(compare);
+        actions.add(Box.createHorizontalStrut(8));
+        actions.add(save);
+        installSearch();
+        add(search, BorderLayout.NORTH);
         add(CodeEditors.scroll(editor));
-        add(status, BorderLayout.SOUTH);
+        var footer = strip(false);
+        footer.add(status);
+        var details = Box.createHorizontalBox();
+        details.add(position);
+        details.add(Box.createHorizontalStrut(18));
+        details.add(format);
+        details.add(Box.createHorizontalStrut(12));
+        encoding.getAccessibleContext().setAccessibleName("文件编码");
+        encoding.setToolTipText("使用所选编码重新加载");
+        encoding.putClientProperty("jlshell.ideaForm", false);
+        encoding.putClientProperty("JComponent.sizeVariant", "small");
+        details.add(encoding);
+        footer.add(details, BorderLayout.EAST);
+        add(footer, BorderLayout.SOUTH);
+        editor.addCaretListener(e -> updatePosition());
         apply(original, content);
         editor.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent event) { changed(); }
@@ -72,12 +100,83 @@ final class TextEditor extends JPanel implements AutoCloseable {
             if (!closed) CodeEditors.theme(editor);
         })));
     }
+    JComponent actions() { return actions; }
+
+    private void updatePosition() {
+        if (closed) return;
+        int offset = editor.getCaretPosition();
+        var root = editor.getDocument().getDefaultRootElement();
+        int line = root.getElementIndex(offset);
+        int column = offset - root.getElement(line).getStartOffset();
+        int selected = editor.getSelectionEnd() - editor.getSelectionStart();
+        position.setText((selected > 0 ? "已选 " + selected + "    " : "")
+                + "行 " + (line + 1) + "   列 " + (column + 1));
+    }
+
+    private void installSearch() {
+        search.setVisible(false);
+        query.putClientProperty("JTextField.placeholderText", "在文件中查找");
+        query.getAccessibleContext().setAccessibleName("在文件中查找");
+        query.addActionListener(e -> find(true));
+        var previous = tool(Glyph.UP, "上一个 (Shift + Enter)");
+        var next = tool(Glyph.DOWN, "下一个 (Enter)");
+        var close = tool(Glyph.CLOSE, "关闭查找 (Esc)");
+        previous.addActionListener(e -> find(false));
+        next.addActionListener(e -> find(true));
+        close.addActionListener(e -> closeSearch());
+        var tools = Box.createHorizontalBox();
+        tools.add(result);
+        tools.add(previous);
+        tools.add(next);
+        tools.add(close);
+        search.add(query);
+        search.add(tools, BorderLayout.EAST);
+        int menu = GraphicsEnvironment.isHeadless() ? java.awt.event.InputEvent.CTRL_DOWN_MASK
+                : Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        editor.registerKeyboardAction(e -> openSearch(), KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F, menu),
+                WHEN_FOCUSED);
+        query.registerKeyboardAction(e -> find(false), KeyStroke.getKeyStroke("shift ENTER"), WHEN_FOCUSED);
+
+    }
+
+    private void openSearch() {
+        String selected = editor.getSelectedText();
+        if (selected != null && selected.length() <= 256 && !selected.contains("\n")) query.setText(selected);
+        result.setText("");
+        search.setVisible(true);
+        registerKeyboardAction(e -> closeSearch(), KeyStroke.getKeyStroke("ESCAPE"), WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        query.requestFocusInWindow();
+        query.selectAll();
+    }
+
+    private void closeSearch() {
+        unregisterKeyboardAction(KeyStroke.getKeyStroke("ESCAPE"));
+        search.setVisible(false);
+        editor.requestFocusInWindow();
+    }
+
+    private void find(boolean forward) {
+        if (query.getText().isEmpty()) { result.setText(""); return; }
+        var context = new SearchContext(query.getText());
+        context.setSearchForward(forward);
+        context.setSearchWrap(true);
+        context.setMarkAll(false);
+        var hit = SearchEngine.find(editor, context);
+        result.setText(!hit.wasFound() ? "未找到" : hit.isWrapped() ? "已循环" : "");
+    }
+
     boolean dirty() { return !content.text().equals(editor.getText()); }
     boolean busy() { return busy; }
     private void changed() {
-        if (closed) return;
-        save.setEnabled(!busy && dirty()); compare.setEnabled(!busy && dirty());
-        if (!busy) status.setText(content.charset().displayName() + " · " + newlineName() + (dirty() ? " · 有未保存修改" : " · 已加载"));
+        if (closed || loading) return;
+        boolean modified = dirty();
+        save.setEnabled(!busy && modified);
+        compare.setEnabled(!busy && modified);
+        if (!busy) {
+            status.setText((modified ? "● 未保存    " : "") + editor.getLineCount() + " 行    "
+                    + editor.getDocument().getLength() + " 字符");
+            status.setToolTipText(null);
+        }
     }
     private String newlineName() { return content.newline().equals("\r\n") ? "CRLF" : content.newline().equals("\r") ? "CR" : "LF"; }
     private void apply(FileStore.Loaded loaded, TextContent decoded) {
@@ -86,6 +185,13 @@ final class TextEditor extends JPanel implements AutoCloseable {
             encoding.setSelectedItem(decoded.charset().name());
             editor.setText(decoded.text()); editor.setCaretPosition(0); editor.discardAllEdits();
         } finally { loading = false; }
+        String language = editor.getSyntaxEditingStyle().replace("text/", "");
+        format.setText(switch (language) {
+            case "unix" -> "Shell";
+            case "plain" -> "纯文本";
+            default -> language.toUpperCase(Locale.ROOT);
+        } + "    " + newlineName());
+        updatePosition();
         changed();
     }
     private void setBusy(boolean value, String message) {
@@ -143,7 +249,8 @@ final class TextEditor extends JPanel implements AutoCloseable {
         }
         var left = CodeEditors.scroll(before);
         var right = CodeEditors.scroll(after);
-        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, titled("原始内容", left), titled("修改后", right));
+        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, titled("原始内容   −" + changes.stream().mapToInt(TextDiff.Change::oldCount).sum(), left),
+                titled("修改后   +" + changes.stream().mapToInt(TextDiff.Change::newCount).sum(), right));
         split.setBorder(BorderFactory.createEmptyBorder());
         split.setResizeWeight(0.5); split.setDividerLocation(0.5);
         final boolean[] adjusting = {false};
@@ -214,6 +321,7 @@ final class TextEditor extends JPanel implements AutoCloseable {
         if (closed) return;
         closed = true;
         subscriptions.forEach(Registration::close); subscriptions.clear();
+        query.setText("");
         editor.clearParsers(); editor.setCodeFoldingEnabled(false); editor.setMarkOccurrences(false);
         editor.setText(""); editor.discardAllEdits();
         original = null; content = null;

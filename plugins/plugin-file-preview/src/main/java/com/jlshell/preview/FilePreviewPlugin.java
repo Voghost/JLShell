@@ -18,7 +18,7 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
     private volatile boolean active;
     public String id() { return "com.jlshell.file-preview"; }
     public String displayName() { return "文件预览与编辑"; }
-    public String version() { return "1.0.0"; }
+    public String version() { return "1.0.1"; }
     public String author() { return "JLShell"; }
     public String minHostVersionInclusive() { return "0.2.4"; }
     public String description() { return "本地与 SFTP 文本高亮、保存前对比和常用图片预览。"; }
@@ -116,14 +116,12 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
             }
         };
         PreviewPane(FileRef file, JComponent body) {
-            super(new BorderLayout(0, 10));
+            super(new BorderLayout());
             this.body = body;
-            setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-            var path = new JLabel((file.remote() ? "SFTP  ·  " : "本地  ·  ") + file.path());
-            path.putClientProperty("JLShell.secondaryForeground", true);
-            path.putClientProperty("html.disable", true);
-            path.setForeground(CodeEditors.color("secondary", "Label.foreground"));
-            path.setToolTipText(file.path()); add(path, BorderLayout.NORTH); add(body);
+            JComponent actions = body instanceof TextEditor text ? text.actions()
+                    : body instanceof ImagePreview picture ? picture.actions() : Box.createHorizontalBox();
+            add(PreviewBar.header(file, actions), BorderLayout.NORTH);
+            add(body);
         }
         @Override public void addNotify() {
             super.addNotify();
