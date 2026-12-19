@@ -16,6 +16,8 @@ import java.util.concurrent.CompletableFuture;
 /** Native settings navigation, cached lazy pages and apply/cancel lifecycle. */
 public final class SwingPreferencesDialog {
     public static final class Page {
+        private String pluginId;
+        public Page plugin(String id) { pluginId = id; return this; }
         final int index;
         final String title, group, searchText;
         final java.util.function.Supplier<java.util.concurrent.CompletableFuture<java.util.function.Supplier<JComponent>>> loader;
@@ -70,7 +72,7 @@ public final class SwingPreferencesDialog {
                                    java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> applyAction,
                                    java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> okAction, Runnable closed) {
         SwingTheme.install(themes);
-        this.pages = pages;
+        this.pages = new ArrayList<>(pages);
         this.themes = themes;
         this.pageLoadFailed = i18n.get("settings.page.loadFailed");
         owner = SwingDialogChrome.owner();
@@ -100,13 +102,18 @@ public final class SwingPreferencesDialog {
         tree.setName("settings.tree");
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
+        tree.setToggleClickCount(1);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.setCellRenderer(new DefaultTreeCellRenderer() {
             @Override public Component getTreeCellRendererComponent(JTree t, Object value, boolean selected,
                     boolean expanded, boolean leaf, int row, boolean focus) {
                 super.getTreeCellRendererComponent(t, value, selected, expanded, leaf, row, false);
                 Entry entry = (Entry) ((DefaultMutableTreeNode) value).getUserObject();
-                setIcon(entry.page() == null ? null : new WorkbenchIcon(switch (entry.page().index()) {
+                setIcon(new WorkbenchIcon(entry.page() == null
+                        ? entry.title().equals(i18n.get("settings.group.appearance")) ? WorkbenchIcon.Kind.LAYOUT
+                        : entry.title().equals(i18n.get("settings.group.tools")) ? WorkbenchIcon.Kind.PROJECT
+                        : WorkbenchIcon.Kind.PLUGIN
+                        : switch (entry.page().index()) {
                     case 0 -> WorkbenchIcon.Kind.SETTINGS;
                     case 1 -> WorkbenchIcon.Kind.USER;
                     case 2 -> WorkbenchIcon.Kind.TERMINAL;
@@ -121,7 +128,7 @@ public final class SwingPreferencesDialog {
                 setForeground(UIManager.getColor("Label.foreground"));
                 setText(entry.title());
                 putClientProperty("html.disable", true);
-                setFont(t.getFont().deriveFont(entry.page() == null ? Font.BOLD : Font.PLAIN));
+                setFont(t.getFont().deriveFont(Font.PLAIN));
                 setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 4));
                 return this;
             }
@@ -132,7 +139,7 @@ public final class SwingPreferencesDialog {
             if (node == null) return;
             Entry entry = (Entry) node.getUserObject();
             if (entry.page() != null) select(entry.page());
-            else if (node.getChildCount() > 0) tree.setSelectionPath(new TreePath(((DefaultMutableTreeNode) node.getChildAt(0)).getPath()));
+            // Selecting a child here would immediately reopen a group collapsed over the current page.
         });
         JScrollPane treeScroll = new JScrollPane(tree);
         treeScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -342,10 +349,36 @@ public final class SwingPreferencesDialog {
         }
     }
 
+    // Keep the other cached forms (and any unsaved edits) intact during a plugin change.
+    private void refreshPluginPage(Page store, String id, Page replacement) {
+        var old = pages.stream().filter(p -> id.equals(p.pluginId)).findFirst().orElse(null);
+        if (old == null && replacement == null) return;
+        int index = old == null ? pages.stream().mapToInt(Page::index).max().orElse(7) + 1 : old.index();
+        Page next = replacement == null ? null : new Page(index, replacement.title, replacement.group,
+                replacement.searchText, replacement.loader).plugin(id);
+        if (old != null) {
+            var previous = nativePages.remove(index);
+            if (previous instanceof AutoCloseable resource) try { resource.close(); }
+            catch (Exception ignoredClose) { }
+            history.replaceAll(item -> item == old ? (next == null ? store : next) : item);
+            if (next == null) pages.remove(old);
+            else pages.set(pages.indexOf(old), next);
+        } else pages.add(next);
+        int preferred = selected == old ? (next == null ? store.index() : index) : selected.index();
+        rebuildTree(preferred);
+        updateActions();
+    }
+
     private void attachPage(Page page) {
         contentHost.removeAll();
         JComponent nativePage = nativePages.computeIfAbsent(page.index(), ignored -> {
             JComponent view = page.nativeView().get();
+            if (view instanceof SwingPluginSettingsPage store) {
+                view.addPropertyChangeListener("program.replaced", event -> {
+                    String id = (String) event.getNewValue();
+                    refreshPluginPage(page, id, store.preferences(id));
+                });
+            }
             PreferencesForm.bind(view, this::updateActions);
             return view;
         });

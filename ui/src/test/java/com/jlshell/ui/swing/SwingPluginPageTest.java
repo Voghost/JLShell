@@ -19,6 +19,43 @@ class SwingPluginPageTest {
         SwingExecutors.runOnEdtAsync(() -> SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13)).get(10, TimeUnit.SECONDS);
     }
 
+    @Test void detailUnderlineUsesAccentBeforeFocusAndAfterThemeChange() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#8855ff", null, 13);
+            var tabs = SwingPluginSettingsPage.detailTabs();
+            tabs.addTab("Overview", new JPanel());
+            tabs.addTab("Updates", new JPanel());
+            JFrame frame = new JFrame();
+            try {
+                frame.add(tabs);
+                frame.setPreferredSize(new Dimension(440, 220));
+                frame.pack();
+                assertAccentUnderline(tabs, new Color(0x8855ff));
+                tabs.setSelectedIndex(1);
+                frame.validate();
+                assertAccentUnderline(tabs, new Color(0x8855ff));
+                SwingTheme.install(AppTheme.LIGHT, "#2271cf", null, 13);
+                SwingTheme.update(tabs);
+                frame.validate();
+                assertAccentUnderline(tabs, new Color(0x2271cf));
+            } finally {
+                frame.dispose();
+                SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            }
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static void assertAccentUnderline(JTabbedPane tabs, Color accent) {
+        var rendered = new java.awt.image.BufferedImage(tabs.getWidth(), tabs.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var g = rendered.createGraphics();
+        try { tabs.printAll(g); } finally { g.dispose(); }
+        var bounds = tabs.getBoundsAt(tabs.getSelectedIndex());
+        int x = bounds.x + bounds.width / 2;
+        for (int y = bounds.y; y < Math.min(tabs.getHeight(), bounds.y + bounds.height + 2); y++)
+            if (rendered.getRGB(x, y) == accent.getRGB()) return;
+        fail("Missing accent underline on tab " + tabs.getSelectedIndex());
+    }
+
     @Test void retainsCustomCellsEditorAndActionsAcrossThemeChanges() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             AtomicInteger clicks = new AtomicInteger();

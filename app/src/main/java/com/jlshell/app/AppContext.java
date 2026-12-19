@@ -342,7 +342,7 @@ public class AppContext implements AutoCloseable {
         log.info("AppContext shutting down");
         if (apiServer != null) apiServer.stop();
         programApiProviders.forEach(ProgramApiProvider::deactivate);
-        if (programPluginManager != null) programPluginManager.deactivateAll();
+        if (programPluginManager != null) programPluginManager.shutdown();
         workspaceService.close();
         pluginFonts.close();
         if (accountService != null) accountService.shutdown();

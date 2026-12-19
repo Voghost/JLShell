@@ -276,7 +276,7 @@ public class PreferencesDialog {
         return CompletableFuture.supplyAsync(() -> {
             if (programPluginManager == null) return initialTabIndex;
             try {
-                return addPluginPages(pages, programPluginManager.getAvailablePlugins(), group, pluginId, initialTabIndex);
+                return addPluginPages(pages, programPluginManager.getAvailablePlugins(), group, pluginId, initialTabIndex, programPluginManager);
             } catch (RuntimeException | LinkageError error) {
                 log.warn("Cannot discover plugin preferences", error);
             }
@@ -292,6 +292,11 @@ public class PreferencesDialog {
 
     static int addPluginPages(List<SwingPreferencesDialog.Page> pages, List<ProgramPluginDescriptor> plugins,
                               String group, String pluginId, int initial) {
+        return addPluginPages(pages, plugins, group, pluginId, initial, null);
+    }
+
+    private static int addPluginPages(List<SwingPreferencesDialog.Page> pages, List<ProgramPluginDescriptor> plugins,
+                               String group, String pluginId, int initial, ProgramPluginManager manager) {
         for (var plugin : plugins) {
             if (plugin.instance() == null || plugin.context() == null) continue;
             try {
@@ -301,12 +306,18 @@ public class PreferencesDialog {
                 pages.add(new SwingPreferencesDialog.Page(pages.size(), plugin.displayName(), group,
                         plugin.id() + " " + plugin.description(), () -> CompletableFuture.completedFuture(() -> {
                     try {
+                        if (manager != null) {
+                            var current = manager.getAvailablePlugins().stream().filter(d -> d.id().equals(plugin.id())).findFirst();
+                            if (current.isEmpty()) return new javax.swing.JLabel(plugin.displayName());
+                            var descriptor = current.get();
+                            if (descriptor != plugin) return descriptor.instance().preferencesView(descriptor.context()).get();
+                        }
                         return java.util.Objects.requireNonNull(supplier.get());
                     } catch (RuntimeException | LinkageError error) {
                         log.warn("Cannot open preferences for {}", plugin.id(), error);
                         return new javax.swing.JLabel(plugin.displayName() + " — " + group);
                     }
-                })));
+                })).plugin(plugin.id()));
             } catch (RuntimeException | LinkageError error) {
                 log.warn("Cannot inspect preferences for {}", plugin.id(), error);
             }
@@ -760,6 +771,20 @@ public class PreferencesDialog {
                     else if (sessions != null) sessions.setPluginEnabled(entry.metadata().id(), enabled);
                     return null;
                 });
+            }
+            public SwingPreferencesDialog.Page preferences(String id) {
+                if (programs == null) return null;
+                var pages = new ArrayList<SwingPreferencesDialog.Page>();
+                addPluginPages(pages, programs.getAvailablePlugins().stream().filter(d -> id.equals(d.id())).toList(),
+                        i18n.get("settings.group.pluginSettings"), null, 0, programs);
+                return pages.isEmpty() ? null : pages.getFirst();
+            }
+            public void removeProgram(String id) {
+                if (programs != null) programs.removeExternal(id);
+            }
+            public void replaceProgram(String id, String version, java.nio.file.Path jar) {
+                if (programs == null) throw new IllegalStateException("Program plugin manager unavailable");
+                programs.replaceExternal(id, version, jar);
             }
             public java.util.concurrent.CompletableFuture<Void> deactivate(String id) {
                 return java.util.concurrent.CompletableFuture.supplyAsync(() -> { if (sessions != null) sessions.deactivatePlugin(id); return null; });

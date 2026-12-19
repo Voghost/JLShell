@@ -9,14 +9,12 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /** Native marketplace and installed-plugin manager. Plugin settings are created lazily on EDT. */
@@ -27,6 +25,9 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         CompletableFuture<Void> enable(Entry entry, boolean enabled);
         CompletableFuture<Void> deactivate(String id);
         CompletableFuture<Void> reload();
+        SwingPreferencesDialog.Page preferences(String id);
+        void removeProgram(String id);
+        void replaceProgram(String id, String version, Path jar);
     }
     private final I18nService i18n;
     private final Runtime runtime;
@@ -48,6 +49,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     private final JButton search, updates;
     private final Map<String, JComponent> settingsPages = new HashMap<>();
     private List<Entry> installed = List.of();
+    private JButton marketInstall;
     private boolean closed, operating;
     private long searchRevision, detailRevision;
 
@@ -58,20 +60,20 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         this.hostVersion = hostVersion;
         client = new PluginStoreClient(baseUrl, java.util.concurrent.ForkJoinPool.commonPool());
         Path home = Path.of(System.getProperty("user.home"), ".jlshell");
-        installer = new PluginInstaller(client, home.resolve("program-plugins"), home.resolve("plugins"));
+        String override = System.getProperty("jlshell.preview.programPlugins", "");
+        Path programRoot = override.isBlank() ? home.resolve("program-plugins") : Path.of(override);
+        installer = new PluginInstaller(client, programRoot, home.resolve("plugins"));
         installedScope = scopes();
         marketScope = scopes();
         search = new JButton(i18n.get("plugins.store.searchButton"));
         updates = new JButton(i18n.get("plugins.store.checkUpdates"));
         SettingsStyle.page(this);
-        installedList.setFixedCellHeight(84);
-        marketList.setFixedCellHeight(84);
         installedList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.metadata().displayName(),
-                entry.metadata().id(), entry.metadata().scope() + " · " + entry.metadata().version() + " · "
-                        + i18n.get(entry.enabled() ? "plugins.store.enabled" : "plugins.store.disabled"), entry.icon(), selected));
+                entry.metadata().description(), scopeName(entry.metadata().scope()) + "   ·   " + entry.metadata().version(),
+                i18n.get(entry.enabled() ? "plugins.store.enabled" : "plugins.store.disabled"), entry.icon(), selected));
         marketList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.displayName(),
-                entry.description(), entry.scope() + " · " + entry.latestVersion() + " · ↓ " + entry.downloads()
-                        + (isInstalled(entry) ? " · " + i18n.get("plugins.store.installedBadge") : ""), PluginIcons.remote(entry.iconUrl()), selected));
+                entry.description(), scopeName(entry.scope()) + "   ·   " + entry.latestVersion() + "   ·   ↓ " + entry.downloads(),
+                isInstalled(entry) ? i18n.get("plugins.store.installedBadge") : null, marketIcon(entry), selected));
         WorkbenchControls.search(marketSearch, i18n.get("plugins.store.search"));
         WorkbenchControls.search(installedSearch, i18n.get("plugins.store.searchInstalled"));
         progress.setVisible(false);
@@ -79,8 +81,8 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         installedDetail.add(empty("plugins.store.selectInstalledHint"));
         cards.add(workspace(marketSearch, marketScope, search, marketList, marketDetail, marketStatus, progress), "market");
         cards.add(workspace(installedSearch, installedScope, updates, installedList, installedDetail, installedStatus, null), "installed");
-        JToggleButton marketTab = new JToggleButton(i18n.get("plugins.store.marketplace"), true);
-        installedTab = new JToggleButton(i18n.get("plugins.store.installed", 0));
+        JToggleButton marketTab = sectionButton(i18n.get("plugins.store.marketplace"), true);
+        installedTab = sectionButton(i18n.get("plugins.store.installed", 0), false);
         marketTab.setName("settings.pluginTab.0");
         installedTab.setName("settings.pluginTab.1");
         ButtonGroup group = new ButtonGroup();
@@ -89,7 +91,6 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         installedTab.addActionListener(event -> ((CardLayout) cards.getLayout()).show(cards, "installed"));
         header.setOpaque(false);
         header.add(marketTab); header.add(installedTab);
-        SettingsStyle.controls(header);
         putClientProperty("jlshell.header", header);
         add(cards);
         search.addActionListener(event -> search());
@@ -109,6 +110,43 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         search();
     }
 
+    private static JToggleButton sectionButton(String text, boolean selected) {
+        var button = new JToggleButton(text, selected) {
+            @Override protected void paintComponent(Graphics graphics) {
+                if (isSelected() || getModel().isRollover()) {
+                    Graphics2D g = (Graphics2D) graphics.create();
+                    try {
+                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g.setColor(isSelected() ? selectionColor() : SwingTheme.color("frame"));
+                        g.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
+                    } finally { g.dispose(); }
+                }
+                super.paintComponent(graphics);
+            }
+        };
+        button.setContentAreaFilled(false);
+        button.setOpaque(false);
+        button.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+        return button;
+    }
+
+    private static Color selectionColor() {
+        return com.formdev.flatlaf.util.ColorFunctions.mix(UIManager.getColor("Component.focusColor"),
+                SwingTheme.color("canvas"), .20f);
+    }
+
+    SwingPreferencesDialog.Page preferences(String id) {
+        return runtime.preferences(id);
+    }
+
+    private String scopeName(PluginScope scope) {
+        return i18n.get(scope == PluginScope.PROGRAM ? "plugins.filter.program" : "plugins.filter.session");
+    }
+
+    private PluginIcons.Source marketIcon(PluginStoreListing listing) {
+        return PluginIcons.remote(client.iconLocation(listing.iconUrl()));
+    }
+
     private JComboBox<String> scopes() {
         return new JComboBox<>(new String[]{i18n.get("plugins.filter.all"), i18n.get("plugins.filter.program"), i18n.get("plugins.filter.session")});
     }
@@ -117,46 +155,102 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     }
     private JComponent workspace(JTextField query, JComboBox<String> scope, JButton action, JList<?> list,
                                  JPanel detail, JLabel status, JProgressBar progressBar) {
-        JPanel controls = new JPanel(new BorderLayout(6, 6));
-        controls.add(query, BorderLayout.NORTH);
-        JPanel filters = new JPanel(new BorderLayout(6, 0));
-        filters.add(scope);
-        filters.add(action, BorderLayout.EAST);
-        controls.add(filters);
+        JPanel controls = new JPanel(new BorderLayout(8, 0));
+        controls.add(query);
+        controls.add(scope, BorderLayout.EAST);
+        if (action == search) {
+            // Use the search glyph itself for explicit searches. Pressing Enter also submits.
+            query.putClientProperty("JTextField.leadingIcon", null);
+            search.setToolTipText(search.getText());
+            search.getAccessibleContext().setAccessibleName(search.getText());
+            search.setText(null);
+            search.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.SEARCH));
+            search.putClientProperty("JButton.buttonType", "toolBarButton");
+            query.putClientProperty("JTextField.leadingComponent", search);
+        }
         JPanel left = new JPanel(new BorderLayout(0, 8));
+        left.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 12));
+        status.addPropertyChangeListener("text", e -> status.setToolTipText(status.getText()));
+        SettingsStyle.secondary(status);
         left.setMinimumSize(new Dimension(230, 100));
         left.add(controls, BorderLayout.NORTH);
         JScrollPane listScroll = new JScrollPane(list);
+        listScroll.setBorder(BorderFactory.createEmptyBorder());
+        listScroll.setOpaque(false);
+        listScroll.getViewport().setOpaque(false);
+        list.setOpaque(false);
         listScroll.setName("plugins.listScroll");
         listScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         left.add(listScroll);
         JPanel footer = new JPanel(new BorderLayout(0, 6));
-        footer.add(status, BorderLayout.SOUTH);
-        if (progressBar != null) footer.add(progressBar);
+        footer.add(status);
+        if (progressBar != null) footer.add(progressBar, BorderLayout.NORTH);
+        if (action == updates) footer.add(updates, BorderLayout.EAST);
         left.add(footer, BorderLayout.SOUTH);
-        detail.setBorder(BorderFactory.createEmptyBorder(12, 20, 12, 12));
+        detail.setMinimumSize(new Dimension(280, 100));
+        detail.setBorder(BorderFactory.createEmptyBorder(4, 20, 4, 0));
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, detail);
+        split.setDividerSize(3);
         split.setResizeWeight(.4);
         split.setDividerLocation(330);
         split.setBorder(BorderFactory.createEmptyBorder());
         return split;
     }
 
-    private JComponent cell(JList<?> list, String name, String description, String metadata, PluginIcons.Source icon, boolean selected) {
-        JPanel panel = new JPanel(new BorderLayout(12, 0));
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        panel.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
-        panel.add(new JLabel(PluginIcons.icon(name, icon, 40, false)), BorderLayout.WEST);
-        JPanel text = new JPanel(new GridLayout(3, 1, 0, 3));
+    private JComponent cell(JList<?> list, String name, String description, String metadata, String state, PluginIcons.Source icon, boolean selected) {
+        JPanel panel = new JPanel(new BorderLayout(12, 0)) {
+            @Override protected void paintComponent(Graphics graphics) {
+                if (!selected) return;
+                Graphics2D g = (Graphics2D) graphics.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setColor(selectionColor());
+                    g.fillRoundRect(0, 2, getWidth(), getHeight() - 4, 14, 14);
+                } finally { g.dispose(); }
+            }
+        };
+        panel.setOpaque(false);
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        panel.add(artwork(name, icon, 40), BorderLayout.WEST);
+        JPanel text = new JPanel(new GridLayout(0, 1, 0, 3));
         text.setOpaque(false);
-        for (String value : new String[]{name, description, metadata}) {
-            JLabel label = new JLabel(Objects.toString(value, ""));
-            label.setForeground(selected ? list.getSelectionForeground() : list.getForeground());
-            text.add(label);
+        JLabel title = plain(name);
+        title.setFont(title.getFont().deriveFont(Font.BOLD));
+        JPanel caption = new JPanel(new BorderLayout(6, 0));
+        caption.setOpaque(false);
+        caption.add(title);
+        if (state != null) {
+            JLabel badge = plain(state);
+            if (!state.equals(i18n.get("plugins.store.disabled"))) badge.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.CHECK));
+            badge.setFont(title.getFont().deriveFont(Font.PLAIN, Math.max(11f, title.getFont().getSize2D() - 2)));
+            caption.add(SettingsStyle.secondary(badge), BorderLayout.EAST);
         }
+        text.add(caption);
+        if (description != null && !description.isBlank() && !description.equals(name))
+            text.add(SettingsStyle.secondary(plain(description)));
+        JLabel info = SettingsStyle.secondary(plain(metadata));
+        info.setFont(info.getFont().deriveFont(Math.max(11f, info.getFont().getSize2D() - 1)));
+        text.add(info);
         panel.add(text);
-        panel.setPreferredSize(new Dimension(Math.max(1, list.getWidth()), 84));
+        panel.setPreferredSize(new Dimension(1, Math.max(84, 30 + 3 * list.getFontMetrics(list.getFont()).getHeight())));
         return panel;
+    }
+
+    private static JLabel artwork(String name, PluginIcons.Source source, int size) {
+        return new JLabel(PluginIcons.icon(name, source, size, false)) {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = (Graphics2D) graphics.create();
+                try {
+                    int y = (getHeight() - size) / 2;
+                    g.clip(new java.awt.geom.RoundRectangle2D.Float(0, y, size, size, 14, 14));
+                    // Give transparent, dark line artwork a contrasting backing in dark mode.
+                    g.setColor(new Color(0xe3e7ee));
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.fillRoundRect(1, y + 1, size - 2, size - 2, size / 2, size / 2);
+                    super.paintComponent(g);
+                } finally { g.dispose(); }
+            }
+        };
     }
 
     private void search() {
@@ -176,6 +270,10 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             if (error != null) { fail(marketStatus, error); return; }
             marketModel.clear();
             marketModel.addAll(page.content());
+            for (var listing : page.content()) {
+                var source = marketIcon(listing);
+                if (source != null) source.image().thenRun(marketList::repaint);
+            }
             marketStatus.setText(i18n.get("plugins.store.results", page.totalElements()));
             if (!marketModel.isEmpty()) marketList.setSelectedIndex(0);
         }));
@@ -187,9 +285,12 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             if (error != null) { fail(installedStatus, error); return; }
             closeSettingsPages();
             installed = List.copyOf(entries);
+            for (var entry : installed) if (entry.icon() != null) entry.icon().image().thenRun(installedList::repaint);
             installedTab.setText(i18n.get("plugins.store.installed", entries.size()));
             filterInstalled();
             marketList.repaint();
+            if (marketInstall != null && marketList.getSelectedValue() != null)
+                labelInstall(marketInstall, marketList.getSelectedValue());
         }));
     }
 
@@ -201,8 +302,34 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         installedModel.clear();
         installedModel.addAll(installed.stream().filter(entry -> (scope == null || scope == entry.metadata().scope())
                 && (query.isBlank() || (entry.metadata().displayName() + " " + entry.metadata().id()).toLowerCase(Locale.ROOT).contains(query))).toList());
-        if (selected != null) installedList.setSelectedValue(selected, true);
+        if (selected != null) for (int i = 0; i < installedModel.size(); i++) {
+            var item = installedModel.get(i).metadata();
+            if (item.scope() == selected.metadata().scope() && item.id().equals(selected.metadata().id())) {
+                installedList.setSelectedIndex(i);
+                break;
+            }
+        }
         if (installedList.getSelectedIndex() < 0 && !installedModel.isEmpty()) installedList.setSelectedIndex(0);
+    }
+
+    private void labelInstall(JButton button, PluginStoreListing listing) {
+        var local = installed.stream().map(Entry::metadata)
+                .filter(m -> m.id().equals(listing.pluginId()) && m.scope() == listing.scope()).findFirst();
+        String key = local.isEmpty() ? "plugins.store.install" : "plugins.store.replace";
+        if (local.isPresent()) {
+            try {
+                if (PluginStoreClient.isNewer(listing.latestVersion(), local.get().version())) key = "plugins.store.update";
+            } catch (IllegalArgumentException ignored) { /* Legacy plugin version, allow explicit replacement. */ }
+        }
+        if (local.isPresent() && local.get().version().equals(listing.latestVersion())) key = "plugins.store.reinstall";
+        button.setText(i18n.get(key));
+        boolean primary = key.equals("plugins.store.install") || key.equals("plugins.store.update");
+        button.putClientProperty("JLShell.primaryAction", primary);
+        if (!primary) {
+            button.setBackground(UIManager.getColor("Button.background"));
+            button.setForeground(UIManager.getColor("Button.foreground"));
+        }
+        SettingsStyle.controls(button);
     }
 
     private void showMarket(PluginStoreListing listing) {
@@ -211,19 +338,29 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         replace(marketDetail, empty("plugins.store.loading"));
         client.detail(listing.pluginId(), i18n.getLocale(), hostVersion).whenComplete((detail, error) -> SwingUtilities.invokeLater(() -> {
             if (closed || revision != detailRevision) return;
-            if (error != null) { fail(marketStatus, error); return; }
+            if (error != null) { fail(marketStatus, error); replace(marketDetail, text(marketStatus.getText())); return; }
             PluginStoreVersion version = detail == null ? null : detail.versions().stream().filter(PluginStoreVersion::approved)
                     .filter(item -> item.version().equals(listing.latestVersion())).findFirst().orElse(null);
             JPanel body = new JPanel(new BorderLayout(0, 16));
-            JButton install = new JButton(i18n.get("plugins.store.install"));
+            JButton install = new JButton();
+            marketInstall = install;
+            labelInstall(install, listing);
             install.setEnabled(version != null && !operating);
             install.addActionListener(event -> install(listing, version, install));
-            body.add(heading(listing.displayName(), listing.author() + " · " + listing.scope(), install), BorderLayout.NORTH);
-            JTabbedPane details = new JTabbedPane();
-            details.addTab(i18n.get("plugins.store.overview"), text(listing.description() + "\n\n" + i18n.get("plugins.field.version") + "\n"
-                    + (version == null ? i18n.get("plugins.store.noApprovedVersion") : version.version() + " · " + humanSize(version.size()))));
+            body.add(heading(marketIcon(listing), listing.displayName(), listing.author() + "   ·   " + scopeName(listing.scope()), install), BorderLayout.NORTH);
+            JTabbedPane details = detailTabs();
+            String description = listing.description();
+            if (version == null) description = Objects.toString(description, "") + "\n" + i18n.get("plugins.store.noApprovedVersion");
+            details.addTab(i18n.get("plugins.store.overview"), information(description,
+                    "version", listing.latestVersion(), "size", version == null ? "—" : humanSize(version.size()),
+                    "downloads", String.format(i18n.getLocale(), "%,d", listing.downloads()),
+                    "updated", listing.updatedAt() == null ? null : java.time.format.DateTimeFormatter
+                            .ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(i18n.getLocale())
+                            .withZone(java.time.ZoneId.systemDefault()).format(listing.updatedAt())));
             details.addTab(i18n.get("plugins.store.releaseNotes"), text(version == null ? "—" : version.releaseNotes()));
-            details.addTab(i18n.get("plugins.store.additionalInfo"), text(listing.pluginId()));
+            details.addTab(i18n.get("plugins.store.additionalInfo"), information(null,
+                    "id", listing.pluginId(), "author", listing.author(), "scope", scopeName(listing.scope()),
+                    "hostRange", hostRange(listing.minHostVersion(), listing.maxHostVersion())));
             body.add(details);
             SettingsStyle.controls(body);
             replace(marketDetail, body);
@@ -244,7 +381,12 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                         operating = false;
                         if (closed) return;
                         if (error != null) { fail(installedStatus, error); toggle.setEnabled(true); }
-                        else { refreshInstalled(); installedStatus.setText(i18n.get(entry.enabled() ? "plugins.store.disabledMessage" : "plugins.store.enabledMessage", entry.metadata().displayName())); }
+                        else {
+                            if (entry.metadata().scope() == PluginScope.PROGRAM)
+                                firePropertyChange("program.replaced", null, entry.metadata().id());
+                            refreshInstalled();
+                            installedStatus.setText(i18n.get(entry.enabled() ? "plugins.store.disabledMessage" : "plugins.store.enabledMessage", entry.metadata().displayName()));
+                        }
                     }));
                 }));
         JButton uninstall = new JButton(i18n.get("plugins.store.uninstall"));
@@ -272,23 +414,93 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             SettingsStyle.controls(footer);
             dialog.add(panel); dialog.setSize(760,420); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
         });
-        body.add(heading(entry.metadata().displayName(), entry.metadata().author() + " · " + entry.metadata().scope(), toggle, uninstall,diagnostics), BorderLayout.NORTH);
-        JTabbedPane detailTabs = new JTabbedPane();
+        body.add(heading(entry.icon(), entry.metadata().displayName(), entry.metadata().author() + "  ·  " + scopeName(entry.metadata().scope()) + "  ·  " + entry.metadata().version(), toggle, uninstall,diagnostics), BorderLayout.NORTH);
+        JTabbedPane detailTabs = detailTabs();
+        PluginMetadata metadata = entry.metadata();
+        String description = (Objects.toString(metadata.description(), "") + "\n\n"
+                + Objects.toString(metadata.compatibilityWarning(), "")).strip();
+        String range = hostRange(metadata.minHostVersionInclusive(), metadata.maxHostVersionInclusive());
+        String compatibility = i18n.get("plugins.compat." + metadata.compatibilityStatus().name().toLowerCase(Locale.ROOT));
         JPanel overview = new JPanel(new BorderLayout(0, 12));
-        overview.add(text(entry.metadata().description() + "\n\n" + Objects.toString(entry.metadata().compatibilityWarning(), "")), BorderLayout.NORTH);
         if (entry.enabled() && entry.settings() != null) {
             String key = entry.metadata().scope() + ":" + entry.metadata().id();
             JComponent page = settingsPages.computeIfAbsent(key, ignored -> settings(entry));
             page.putClientProperty("jlshell.ideaForm", false);
+            overview.add(text(description), BorderLayout.NORTH);
             overview.add(page);
+        } else {
+            overview.add(information(description, "version", metadata.version(), "hostRange", range,
+                    "status", compatibility));
         }
         detailTabs.addTab(i18n.get("plugins.store.overview"), overview);
-        PluginMetadata metadata = entry.metadata();
-        detailTabs.addTab(i18n.get("plugins.store.additionalInfo"), text(metadata.id() + "\n" + metadata.version() + "\n"
-                + metadata.minHostVersionInclusive() + " - " + metadata.maxHostVersionInclusive() + "\n" + metadata.compatibilityStatus().name()));
+        detailTabs.addTab(i18n.get("plugins.store.additionalInfo"), information(null,
+                "id", metadata.id(), "author", metadata.author(), "scope", scopeName(metadata.scope()),
+                "hostRange", range, "status", compatibility));
         body.add(detailTabs);
         replace(installedDetail, body);
         SettingsStyle.controls(body);
+    }
+
+    static JTabbedPane detailTabs() {
+        var tabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
+        // FlatLaf uses a separate underline while the focus is in the list or search field.
+        tabs.putClientProperty("FlatLaf.style", "underlineColor: $Component.focusColor; inactiveUnderlineColor: $Component.focusColor;"
+                + " background: $Panel.background; selectedBackground: $Panel.background; focusColor: $Panel.background;"
+                + " tabHeight: 36; tabInsets: 0,14,0,14; tabAreaInsets: 0,0,0,0; contentSeparatorHeight: 1");
+        return tabs;
+    }
+
+    private static String hostRange(String min, String max) {
+        if (min == null || min.isBlank()) return max == null || max.isBlank() ? "—" : "≤ " + max;
+        return max == null || max.isBlank() ? "≥ " + min : min + " – " + max;
+    }
+
+    private JComponent information(String description, String... fields) {
+        var content = new JPanel(new BorderLayout(0, 18));
+        content.setBorder(BorderFactory.createEmptyBorder(16, 1, 12, 1));
+        if (description != null && !description.isBlank()) {
+            var summary = new JTextArea(description);
+            summary.setFont(UIManager.getFont("Label.font"));
+            summary.setEditable(false);
+            summary.setLineWrap(true);
+            summary.setWrapStyleWord(true);
+            summary.setBorder(BorderFactory.createEmptyBorder());
+            summary.putClientProperty("jlshell.ideaForm", false);
+            summary.setOpaque(false);
+            content.add(summary, BorderLayout.NORTH);
+        }
+        var facts = new JPanel(new GridLayout(0, 1)) {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = (Graphics2D) graphics.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setColor(SwingTheme.color("frame"));
+                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
+                } finally { g.dispose(); }
+            }
+        };
+        facts.setOpaque(false);
+        facts.setBorder(BorderFactory.createEmptyBorder(3, 14, 3, 14));
+        for (int i = 0; i < fields.length; i += 2) {
+            String value = fields[i + 1];
+            if (value == null || value.isBlank()) continue;
+            var line = new JPanel(new BorderLayout(12, 0));
+            line.setOpaque(false);
+            line.setBorder(BorderFactory.createCompoundBorder(facts.getComponentCount() == 0 ? null
+                    : SwingTheme.border(1, 0, 0, 0), BorderFactory.createEmptyBorder(9, 0, 9, 0)));
+            line.add(SettingsStyle.secondary(plain(i18n.get("plugins.field." + fields[i]))), BorderLayout.WEST);
+            var label = new JTextField(value);
+            label.setEditable(false);
+            label.setBorder(BorderFactory.createEmptyBorder());
+            label.setOpaque(false);
+            label.putClientProperty("jlshell.ideaForm", false);
+            label.setHorizontalAlignment(SwingConstants.RIGHT);
+            label.setToolTipText(value);
+            line.add(label);
+            facts.add(line);
+        }
+        content.add(facts);
+        return SettingsStyle.scroll(content);
     }
 
     private JComponent settings(Entry entry) {
@@ -314,23 +526,33 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             }
             String previous = existing.stream().map(PluginInstaller.InstalledArtifact::version).filter(Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining(", "));
             confirm(!existing.isEmpty(), i18n.get("plugins.store.replaceTitle"),
-                    i18n.get("plugins.store.replaceMessage", listing.displayName(), previous, version.version()), i18n.get("plugins.store.replace"),
+                    i18n.get(listing.scope() == PluginScope.PROGRAM ? "plugins.store.hotReplace" : "plugins.store.replaceMessage", listing.displayName(), previous, version.version()), i18n.get("plugins.store.replace"),
                     accepted -> {
                         if (!accepted || closed) { operating = false; button.setEnabled(true); return; }
                         progress.setVisible(true);
                         progress.setValue(0);
                         marketStatus.setText(i18n.get("plugins.store.installing"));
+                        var switching = new java.util.concurrent.atomic.AtomicBoolean();
                         CompletableFuture.supplyAsync(() -> installer.install(listing, version,
                                 () -> { if (listing.scope() == PluginScope.SESSION) runtime.deactivate(listing.pluginId()).join(); },
-                                value -> SwingUtilities.invokeLater(() -> { if (!closed) progress.setValue((int) Math.round(value * 100)); })))
+                                value -> SwingUtilities.invokeLater(() -> { if (!closed) progress.setValue((int) Math.round(value * 100)); }),
+                                listing.scope() == PluginScope.PROGRAM
+                                        ? jar -> {
+                                            switching.set(true);
+                                            runtime.replaceProgram(listing.pluginId(), version.version(), jar);
+                                        } : null))
                                 .thenCompose(result -> listing.scope() == PluginScope.SESSION ? runtime.reload() : CompletableFuture.completedFuture(null))
                                 .whenComplete((result, failure) -> SwingUtilities.invokeLater(() -> {
                                     operating = false;
                                     if (closed) return;
                                     progress.setVisible(false);
                                     button.setEnabled(true);
+                                    if (marketInstall != button) showMarket(marketList.getSelectedValue());
+                                    if (switching.get()) firePropertyChange("program.replaced", null, listing.pluginId());
+                                    if (failure == null || switching.get()) refreshInstalled();
                                     if (failure != null) fail(marketStatus, failure);
-                                    else { refreshInstalled(); marketStatus.setText(i18n.get(listing.scope() == PluginScope.SESSION ? "plugins.store.installedSession" : "plugins.store.installedProgram")); }
+                                    else marketStatus.setText(i18n.get(listing.scope() == PluginScope.SESSION
+                                            ? "plugins.store.installedSession" : "plugins.store.installedProgram"));
                                 }));
                     });
         }));
@@ -344,15 +566,16 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 () -> { if (entry.metadata().scope() == PluginScope.SESSION) runtime.deactivate(entry.metadata().id()).join(); }))
                 .thenCompose(result -> {
                     if (!result.removed()) throw new IllegalStateException(i18n.get("plugins.store.notRemovable"));
-                    return entry.metadata().scope() == PluginScope.SESSION ? runtime.reload() : CompletableFuture.completedFuture(null);
+                    if (entry.metadata().scope() == PluginScope.SESSION) return runtime.reload();
+                    runtime.removeProgram(entry.metadata().id());
+                    return CompletableFuture.completedFuture(null);
                 }).whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
                     operating = false;
                     if (closed) return;
                     if (error != null) { fail(installedStatus, error); return; }
-                    installed = installed.stream().filter(item -> item.metadata().scope() != entry.metadata().scope() || !item.metadata().id().equals(entry.metadata().id())).toList();
-                    closeSettingsPages();
-                    filterInstalled();
-                    installedTab.setText(i18n.get("plugins.store.installed", installed.size()));
+                    if (entry.metadata().scope() == PluginScope.PROGRAM)
+                        firePropertyChange("program.replaced", null, entry.metadata().id());
+                    refreshInstalled();
                     installedStatus.setText(i18n.get(entry.metadata().scope() == PluginScope.SESSION ? "plugins.store.uninstalledSession" : "plugins.store.uninstalledProgram"));
                 }));
     }
@@ -382,33 +605,76 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 () -> new SwingFormDialog.Form<>(text(message), () -> Boolean.TRUE, action), 580, 240)
                 .thenAccept(value -> accepted.accept(Boolean.TRUE.equals(value)));
     }
-    private JPanel heading(String title, String subtitle, JButton... actions) {
+    private static JLabel plain(String value) {
+        JLabel label = new JLabel();
+        label.putClientProperty("html.disable", true);
+        label.setText(value);
+        return label;
+    }
+
+    private JPanel heading(PluginIcons.Source source, String title, String subtitle, JButton... actions) {
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         JPanel labels = new JPanel(new GridLayout(2, 1, 0, 4));
-        JLabel name = new JLabel(title);
+        JLabel name = plain(title);
         name.setName("plugins.detail.title");
         name.setFont(name.getFont().deriveFont(Font.BOLD, name.getFont().getSize2D() + 6));
         labels.add(name);
-        labels.add(SettingsStyle.secondary(new JLabel(subtitle)));
-        heading.add(labels, BorderLayout.NORTH);
+        JLabel detail = SettingsStyle.secondary(plain(subtitle));
+        detail.setToolTipText(subtitle);
+        labels.add(detail);
+        name.setToolTipText(title);
+        JPanel identity = new JPanel(new BorderLayout(14, 0));
+        identity.add(artwork(title, source, 52), BorderLayout.WEST);
+        identity.add(labels);
+        heading.add(identity);
         JPanel buttons = SettingsStyle.row();
         for (JButton button : actions) buttons.add(button);
-        heading.add(buttons);
+        if (actions.length == 1) {
+            JPanel action = new JPanel(new GridBagLayout());
+            var position = new GridBagConstraints();
+            position.weightx = 1;
+            position.anchor = GridBagConstraints.LINE_START;
+            action.add(buttons, position);
+            heading.add(action, BorderLayout.EAST);
+            heading.addComponentListener(new java.awt.event.ComponentAdapter() {
+                @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                    boolean fits = identity.getPreferredSize().width + action.getPreferredSize().width + 12 <= heading.getWidth();
+                    String position = fits ? BorderLayout.EAST : BorderLayout.SOUTH;
+                    if (!position.equals(((BorderLayout) heading.getLayout()).getConstraints(action))) {
+                        heading.add(action, position);
+                        heading.revalidate();
+                    }
+                }
+            });
+        } else heading.add(buttons, BorderLayout.SOUTH);
         return heading;
     }
     private JComponent empty(String key) { return text(i18n.get(key)); }
     private static JComponent text(String value) {
         JTextArea text = new JTextArea(Objects.toString(value, ""));
         text.setEditable(false);
+        text.setOpaque(false);
+        text.setFont(UIManager.getFont("Label.font"));
         text.setLineWrap(true);
         text.setWrapStyleWord(true);
         text.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         JScrollPane scroll = new JScrollPane(text);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         return scroll;
     }
     private void fail(JLabel label, Throwable error) {
-        while (error.getCause() != null) error = error.getCause();
+        while (error.getCause() != null) {
+            if (error instanceof java.nio.file.FileSystemException) break;
+            error = error.getCause();
+        }
+        if (error instanceof java.nio.file.FileSystemException file && file.getFile() != null
+                && file.getFile().endsWith(".jar")) {
+            label.setText(i18n.get("plugins.store.fileBusy"));
+            label.setToolTipText(file.getMessage());
+            return;
+        }
         label.setText(i18n.get("plugins.store.error", Objects.toString(error.getMessage(), error.getClass().getSimpleName())));
     }
     private static String humanSize(long bytes) { return String.format(Locale.ROOT, "%.1f MB", bytes / (1024d * 1024d)); }

@@ -8,6 +8,7 @@ Java 21 编译，宿主 Java 25 可直接加载。
 安装后重启宿主，在本地或 SFTP 文件列表右键选择 **文件预览与编辑 → 预览 / 编辑…**。
 也通过宿主文件预览扩展入口提供内容。
 
+- 顶栏支持复制路径、查找和自动换行。Cmd/Ctrl+F 打开查找，Enter 和 Shift+Enter 双向查找，Esc 收起。底栏显示光标位置、选区、换行格式及编码。
 - 文本按扩展名高亮，支持 JSON、XML、YAML、Java、Python、Shell、SQL、Markdown、配置文件等。
   未识别的小文本仍可编辑。文本限制为 1 MiB、20000 行，二进制内容会被拒绝。
 - 自动识别 UTF-8、带 BOM 的 UTF-16、GB18030，可重新加载为指定编码。保存保留编码、BOM、
@@ -33,7 +34,7 @@ Java 21 编译，宿主 Java 25 可直接加载。
 mvn -f plugins/pom.xml -pl plugin-file-preview -am clean package
 ```
 
-安装文件为 `target/plugin-file-preview-1.0.0-fat.jar`，将它放入
+安装文件为 `target/plugin-file-preview-1.0.1-fat.jar`，将它放入
 `~/.jlshell/program-plugins/com.jlshell.file-preview/` 后重启宿主。
 不要安装不带 `-fat` 的普通 JAR。依赖均放在插件包内，公共 SDK 使用 provided。
 

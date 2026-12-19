@@ -1037,6 +1037,14 @@ public final class SwingWorkbench implements AutoCloseable {
         programStripe.repaint();
     }
 
+    public boolean removeProgramWorkspace(String id) {
+        boolean selected = id.equals(activeProgram);
+        var retained = new java.util.HashSet<>(programPages.keySet());
+        retained.remove(id);
+        retainProgramWorkspaces(retained);
+        return selected;
+    }
+
     public void retainProgramWorkspaces(Set<String> enabled) {
         for (String id : List.copyOf(programPages.keySet())) {
             if (enabled.contains(id)) continue;

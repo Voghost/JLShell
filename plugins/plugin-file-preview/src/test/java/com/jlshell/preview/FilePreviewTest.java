@@ -148,6 +148,46 @@ class FilePreviewTest {
             });
         } finally { plugin.deactivate(); }
     }
+    @Test void shellPreviewSupportsFindWrapAndDirtyState() throws Exception {
+        var file = ref(temporary.resolve(".bashrc"));
+        byte[] bytes = "export A=1\nexport B=2".getBytes(StandardCharsets.UTF_8);
+        var content = TextContent.decode(bytes, null);
+        ProgramPluginContext context = proxy(ProgramPluginContext.class, (method, args) -> switch (method) {
+            case "fonts" -> PluginFonts.unavailable();
+            case "themeNameProperty" -> ObservableValue.constant("Dark");
+            default -> null;
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            try (var panel = new TextEditor(file, null, new FileStore.Loaded(bytes, "", null), content,
+                    context, Runnable::run)) {
+                var editor = findEditor(panel);
+                assertEquals("text/unix", editor.getSyntaxEditingStyle());
+                var actions = Arrays.stream(panel.actions().getComponents()).filter(JButton.class::isInstance)
+                        .map(JButton.class::cast).toList();
+                var save = actions.stream().filter(b -> "保存…".equals(b.getText())).findFirst().orElseThrow();
+                assertFalse(save.isEnabled());
+                actions.stream().filter(b -> "自动换行".equals(b.getToolTipText())).findFirst().orElseThrow().doClick(0);
+                assertTrue(editor.getLineWrap());
+                editor.select(0,6);
+                actions.stream().filter(b -> b.getToolTipText()!=null && b.getToolTipText().startsWith("查找"))
+                        .findFirst().orElseThrow().doClick(0);
+                var search = (JPanel) ((java.awt.BorderLayout) panel.getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH);
+                assertTrue(search.isVisible());
+                var query = (JTextField) ((java.awt.BorderLayout) search.getLayout()).getLayoutComponent(java.awt.BorderLayout.CENTER);
+                assertEquals("export", query.getText());
+                query.postActionEvent();
+                assertEquals(11, editor.getSelectionStart());
+                query.postActionEvent();
+                assertEquals(0, editor.getSelectionStart());
+                assertFalse(panel.dirty());
+                editor.append("!");
+                assertTrue(save.isEnabled());
+                editor.setText(content.text());
+                assertFalse(save.isEnabled());
+            }
+        });
+    }
+
     @Test void deactivationWaitsForEventThreadBeforeReturning() throws Exception {
         HostExtensions host = proxy(HostExtensions.class, (method, args) -> com.jlshell.plugin.api.lifecycle.Registration.noop());
         ProgramPluginContext context = proxy(ProgramPluginContext.class, (method, args) -> host);
