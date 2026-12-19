@@ -34,7 +34,7 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     private final JTextField search = new JTextField();
     private final JLabel currentLabel = new JLabel(), pendingLabel = new JLabel(), errorLabel = new JLabel(" ");
     private final ColorSchemePreview preview = new ColorSchemePreview();
-    private final JSlider opacity;
+    private final TerminalGlassSettings glass;
     private final JButton edit, delete;
     private final Registration schemeSubscription;
     private Values draft;
@@ -50,8 +50,13 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         SettingsStyle.page(body);
         body.add(section("preferences.terminal.typographySection", "preferences.terminal.typographySection.description",
                 typography(initial, monospaceFonts, chineseFonts)));
-        opacity = new JSlider(0, 100, (int) Math.round(initial.scheme().opacity() * 100));
-        opacity.setName("terminal.opacity");
+        glass = new TerminalGlassSettings(initial.scheme(), i18n, opacity -> setScheme(draft.scheme().withOpacity(opacity)));
+        body.add(Box.createVerticalStrut(24));
+        JPanel background = new JPanel(new BorderLayout(0, 12));
+        background.setOpaque(false);
+        background.add(SettingsStyle.section(i18n.get("preferences.terminal.glass.title")), BorderLayout.NORTH);
+        background.add(glass);
+        body.add(background);
         JPanel palette = new JPanel(new BorderLayout(0, 10)); palette.setOpaque(false);
         JPanel heading = vertical(); currentLabel.setName("terminal.colorScheme.current"); pendingLabel.setName("terminal.colorScheme.preview");
         currentLabel.setAlignmentX(LEFT_ALIGNMENT);
@@ -73,12 +78,6 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         });
         palette.add(listScroll);
         JPanel footer = vertical(); footer.add(preview);
-        JLabel percentage = new JLabel(opacity.getValue() + "%");
-        opacity.addChangeListener(event -> {
-            percentage.setText(opacity.getValue() + "%");
-            if (!filtering) setScheme(draft.scheme().withOpacity(opacity.getValue() / 100d));
-        });
-        footer.add(row(new JLabel(i18n.get("preferences.terminal.colorScheme.opacity")), opacity, percentage));
         JButton create = button("preferences.terminal.colorScheme.new", () -> editScheme(null, true));
         JButton duplicate = button("preferences.terminal.colorScheme.duplicate", () -> {
             TerminalColorScheme selected = schemes.getSelectedValue();
@@ -101,9 +100,8 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
             if (event.getValueIsAdjusting() || filtering) return;
             TerminalColorScheme selected = schemes.getSelectedValue();
             if (selected == null) return;
-            filtering = true; opacity.setValue((int) Math.round(selected.opacity() * 100)); filtering = false;
             edit.setEnabled(!registry.isBuiltIn(selected.name())); delete.setEnabled(edit.isEnabled());
-            setScheme(selected);
+            setScheme(registry.isBuiltIn(selected.name()) ? selected.withOpacity(draft.scheme().opacity()) : selected);
         });
         body.add(Box.createVerticalStrut(24));
         body.add(section("preferences.terminal.colorsSection", "preferences.terminal.colorsSection.description", palette));
@@ -117,9 +115,6 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         schemeSubscription = themes.onColorSchemeChanged(scheme -> SwingUtilities.invokeLater(() -> {
             if (closed) return;
             if (draft.scheme().equals(scheme)) { updateSchemeStatus(); return; }
-            filtering = true;
-            opacity.setValue((int) Math.round(scheme.opacity() * 100));
-            filtering = false;
             setScheme(scheme); filter();
         }));
     }
@@ -185,8 +180,9 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     }
 
     private void setScheme(TerminalColorScheme scheme) {
+        if (scheme.opacity() < .5) scheme = scheme.withOpacity(.5);
         draft = new Values(draft.font(), scheme, draft.scrollback(), draft.highlights());
-        preview.update(scheme); updateSchemeStatus(); publish();
+        glass.update(scheme); preview.update(scheme); updateSchemeStatus(); publish();
     }
     private void updateSchemeStatus() {
         TerminalColorScheme active = themes.activeColorScheme(); currentLabel.setText(i18n.get("colorScheme.current", active.name()));

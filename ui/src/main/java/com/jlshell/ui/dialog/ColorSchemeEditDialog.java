@@ -22,7 +22,7 @@ public final class ColorSchemeEditDialog {
             fields.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
             JTextField name = new JTextField(initial == null ? "" : base.name(), 22);
             name.setName("colors.name"); name.setEditable(isNew);
-            JSlider opacity = new JSlider(0, 100, (int) Math.round(base.opacity() * 100));
+            JSlider opacity = new JSlider(50, 100, Math.max(50, (int) Math.round(base.opacity() * 100)));
             opacity.setName("colors.opacity");
             List<Color> colors = new ArrayList<>(List.of(base.background(), base.foreground(), base.cursorColor(), base.selectionBackground()));
             colors.addAll(List.of(base.ansiColors()));

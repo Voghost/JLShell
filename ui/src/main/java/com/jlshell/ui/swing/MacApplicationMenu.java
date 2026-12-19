@@ -91,7 +91,7 @@ public final class MacApplicationMenu {
     }
 
     /** Lazy holder: Windows/Linux never load JNA or the Objective-C runtime. */
-    private static final class Cocoa {
+    static final class Cocoa {
         private static final Map<String, ?> OPTIONS = Map.of(Library.OPTION_STRING_ENCODING, "UTF-8");
         private static final ObjectiveC OBJC = Native.load("objc", ObjectiveC.class, OPTIONS);
         private static final Function SEND = NativeLibrary.getInstance("objc", OPTIONS).getFunction("objc_msgSend");
@@ -114,7 +114,7 @@ public final class MacApplicationMenu {
             return send(type, "new");
         }
 
-        private static <T> CompletableFuture<T> submit(Callable<T> action) {
+        static <T> CompletableFuture<T> submit(Callable<T> action) {
             CompletableFuture<T> result = new CompletableFuture<>();
             Runnable task = () -> {
                 try { result.complete(action.call()); }
@@ -131,7 +131,7 @@ public final class MacApplicationMenu {
             return result;
         }
 
-        private static Pointer type(String name) { return OBJC.objc_getClass(name); }
+        static Pointer type(String name) { return OBJC.objc_getClass(name); }
         private static Object[] arguments(Pointer receiver, String selector, Object... arguments) {
             Object[] values = new Object[arguments.length + 2];
             values[0] = receiver;
@@ -139,12 +139,12 @@ public final class MacApplicationMenu {
             System.arraycopy(arguments, 0, values, 2, arguments.length);
             return values;
         }
-        private static Pointer send(Pointer receiver, String selector, Object... arguments) {
+        static Pointer send(Pointer receiver, String selector, Object... arguments) {
             return SEND.invokePointer(arguments(receiver, selector, arguments));
         }
-        private static long number(Pointer receiver, String selector) { return SEND.invokeLong(arguments(receiver, selector)); }
-        private static Pointer string(String text) { return send(type("NSString"), "stringWithUTF8String:", text); }
-        private static String text(Pointer string) {
+        static long number(Pointer receiver, String selector) { return SEND.invokeLong(arguments(receiver, selector)); }
+        static Pointer string(String text) { return send(type("NSString"), "stringWithUTF8String:", text); }
+        static String text(Pointer string) {
             Pointer utf8 = send(string, "UTF8String");
             return utf8 == null ? "" : utf8.getString(0, "UTF-8");
         }

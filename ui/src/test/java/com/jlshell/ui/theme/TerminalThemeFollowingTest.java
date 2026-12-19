@@ -17,6 +17,40 @@ class TerminalThemeFollowingTest {
     @BeforeAll static void toolkit() throws Exception {
     }
 
+    @Test void restoresOpacityBeforeAndAfterResolvingTheScheme() throws Exception {
+        Map<String, String> values = new HashMap<>();
+        var settings = new AppSettingsService() {
+            public Optional<String> get(String key) { return Optional.ofNullable(values.get(key)); }
+            public void set(String key, String value) { values.put(key, value); }
+            public void remove(String key) { values.remove(key); }
+        };
+        var registry = new ColorSchemeRegistry(null, null) {
+            public Optional<TerminalColorScheme> findByName(String name) {
+                return Optional.of(copyScheme(TerminalColorScheme.dark(), name));
+            }
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var service = UiThread.supplyAsync(() -> {
+                var first = new ThemeService(settings, registry, executor);
+                assertEquals(1, first.activeColorScheme().opacity());
+                first.setActiveColorScheme(TerminalColorScheme.dark().withOpacity(.65));
+                first.setTheme(AppTheme.LIGHT);
+                assertEquals(.65, first.activeColorScheme().opacity());
+                first.setTheme(AppTheme.DARK);
+                var restored = new ThemeService(settings, registry, executor);
+                assertEquals(.65, restored.activeColorScheme().opacity());
+                return restored;
+            }).get(10, TimeUnit.SECONDS);
+            executor.submit(() -> {}).get(10, TimeUnit.SECONDS);
+            UiThread.supplyAsync(() -> {
+                assertEquals(.65, service.activeColorScheme().opacity());
+                values.put("terminal.background.opacity", "NaN");
+                assertEquals(1, new ThemeService(settings, registry, executor).activeColorScheme().opacity());
+                return null;
+            }).get(10, TimeUnit.SECONDS);
+        }
+    }
+
     @Test void remembersBothKindsAndIgnoresStaleStartupResult() throws Exception {
         Map<String, String> values = new HashMap<>();
         var settings = new AppSettingsService() {

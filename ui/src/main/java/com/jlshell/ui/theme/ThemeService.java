@@ -32,6 +32,7 @@ public class ThemeService {
     public com.jlshell.terminal.service.TerminalHighlightService terminalHighlights() { return terminalHighlights; }
 
     private final ColorSchemeRegistry registry;
+    private static final String BACKGROUND_OPACITY = "terminal.background.opacity";
     private long schemeRevision;
 
     public ThemeService(AppSettingsService appSettings, ColorSchemeRegistry registry, ExecutorService executor) {
@@ -44,7 +45,9 @@ public class ThemeService {
         accentColor.set(AccentColor.fromId(appSettings.get("ui.accentColor", AccentColor.SKY.id())));
 
         // 占位：立即可用，避免启动时阻塞解析 305 主题 JSON
-        this.activeColorScheme = new MutableValue<>(currentTheme() == AppTheme.LIGHT ? TerminalColorScheme.light() : TerminalColorScheme.dark());
+        double opacity = savedOpacity(appSettings.get(BACKGROUND_OPACITY, "1"));
+        var fallback = currentTheme() == AppTheme.LIGHT ? TerminalColorScheme.light() : TerminalColorScheme.dark();
+        this.activeColorScheme = new MutableValue<>(fallback.withOpacity(opacity));
 
         // 异步解析保存的方案名；失败则保持 dark()。
         // 启动时还没有 terminal，set 触发的 listener 体里 workspaceTabs 是空的，安全。
@@ -52,9 +55,8 @@ public class ThemeService {
                 appSettings.get("terminal.colorScheme.active", currentTheme() == AppTheme.LIGHT ? "light" : "dark")));
         CompletableFuture.supplyAsync(() -> registry.findByName(savedScheme).orElse(null), executor)
                 .thenAcceptAsync(scheme -> {
-                    if (schemeRevision == 0 && scheme != null && scheme.isLight() == (currentTheme() == AppTheme.LIGHT)
-                            && !scheme.equals(activeColorScheme.get())) {
-                        activeColorScheme.set(scheme);
+                    if (schemeRevision == 0 && scheme != null && scheme.isLight() == (currentTheme() == AppTheme.LIGHT)) {
+                        activeColorScheme.set(scheme.withOpacity(opacity));
                     }
                 }, UiThread::run).exceptionally(error -> {
                     org.slf4j.LoggerFactory.getLogger(ThemeService.class).warn("Cannot restore terminal color scheme", error);
@@ -90,7 +92,7 @@ public class ThemeService {
             TerminalColorScheme fallback = light ? TerminalColorScheme.light() : TerminalColorScheme.dark();
             String remembered = appSettings.get("terminal.colorScheme." + theme.name(), fallback.name());
             TerminalColorScheme next = registry.findByName(remembered).filter(s -> s.isLight() == light).orElse(fallback);
-            setActiveColorScheme(next);
+            setActiveColorScheme(next.withOpacity(previous.opacity()));
         }
         currentTheme.set(theme);
         appSettings.set("ui.theme", theme.name());
@@ -121,9 +123,17 @@ public class ThemeService {
         return activeColorScheme.get();
     }
 
+    private static double savedOpacity(String raw) {
+        try {
+            double value = Double.parseDouble(raw);
+            return value >= .5 && value <= 1 ? value : 1;
+        } catch (NumberFormatException invalid) { return 1; }
+    }
+
     public void setActiveColorScheme(TerminalColorScheme scheme) {
         schemeRevision++;
         activeColorScheme.set(scheme);
+        appSettings.set(BACKGROUND_OPACITY, Double.toString(scheme.opacity()));
         appSettings.set("terminal.colorScheme.active", scheme.name());
         appSettings.set("terminal.colorScheme." + (scheme.isLight() ? "LIGHT" : "DARK"), scheme.name());
     }
