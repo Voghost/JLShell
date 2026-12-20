@@ -42,7 +42,9 @@ public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
         window = new JWindow(owner); window.setType(Window.Type.POPUP); window.setName("idea.componentPopupWindow");
         boolean alpha = IdeaPopupWindow.configure(window, false);
         super.setVisible(true);
-        window.setContentPane(new IdeaPopupSurface(this, alpha)); window.pack();
+        var surface = new IdeaPopupSurface(this, alpha);
+        window.setContentPane(surface);
+        window.pack();
         IdeaPopupWindow.decorate(window, false);
         Point position = new Point(x, y); SwingUtilities.convertPointToScreen(position, anchor);
         GraphicsConfiguration config = anchor.getGraphicsConfiguration(); Rectangle screen = new Rectangle(config.getBounds());
@@ -52,6 +54,7 @@ public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
         int width = window.getWidth() - margin * 2, height = window.getHeight() - margin * 2;
         window.setLocation(Math.max(screen.x, Math.min(position.x, screen.x + screen.width - width)) - margin,
                 Math.max(screen.y, Math.min(position.y, screen.y + screen.height - height)) - margin);
+        surface.prepareMenu(anchor, new Rectangle(window.getX() + margin, window.getY() + margin, width, height));
         Toolkit.getDefaultToolkit().addAWTEventListener(outside, AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(escape);
         if (owner != null) owner.addComponentListener(ownerChanges);
@@ -65,6 +68,7 @@ public final class IdeaComponentPopup extends JPanel implements AutoCloseable {
             Component source = mouse.getComponent();
             if (source != window && !SwingUtilities.isDescendingFrom(source, window)) close();
         } else if (event instanceof WindowEvent change) {
+            if (change.getWindow() != owner && change.getWindow() != window) return;
             if (change.getID() == WindowEvent.WINDOW_CLOSING && change.getWindow() == owner) close();
             else if (change.getID() == WindowEvent.WINDOW_DEACTIVATED || change.getID() == WindowEvent.WINDOW_LOST_FOCUS) {
                 // macOS may omit oppositeWindow while focus moves from the owner into its popup.

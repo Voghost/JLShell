@@ -51,14 +51,14 @@ public final class SwingAboutPage {
             JPanel page=new JPanel(new GridBagLayout());page.setName("about.page");page.setOpaque(false);page.setBorder(BorderFactory.createEmptyBorder(12,24,12,24));
             JPanel content=new JPanel(new GridBagLayout());content.setOpaque(false);
             GridBagConstraints row=new GridBagConstraints();row.gridx=0;row.gridy=0;row.weightx=1;row.fill=GridBagConstraints.HORIZONTAL;row.anchor=GridBagConstraints.NORTHWEST;
-            Surface hero=new Surface(true);hero.setLayout(new BorderLayout(20,0));hero.setBorder(BorderFactory.createEmptyBorder(16,20,16,20));
+            Surface hero=new Surface(true);hero.setLayout(new BorderLayout(20,0));hero.setBorder(BorderFactory.createEmptyBorder(12,20,12,20));
             JLabel mark=new JLabel(new SwingBrandIcon(72));hero.add(mark,BorderLayout.WEST);
             JPanel identity=vertical(6);identity.add(heading("JLShell",32));identity.add(secondary(description,14));
             JPanel versionRow=new JPanel(new FlowLayout(FlowLayout.LEFT,0,0));versionRow.setOpaque(false);versionRow.add(secondary(version,12));
             if(updates!=null){versionRow.add(Box.createHorizontalStrut(16));JButton update=(JButton)updates.get();update.removeAll();update.setLayout(null);update.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.REFRESH));update.setContentAreaFilled(false);update.setBorderPainted(false);versionRow.add(update);}
             identity.add(versionRow);hero.add(identity,BorderLayout.CENTER);
             row.weighty=.25;row.fill=GridBagConstraints.BOTH;
-            content.add(hero,row);row.gridy++;row.weighty=0;row.fill=GridBagConstraints.HORIZONTAL;row.insets=new Insets(12,0,8,0);content.add(heading(resources,15),row);
+            content.add(hero,row);row.gridy++;row.weighty=0;row.fill=GridBagConstraints.HORIZONTAL;row.insets=new Insets(8,0,6,0);content.add(heading(resources,15),row);
             JPanel resourceGrid=new JPanel(new GridLayout(0,2,8,8));resourceGrid.setName("about.resources");resourceGrid.setOpaque(false);
             AboutLinkIcon.Kind[] icons={AboutLinkIcon.Kind.WEBSITE,AboutLinkIcon.Kind.GITHUB,AboutLinkIcon.Kind.DOWNLOAD,AboutLinkIcon.Kind.ISSUES};
             for(int i=0;i<links.size();i++) {
@@ -73,7 +73,7 @@ public final class SwingAboutPage {
                 forward(text,button);resourceGrid.add(button);
             }
             row.gridy++;row.insets=new Insets(0,0,0,0);row.weighty=.5;row.fill=GridBagConstraints.BOTH;content.add(resourceGrid,row);
-            row.gridy++;row.weighty=0;row.fill=GridBagConstraints.HORIZONTAL;row.insets=new Insets(12,0,8,0);
+            row.gridy++;row.weighty=0;row.fill=GridBagConstraints.HORIZONTAL;row.insets=new Insets(8,0,6,0);
             JPanel runtimeHeader=new JPanel(new BorderLayout());runtimeHeader.setOpaque(false);runtimeHeader.add(heading(runtime,15),BorderLayout.WEST);
             if(copy!=null)runtimeHeader.add(copy.get(),BorderLayout.EAST);content.add(runtimeHeader,row);
             Surface details=new Surface(false);details.setName("about.details");details.setLayout(new GridBagLayout());details.setBorder(BorderFactory.createEmptyBorder(10,16,10,16));
@@ -89,6 +89,7 @@ public final class SwingAboutPage {
             page.addComponentListener(new java.awt.event.ComponentAdapter(){public void componentResized(java.awt.event.ComponentEvent event){
                 ((GridLayout)resourceGrid.getLayout()).setColumns(page.getWidth()<480?1:2);resourceGrid.revalidate();
             }});
+            SettingsStyle.controls(page);
             JScrollPane scroll=new JScrollPane(new Tracking(page));scroll.setBorder(BorderFactory.createEmptyBorder());scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);scroll.getVerticalScrollBar().setUnitIncrement(18);return scroll;
     }
     private static JPanel vertical(int gap){
@@ -113,6 +114,10 @@ public final class SwingAboutPage {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
             Color base=UIManager.getColor("Panel.background"),accent=UIManager.getColor("Component.focusColor");
             Color tint=new Color((base.getRed()*9+accent.getRed())/10,(base.getGreen()*9+accent.getGreen())/10,(base.getBlue()*9+accent.getBlue())/10);
+            if (WorkbenchGlass.transparency(this) > 0) {
+                base = WorkbenchGlass.tint(base, 76);
+                tint = WorkbenchGlass.tint(tint, 42);
+            }
             g.setPaint(hero?new GradientPaint(0,0,tint,getWidth(),getHeight(),base):base);
             var shape=new RoundRectangle2D.Double(.5,.5,getWidth()-1,getHeight()-1,18,18);g.fill(shape);g.setColor(SwingTheme.color("border"));g.draw(shape);
         }finally{g.dispose();}super.paintComponent(graphics);}

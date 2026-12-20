@@ -41,20 +41,30 @@ public interface ConnectionDao {
     Optional<ConnectionEntity> findByHostPortUsername(@Bind("host") String host, @Bind("port") int port, @Bind("username") String username);
 
     @SqlUpdate("INSERT INTO connections (id, display_name, host, port, username, authentication_type, " +
-            "host_key_verification_mode, description, default_remote_path, favorite, connection_type, " +
+            "host_key_verification_mode, description, tags, icon_key, default_remote_path, favorite, connection_type, " +
             "project_id, folder_id, credential_id, vault_entry_id, created_at, updated_at) " +
             "VALUES (:id, :displayName, :host, :port, :username, :authenticationType, " +
-            ":hostKeyVerificationMode, :description, :defaultRemotePath, :favorite, :connectionType, " +
+            ":hostKeyVerificationMode, :description, :tags, :iconKey, :defaultRemotePath, :favorite, :connectionType, " +
             ":projectId, :folderId, :credentialId, :vaultEntryId, :createdAt, :updatedAt)")
     void insert(@BindBean ConnectionEntity entity);
 
     @SqlUpdate("UPDATE connections SET display_name=:displayName, host=:host, port=:port, " +
             "username=:username, authentication_type=:authenticationType, " +
-            "host_key_verification_mode=:hostKeyVerificationMode, description=:description, " +
+            "host_key_verification_mode=:hostKeyVerificationMode, description=:description, tags=:tags, icon_key=:iconKey, " +
             "default_remote_path=:defaultRemotePath, favorite=:favorite, connection_type=:connectionType, " +
             "project_id=:projectId, folder_id=:folderId, credential_id=:credentialId, " +
             "vault_entry_id=:vaultEntryId, updated_at=:updatedAt WHERE id=:id")
     void update(@BindBean ConnectionEntity entity);
+
+    @SqlUpdate("""
+            UPDATE connections SET display_name=:newName, updated_at=:updatedAt
+            WHERE id=:id AND connection_type='SSH' AND display_name=:oldName
+              AND host=:host AND port=:port AND username=:username
+            """)
+    int renameSshConnection(@Bind("id") String id, @Bind("oldName") String oldName,
+                            @Bind("newName") String newName, @Bind("host") String host,
+                            @Bind("port") int port, @Bind("username") String username,
+                            @Bind("updatedAt") java.time.Instant updatedAt);
 
     @SqlUpdate("UPDATE connections SET favorite=:favorite, updated_at=:updatedAt WHERE id=:id")
     int updateFavorite(@Bind("id") String id, @Bind("favorite") boolean favorite,

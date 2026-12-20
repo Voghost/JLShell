@@ -93,7 +93,7 @@ SSH Bash/Zsh 初始化会增加 OSC 133 命令标记，保留原有提示符钩�
 | `terminal.key` | `sessionId`、`key`，例如 `ENTER`、`INTERRUPT` |
 | `terminal.batch` | `sessionId`、`commands`、可选 `intervalMs` |
 | `file.list`、`file.stat` | `sessionId`、`path` |
-| `file.readRange` | `sessionId`、`path`、可选 `offset`、`length`，返回 Base64 |
+| `file.readRange` | `sessionId`、`path`，可选非负整数字节偏移 `offset`（默认 0）和长度 `length`（默认 65536，最大 4194304），返回 Base64，读到文件末尾时可能不足请求长度 |
 | `file.rename` | `sessionId`、`source`、`target` |
 | `file.mkdir` | `sessionId`、`path`、可选 `recursive` |
 | `file.navigate` | `sessionId`、`remote`、`directory`、可选 `selectedPaths` |

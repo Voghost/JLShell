@@ -1,5 +1,6 @@
 package com.jlshell.ui.dialog;
 
+import com.formdev.flatlaf.util.ColorFunctions;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -16,6 +17,7 @@ import com.jlshell.plugin.api.project.ProjectManagementContext;
 import com.jlshell.program.plugin.loader.ProjectIntegrationRegistry;
 import com.jlshell.ui.model.ConnectionFormData;
 import com.jlshell.ui.model.ConnectionProfile;
+import com.jlshell.ui.model.ConnectionTags;
 import com.jlshell.ui.model.FolderProfile;
 import com.jlshell.ui.model.ProjectProfile;
 import com.jlshell.ui.model.VaultEntryFormData;
@@ -32,7 +34,12 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import com.jlshell.core.support.MutableValue;
+import com.jlshell.ui.swing.ProjectAvatar;
 import com.jlshell.ui.swing.SwingFormDialog;
+import com.jlshell.ui.swing.SwingMessages;
+import com.jlshell.ui.swing.SwingTheme;
+import com.jlshell.ui.swing.WorkbenchIcon;
+import com.jlshell.ui.swing.idea.SelectablePanel;
 import com.jlshell.ui.swing.SwingSettingsFileChooser;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -80,22 +87,24 @@ public class ProjectManagerDialog {
     public static CompletableFuture<Void> show(Object owner, ConnectionProfileService service,
             I18nService i18n, ThemeService themes, VaultService vault, String activeProjectId, Consumer<String> switchProject) {
         return SwingFormDialog.showMessageAsync(i18n.get("project.manage.title"), "jlshell.projects", i18n, themes,
-                () -> new ProjectEditor(service, vault, i18n, activeProjectId, switchProject), 840, 500);
+                () -> new ProjectEditor(service, vault, i18n, activeProjectId, switchProject), 840, 470);
     }
 
-    private static final class ProjectEditor extends JPanel implements AutoCloseable {
+    private static final class ProjectEditor extends JPanel implements AutoCloseable, SwingFormDialog.InlineClose {
         private final ConnectionProfileService service;
         private final VaultService vault;
         private final I18nService i18n;
         private final String activeProject;
         private final Consumer<String> switchProject;
         private final DefaultListModel<ProjectProfile> model = new DefaultListModel<>();
-        private final JList<ProjectProfile> list = new JList<>(model);
+        private final JList<ProjectProfile> list = new JList<>(model) {
+            @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        };
         private final JTextField search = new JTextField(), name = new JTextField();
         private final JTextArea description = new JTextArea(4, 30);
         private final JPanel contributions = new JPanel();
-        private final JLabel status = new JLabel(" ");
-        private final JButton save, delete, switchButton, export;
+        private final JLabel heading = new JLabel(), status = new JLabel(" ");
+        private final JButton save, delete, switchButton, export, close;
         private final List<ContributionState> states = new ArrayList<>();
         private final List<JComponent> contributionViews = new ArrayList<>();
         private List<ProjectProfile> projects = List.of();
@@ -105,23 +114,39 @@ public class ProjectManagerDialog {
         ProjectEditor(ConnectionProfileService service, VaultService vault, I18nService i18n, String activeProject, Consumer<String> switchProject) {
             super(new BorderLayout(16, 12));
             this.service = service; this.vault = vault; this.i18n = i18n; this.activeProject = activeProject; this.switchProject = switchProject;
-            setName("dialog.content"); setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-            list.setName("projects.list"); list.setFixedCellHeight(66); list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-            list.setCellRenderer((items, project, index, selected, focused) -> {
-                var row = new JPanel(new GridLayout(2, 1, 0, 6));
-                row.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-                row.setBackground(selected ? items.getSelectionBackground() : items.getBackground());
-                var title = new JLabel(project.name() + (Objects.equals(project.id(), activeProject) ? " · " + i18n.get("project.status.active") : ""));
-                var detail = new JLabel(project.description());
-                for (var label : List.of(title, detail)) label.setForeground(selected ? items.getSelectionForeground() : items.getForeground());
-                row.add(title); row.add(detail); return row;
-            });
+            setName("dialog.content");
+            setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 20));
+            list.setName("projects.list");
+            list.setBackground(getBackground());
+            list.setFixedCellHeight(Math.max(56, list.getFontMetrics(list.getFont()).getHeight() * 2 + 16));
+            list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            list.setCellRenderer((items, project, index, selected, focused) -> projectRow(project, selected));
+            search.setName("projects.search");
+            search.putClientProperty("jlshell.settingsControl", true);
+            name.putClientProperty("jlshell.settingsControl", true);
             search.putClientProperty("JTextField.placeholderText", i18n.get("project.search.prompt"));
-            var left = new JPanel(new BorderLayout(0, 8)); left.add(search, BorderLayout.NORTH);
-            left.add(new JScrollPane(list)); left.setPreferredSize(new Dimension(260, 0)); add(left, BorderLayout.WEST);
-            var form = new JPanel(); form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+            search.putClientProperty("JTextField.leadingIcon", new WorkbenchIcon(WorkbenchIcon.Kind.SEARCH));
+            search.putClientProperty("JTextField.showClearButton", true);
+            var projectList = new JScrollPane(list, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            projectList.setBorder(BorderFactory.createEmptyBorder());
+            projectList.getViewport().setBackground(list.getBackground());
+            var left = new JPanel(new BorderLayout(0, 10));
+            left.add(search, BorderLayout.NORTH);
+            left.add(projectList);
+            left.setPreferredSize(new Dimension(284, 0));
+            left.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 0, 1, SwingTheme.color("border")),
+                    BorderFactory.createEmptyBorder(0, 0, 0, 16)));
+            add(left, BorderLayout.WEST);
+            var form = new JPanel() {
+                @Override public Dimension getPreferredSize() {
+                    return new Dimension(0, super.getPreferredSize().height);
+                }
+            };
+            form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
             name.setName("projects.name"); description.setName("projects.description"); description.setLineWrap(true); description.setWrapStyleWord(true);
             var nameLabel = new JLabel(i18n.get("project.field.name"));
+            nameLabel.setLabelFor(name);
             nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
             name.setAlignmentX(Component.LEFT_ALIGNMENT);
             name.setMaximumSize(new Dimension(Integer.MAX_VALUE, name.getPreferredSize().height));
@@ -130,6 +155,7 @@ public class ProjectManagerDialog {
             form.add(name);
             form.add(Box.createVerticalStrut(14));
             var descriptionLabel = new JLabel(i18n.get("project.field.description"));
+            descriptionLabel.setLabelFor(description);
             descriptionLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
             form.add(descriptionLabel);
             form.add(Box.createVerticalStrut(6));
@@ -143,18 +169,52 @@ public class ProjectManagerDialog {
             form.add(Box.createVerticalStrut(14));
             form.add(contributions);
             form.add(Box.createVerticalGlue());
-            var right = new JPanel(new BorderLayout(0, 12)); right.add(form);
-            var actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            var body = new JScrollPane(form, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            body.setBorder(BorderFactory.createEmptyBorder());
+            body.getViewport().setBackground(form.getBackground());
+            body.getVerticalScrollBar().setUnitIncrement(16);
+            var right = new JPanel(new BorderLayout(0, 12));
+            right.add(body);
+
             var create = button("project.action.new", this::newProject);
             save = button("project.action.save", this::save);
             delete = button("project.action.delete", this::delete);
             var importButton = button("project.action.importConfig", this::importConfig);
             export = button("project.action.exportConfig", this::exportConfig);
             switchButton = button("project.action.switchTo", this::switchTo);
+            close = new JButton(i18n.get("dialog.close"));
             create.setName("projects.new"); save.setName("projects.save"); delete.setName("projects.delete");
-            for (var button : List.of(create, save, delete, importButton, export, switchButton)) actions.add(button);
-            var footer = new JPanel(new BorderLayout(0, 8)); footer.add(actions); footer.add(status, BorderLayout.SOUTH);
-            right.add(footer, BorderLayout.SOUTH); add(right);
+            create.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.ADD));
+            delete.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.DELETE));
+            save.putClientProperty("JLShell.primaryAction", true);
+            for (var button : List.of(create, importButton, export, delete, switchButton, save, close)) {
+                button.putClientProperty("jlshell.settingsControl", true);
+            }
+            var listActions = new JPanel(new BorderLayout(8, 0));
+            listActions.add(create, BorderLayout.WEST);
+            listActions.add(importButton);
+            left.add(listActions, BorderLayout.SOUTH);
+
+            heading.putClientProperty("html.disable", true);
+            heading.setFont(heading.getFont().deriveFont(Font.BOLD, heading.getFont().getSize2D() + 3));
+            heading.setIconTextGap(10);
+            var header = new JPanel(new BorderLayout(12, 0));
+            header.add(heading);
+            header.add(export, BorderLayout.EAST);
+            right.add(header, BorderLayout.NORTH);
+            var actions = Box.createHorizontalBox();
+            actions.add(delete);
+            actions.add(Box.createHorizontalGlue());
+            actions.add(close);
+            actions.add(Box.createHorizontalStrut(8));
+            actions.add(switchButton);
+            actions.add(Box.createHorizontalStrut(8));
+            actions.add(save);
+            var footer = new JPanel(new BorderLayout(0, 8));
+            footer.add(status, BorderLayout.NORTH);
+            footer.add(actions);
+            right.add(footer, BorderLayout.SOUTH);
+            add(right);
             list.addListSelectionListener(event -> {
                 if (!event.getValueIsAdjusting() && !updating) selectCurrent();
             });
@@ -170,6 +230,44 @@ public class ProjectManagerDialog {
                 public void changedUpdate(DocumentEvent event) { filter(); }
             });
             rebuildContributions(); updateEnabled(); reload(activeProject);
+        }
+        @Override public JButton closeButton() { return close; }
+
+        private Component projectRow(ProjectProfile project, boolean selected) {
+            var row = new JPanel(new BorderLayout(10, 0));
+            row.setOpaque(false);
+            row.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+            row.add(new JLabel(new ProjectAvatar(project.name(), project.id(), 28)), BorderLayout.WEST);
+            var lines = new JPanel(new GridLayout(0, 1, 0, 2));
+            lines.setOpaque(false);
+            var title = new JLabel();
+            title.putClientProperty("html.disable", true);
+            title.setText(project.name());
+            title.setFont(list.getFont().deriveFont(Font.BOLD));
+            lines.add(title);
+            if (project.description() != null && !project.description().isBlank()) {
+                var detail = new JLabel();
+                detail.putClientProperty("html.disable", true);
+                detail.setText(project.description().strip().replace('\n', ' '));
+                detail.setFont(list.getFont().deriveFont(Math.max(11f, list.getFont().getSize2D() - 1)));
+                detail.setForeground(selected ? list.getForeground() : SwingTheme.color("secondary"));
+                lines.add(detail);
+            }
+            row.add(lines);
+            if (Objects.equals(project.id(), activeProject)) {
+                var active = new JLabel(i18n.get("project.status.active"), new WorkbenchIcon(WorkbenchIcon.Kind.CHECK), SwingConstants.TRAILING);
+                active.setFont(active.getFont().deriveFont(12f));
+                row.add(active, BorderLayout.EAST);
+            }
+            var cell = SelectablePanel.wrap(row, list.getBackground());
+            cell.selectionArc = 10;
+            cell.selectionInsets = new Insets(2, 0, 2, 0);
+            if (selected) {
+                Color accent = Objects.requireNonNullElse(UIManager.getColor("Component.focusColor"), list.getSelectionBackground());
+                cell.selectionColor = ColorFunctions.mix(accent, list.getBackground(), .24f);
+            }
+            cell.getAccessibleContext().setAccessibleName(project.name());
+            return cell;
         }
         private void newProject() {
             if (busy) return;
@@ -237,6 +335,8 @@ public class ProjectManagerDialog {
         }
         private void updateEnabled() {
             ProjectProfile selected = list.getSelectedValue();
+            heading.setText(selected == null ? i18n.get("project.action.new") : selected.name());
+            heading.setIcon(selected == null ? new WorkbenchIcon(WorkbenchIcon.Kind.ADD) : new ProjectAvatar(selected.name(), selected.id(), 30));
             boolean editable = !busy && !isDefaultProject(selected);
             name.setEnabled(editable); description.setEnabled(editable); save.setEnabled(editable);
             delete.setEnabled(!busy && selected != null && !isDefaultProject(selected));
@@ -264,21 +364,20 @@ public class ProjectManagerDialog {
         private void delete() {
             ProjectProfile selected = list.getSelectedValue();
             if (busy || selected == null || isDefaultProject(selected)) return;
-            confirm(i18n.get("project.action.deleteConfirm", selected.name()), () -> run(() -> { service.deleteProject(selected.id()); return true; }, ignored -> {
+            confirm(i18n.get("project.action.deleteConfirm", selected.name()), delete.getText(), () -> run(() -> { service.deleteProject(selected.id()); return true; }, ignored -> {
                 list.clearSelection(); name.setText(""); description.setText(""); rebuildContributions(); reload(activeProject);
             }));
         }
         private void switchTo() {
             ProjectProfile selected = list.getSelectedValue();
             if (busy || selected == null || Objects.equals(selected.id(), activeProject)) return;
-            confirm(i18n.get("project.switch.detail", selected.name()), () -> {
+            confirm(i18n.get("project.switch.detail", selected.name()), switchButton.getText(), () -> {
                 var window = SwingUtilities.getWindowAncestor(this); if (window != null) window.dispose();
                 if (switchProject != null) switchProject.accept(selected.id());
             });
         }
-        private void confirm(String message, Runnable accepted) {
-            SwingFormDialog.showAsync(i18n.get("project.manage.title"), "jlshell.projects.confirm", i18n,
-                    () -> new SwingFormDialog.Form<>(new JLabel(message), () -> Boolean.TRUE), 520, 220)
+        private void confirm(String message, String action, Runnable accepted) {
+            SwingMessages.confirmNamed(i18n.get("project.manage.title"), "jlshell.projects.confirm", message, action, i18n)
                     .thenAccept(value -> { if (!closed && Boolean.TRUE.equals(value)) accepted.run(); });
         }
         private void importConfig() {
@@ -310,8 +409,9 @@ public class ProjectManagerDialog {
                             if (!closed) updateEnabled();
                             if (error == null) showCode(i18n, code);
                             else if (!closed) fail(error);
-                            else SwingFormDialog.showMessageAsync(i18n.get("project.export.title"), "jlshell.projects.exportError", i18n,
-                                    () -> new JLabel(Objects.toString(error.getCause() == null ? error.getMessage() : error.getCause().getMessage())), 560, 220);
+                            else SwingMessages.notice(i18n.get("project.export.title"), "jlshell.projects.exportError",
+                                    i18n.get("project.export.failed", error.getCause() == null ? error.getMessage() : error.getCause().getMessage()),
+                                    SwingMessages.Type.ERROR, i18n);
                         }));
                     });
         }
@@ -412,6 +512,10 @@ public class ProjectManagerDialog {
             connectionJson.addProperty("authenticationType", enumName(connection.authenticationType()));
             connectionJson.addProperty("hostKeyVerificationMode", enumName(connection.hostKeyVerificationMode()));
             connectionJson.addProperty("description", connection.description());
+            JsonArray tags = new JsonArray();
+            connection.tags().forEach(tags::add);
+            connectionJson.add("tags", tags);
+            connectionJson.addProperty("iconKey", connection.iconKey());
             connectionJson.addProperty("defaultRemotePath", connection.defaultRemotePath());
             connectionJson.addProperty("favorite", connection.favorite());
             connectionJson.addProperty("connectionType", enumName(connection.connectionType()));
@@ -561,7 +665,9 @@ public class ProjectManagerDialog {
                     type,
                     folderId,
                     oldVaultEntryId == null ? null : vaultIdMap.get(oldVaultEntryId),
-                    null
+                    null,
+                    ConnectionTags.fromJson(c.get("tags")),
+                    stringOrNull(c, "iconKey")
             );
             service.saveImported(form);
             existingKeys.add(connectionIdentity(type, displayName, host, port, username, folderId));

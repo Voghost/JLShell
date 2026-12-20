@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.ui.model.ServerMonitorSnapshot;
+import com.jlshell.terminal.support.RefreshableTerminalPanel;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.theme.AppTheme;
 import org.junit.jupiter.api.Test;
@@ -16,10 +17,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class SwingServerMonitorTest {
     private static ServerMonitorSnapshot sample(long tick, String failure) {
         return new ServerMonitorSnapshot(tick, "srv-production", "Debian GNU/Linux 13", "Linux 6.12", "192.0.2.19", "eth0", "17:06:42 CST",
-                new ServerMonitorSnapshot.Resource("32%", "8 cores · Load 1.84", 20 + tick % 30, 32),
-                new ServerMonitorSnapshot.Resource("24%", "3.1 GB / 12.6 GB", 24 + tick % 5, 24),
-                new ServerMonitorSnapshot.Resource("↓ 1.3 MB/s", "↑ 421 KB/s", 40000 + (tick % 6) * 3000, -1),
-                new ServerMonitorSnapshot.Resource("23%", "24 GB / 113 GB", 23, 23), failure);
+                new ServerMonitorSnapshot.Resource("32%", "8 cores · Load 1.84", 20 + tick % 30, 32, "Linux 6.12"),
+                new ServerMonitorSnapshot.Resource("24%", "3.1 GB / 12.6 GB", 24 + tick % 5, 24, "剩余 9.5 GB"),
+                new ServerMonitorSnapshot.Resource("↓ 1.3 MB/s", "↑ 421 KB/s", 40000 + (tick % 6) * 3000, -1, "eth0 · 192.0.2.19"),
+                new ServerMonitorSnapshot.Resource("23%", "24 GB / 113 GB", 23, 23, "剩余 89 GB"), failure);
     }
     private static Component named(Component root, String name) {
         if (name.equals(root.getName())) return root;
@@ -107,6 +108,65 @@ class SwingServerMonitorTest {
         assertEquals("/Volumes/Work Files", mounts.mounts().getLast().path());
         assertEquals(1024L * 1024 * 1024, mounts.mounts().getLast().total());
     }
+    @Test void glassMetricsLeaveTheDockVisibleThroughTheGridAndTiles() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            try (var monitor = new SwingServerMonitor(new I18nService(Locale.SIMPLIFIED_CHINESE),
+                    ignored -> CompletableFuture.completedFuture(""))) {
+                var root = new JRootPane();
+                root.setContentPane(monitor);
+                WorkbenchGlass.setTransparency(root, 24);
+                root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, true);
+                monitor.accept(sample(1, null));
+                monitor.setSize(1150, 80);
+                layout(monitor);
+                Component cpu = named(monitor, "monitor.cpu");
+                Point corner = SwingUtilities.convertPoint(cpu, 0, 0, monitor);
+                var image = new BufferedImage(1150, 80, BufferedImage.TYPE_INT_ARGB_PRE);
+                var graphics = image.createGraphics();
+                try {
+                    monitor.paint(graphics);
+                    assertEquals(0, image.getRGB(corner.x + cpu.getWidth() + 3, corner.y + cpu.getHeight() / 2) >>> 24);
+                    int tile = image.getRGB(corner.x + 12, corner.y + 3) >>> 24;
+                    assertTrue(tile > 0 && tile < 255);
+                    root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, false);
+                    monitor.paint(graphics);
+                    assertEquals(255, image.getRGB(corner.x + 12, corner.y + 3) >>> 24);
+                } finally { graphics.dispose(); }
+            }
+        });
+    }
+
+    @Test void onlyExpandedVisibleMonitorRequestsProcessesAndAvoidsOverlap() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            var requests = new java.util.ArrayList<String>();
+            var pending = new CompletableFuture<String>();
+            try (var view = new SwingServerMonitor(new I18nService(Locale.ENGLISH), type -> {
+                requests.add(type);
+                return pending;
+            })) {
+                var root = new JPanel();
+                root.add(view);
+                root.addNotify();
+                try {
+                    view.setSize(1100, 72);
+                    layout(view);
+                    view.accept(sample(1, null));
+                    assertTrue(requests.isEmpty());
+                    view.setSize(1100, 360);
+                    layout(view);
+                    view.accept(sample(2, null));
+                    view.accept(sample(3, null));
+                    assertEquals(java.util.List.of("topCpu"), requests);
+                    view.setSize(1100, 72);
+                    layout(view);
+                    pending.complete("");
+                } finally { root.removeNotify(); }
+            }
+        });
+    }
+
     @Test void nativeLayoutUpdatesWithoutGrowingAndAdaptsToWidthAndTheme() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             SwingServerMonitor view = null;
@@ -114,7 +174,52 @@ class SwingServerMonitorTest {
                 SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
                 view = new SwingServerMonitor(new I18nService(Locale.SIMPLIFIED_CHINESE), type -> CompletableFuture.completedFuture("fixture"));
                 for (int i = 1; i <= 70; i++) view.accept(sample(i, null));
+                view.setSize(1150, 345); layout(view);
+                var ranking = (MonitorProcesses) named(view, "monitor.ranking");
+                ranking.updateRows("""
+                        load 1.84 1.27 0.89
+                        swap 524288 4194304
+                        counts 213 3 144 1 0
+                        1203 service 48.1 7.8 1034240 Sl 03:20:11 java
+                        351 postgres 21.4 4.3 573440 S 2-12:30:10 postgres worker
+                        982 www-data 10.8 0.4 51200 S 05:14 nginx
+                        466 redis 4.2 0.9 118784 Ssl 1-20:02:13 redis-server
+                        443 root 1.0 0.1 12288 Ss 04:22 sshd
+                        """);
+                screenshot(view, "server-monitor-expanded", 1150, 345);
+                assertTrue(ranking.isVisible());
+                var table = (JTable) named(view, "monitor.ranking.rows");
+                assertEquals(5, table.getRowCount());
+                assertEquals("postgres worker", table.getValueAt(1, 0));
+                assertTrue(named(view, "monitor.cpu.trend").getHeight() > 60);
+                ranking.updateRows("""
+                        load 1.84 1.27 0.89
+                        swap 524288 4194304
+                        counts 213 3 144 1 0
+                        120312 service 48.1 7.8 1034240 Sl 03:20:11 java
+                        351 postgres 21.4 4.3 573440 S 2-12:30:10 postgres worker
+                        982 www-data 10.8 0.4 51200 S 05:14 nginx
+                        466 redis 4.2 0.9 118784 Ssl 1-20:02:13 redis-server
+                        443 root 1.0 0.1 12288 Ss 04:22 sshd
+                        564 root 0.9 0.3 42000 S 00:34 dockerd
+                        871 root 0.7 0.2 20800 S 01:21 containerd
+                        200 root 0.5 0.1 12980 S 02:01 systemd
+                        105 root 0.2 0.1 10240 S 00:28 cron
+                        401 root 0.1 0.1 8534 S 04:12 rsyslogd
+                        """);
+                screenshot(view, "server-monitor-side", 344, 657);
+                assertEquals(4, table.getColumnCount());
+                assertEquals("1010.0 MB", table.getValueAt(0, 3));
+                assertTrue(named(view, "monitor.disk.trend").getHeight() >= 24);
+                assertEquals(10, table.getRowCount());
+                assertTrue(table.getHeight() > table.getParent().getHeight());
+                assertTrue(table.getColumnModel().getTotalColumnWidth() <= table.getParent().getWidth());
+                assertTrue(table.getToolTipText(new java.awt.event.MouseEvent(table,
+                        java.awt.event.MouseEvent.MOUSE_MOVED, 0, 0, 5, 5, 0, false)).contains("03:20:11"));
+                view.setSize(1150, 345); layout(view);
+                assertEquals(8, table.getColumnCount());
                 screenshot(view, "server-monitor-dark", 1150, 205);
+                assertNull(ranking.getParent());
                 assertEquals(named(view, "monitor.cpu").getY(), named(view, "monitor.disk").getY());
                 assertTrue(named(view, "monitor.cpu").getHeight() >= 110);
                 screenshot(view, "server-monitor-narrow-dark", 600, 330);
@@ -141,7 +246,8 @@ class SwingServerMonitorTest {
                 assertEquals("17:06:42 CST", ((JLabel) named(view, "monitor.state")).getText());
                 screenshot(view, "server-monitor-default-dark", 1150, 138);
                 assertEquals(true, ((JComponent) named(view, "monitor.cpu")).getClientProperty("monitor.chartsVisible"));
-                screenshot(view, "server-monitor-compact-dark", 1150, 80);
+                screenshot(view, "server-monitor-compact-dark", 1150, 104);
+                assertTrue(named(view, "monitor.cpu.trend").getHeight() >= 20);
                 SwingTheme.install(AppTheme.LIGHT, "#3574f0", "SansSerif", 13); SwingTheme.update(view);
                 screenshot(view, "server-monitor-light", 1150, 205);
                 assertEquals(UIManager.getColor("Panel.background"), view.getBackground());

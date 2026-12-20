@@ -23,7 +23,10 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
     private final JPanel summary = new JPanel(new BorderLayout(8, 0));
     private final MonitorDetailView detailView;
     private final IdeaComponentPopup details;
+    private final MonitorProcesses processes;
+    private boolean rankingBusy;
     private ServerMonitorSnapshot latest;
+    private java.util.function.Consumer<String> systemChanged = os -> {};
     private final Timer detailTimer;
     private String detailType;
     private long sample = -1, request;
@@ -34,12 +37,19 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     /** Immutable samples arrive from the controller and are rendered on EDT. */
     static java.util.function.Supplier<SwingServerMonitor> prepare(com.jlshell.ui.view.TerminalWorkspaceView source, I18nService i18n) {
+        return prepare(source, i18n, os -> {});
+    }
+
+    static java.util.function.Supplier<SwingServerMonitor> prepare(com.jlshell.ui.view.TerminalWorkspaceView source,
+            I18nService i18n, java.util.function.Consumer<String> systemChanged) {
         return () -> {
             SwingServerMonitor panel = new SwingServerMonitor(i18n, source::queryMonitorDetail);
             panel.warningThreshold = source.monitorWarningThreshold();
             panel.dangerThreshold = source.monitorDangerThreshold();
             var subscription = source.monitorSnapshotProperty().subscribe(value -> SwingUtilities.invokeLater(() -> panel.accept(value)));
             panel.unbind = subscription::close;
+            panel.systemChanged = systemChanged;
+            panel.accept(source.monitorSnapshotProperty().get());
             return panel;
         };
     }
@@ -49,7 +59,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         this.i18n = i18n;
         this.query = query;
         setName("monitor.native");
-        setBorder(BorderFactory.createEmptyBorder(3, 10, 5, 10));
+        setOpaque(false);
+        setBorder(BorderFactory.createEmptyBorder(1, 8, 2, 8));
         summary.setOpaque(false);
         host.setName("monitor.host");
         host.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -74,10 +85,17 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         JPanel grid = new MetricGrid();
         grid.setOpaque(false);
         JScrollPane viewport = new JScrollPane(grid);
+        viewport.setOpaque(false);
+        viewport.getViewport().setOpaque(false);
         viewport.setBorder(BorderFactory.createEmptyBorder());
         viewport.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         viewport.getVerticalScrollBar().setUnitIncrement(16);
         add(viewport);
+        processes = new MonitorProcesses(i18n, this::refreshRanking);
+        processes.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && processes.isShowing())
+                SwingUtilities.invokeLater(this::refreshRanking);
+        });
         for (String type : new String[]{"cpu", "mem", "ip", "disk"}) {
             Metric metric = new Metric(type, i18n.get("sysinfo." + (type.equals("ip") ? "network" : type)));
             metrics.put(type, metric);
@@ -98,6 +116,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     void accept(ServerMonitorSnapshot value) {
         if (closed || value == null) return;
+        if (value.failure() == null && (latest == null || latest.failure() != null
+                || !java.util.Objects.equals(value.os(), latest.os()))) systemChanged.accept(value.os());
         host.setText(value.host() + "  ·  " + value.os());
         host.setToolTipText(value.address() + " · " + value.networkInterface() + " · " + value.kernel());
         state.setText(disconnected ? i18n.get("monitor.disconnected") : value.failure() == null
@@ -111,10 +131,44 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         sample = value.sample();
         latest = value;
         if (detailType != null) updateDetailSample();
+        if (next) refreshRanking();
+    }
+
+    @Override public void doLayout() {
+        int height = getHeight() - (summary.getParent() == this ? summary.getPreferredSize().height + 4 : 0);
+        int width = getWidth() - getInsets().left - getInsets().right;
+        boolean narrow = width < 800;
+        int minimum = width >= 800 ? 290 : width >= 420 ? 380 : 480;
+        boolean expanded = width >= 256 && height >= minimum;
+        if (expanded) {
+            processes.setNarrow(narrow);
+            int rankingHeight = narrow ? Math.clamp(height * 39 / 100, 172, 308) : Math.min(280, height / 2);
+            processes.setPreferredSize(new Dimension(0, rankingHeight));
+        }
+        if (expanded && processes.getParent() == null) add(processes, BorderLayout.SOUTH);
+        if (!expanded && processes.getParent() == this) remove(processes);
+        super.doLayout();
+    }
+
+    private void refreshRanking() {
+        if (closed || disconnected || rankingBusy || !processes.isShowing() || latest == null) return;
+        rankingBusy = true;
+        String type = processes.metric();
+        CompletableFuture<String> response;
+        try { response = query.apply(type); }
+        catch (RuntimeException error) { response = CompletableFuture.failedFuture(error); }
+        response.whenComplete((text, error) -> SwingUtilities.invokeLater(() -> {
+            rankingBusy = false;
+            if (closed || disconnected || !processes.isShowing()) return;
+            if (!processes.metric().equals(type)) { refreshRanking(); return; }
+            if (error != null || text == null) processes.clear(i18n.get("monitor.stale"));
+            else processes.updateRows(text);
+        }));
     }
 
     void disconnected() {
         disconnected = true;
+        processes.disconnected();
         state.setText(i18n.get("monitor.disconnected"));
         closeDetails();
         metrics.values().forEach(metric -> metric.setEnabled(false));
@@ -181,6 +235,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     JComponent summary() { return summary; }
 
+    JComponent detailContent() { return detailView; }
+
     void restoreSummary() {
         if (summary.getParent() != this) add(summary, BorderLayout.NORTH);
     }
@@ -193,20 +249,24 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         private final ArrayDeque<Double> history = new ArrayDeque<>();
         private int percent = -1;
         private boolean compact;
+        private ServerMonitorSnapshot.Resource lastResource;
 
-        void setCompact(boolean compact) {
+        void layoutForHeight(int height) {
+            boolean compact = height < 100;
+            boolean chart = height >= 56;
             Font font = UIManager.getFont("defaultFont");
             Font selectedFont = font.deriveFont(Font.PLAIN, font.getSize2D() + (compact ? 0 : type.equals("ip") ? 1 : 9));
             Font titleFont = font.deriveFont(Font.BOLD);
             Font detailFont = font.deriveFont(Font.PLAIN);
-            int bottom = compact ? 6 : 26;
-            if (this.compact == compact && value.getFont().equals(selectedFont) && title.getFont().equals(titleFont)
+            int bottom = compact ? 3 : 8;
+            if (this.compact == compact && chart == (trend.getParent() == this)
+                    && value.getFont().equals(selectedFont) && title.getFont().equals(titleFont)
                     && detail.getFont().equals(detailFont) && getInsets().bottom == bottom) return;
             this.compact = compact;
-            putClientProperty("monitor.chartsVisible", !compact);
+            putClientProperty("monitor.chartsVisible", chart);
             removeAll();
             figures.removeAll();
-            setBorder(BorderFactory.createEmptyBorder(6, 10, bottom, 10));
+            setBorder(BorderFactory.createEmptyBorder(compact ? 3 : 8, 10, bottom, 10));
             value.setFont(selectedFont);
             title.setFont(titleFont);
             detail.setFont(detailFont);
@@ -225,15 +285,39 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
                 c.fill = GridBagConstraints.HORIZONTAL;
                 c.insets = new Insets(0, 0, 0, 0);
                 add(detail, c);
+                if (chart) {
+                    c.gridx = 0;
+                    c.gridy = 1;
+                    c.gridwidth = 3;
+                    c.weighty = 1;
+                    c.fill = GridBagConstraints.BOTH;
+                    c.anchor = GridBagConstraints.CENTER;
+                    add(trend, c);
+                }
             } else {
                 setLayout(new BorderLayout(0, 4));
-                figures.add(value, BorderLayout.CENTER);
+                figures.add(title, BorderLayout.WEST);
+                figures.add(value, BorderLayout.EAST);
                 figures.add(detail, BorderLayout.SOUTH);
-                add(title, BorderLayout.NORTH);
-                add(figures);
+                add(figures, BorderLayout.NORTH);
+                add(trend, BorderLayout.CENTER);
             }
         }
-        private final JPanel figures = new JPanel(new BorderLayout(0, 4));
+        private final JPanel figures = new JPanel(new BorderLayout(6, 3)) {
+            @Override public Dimension getPreferredSize() {
+                var size = super.getPreferredSize();
+                Font large = UIManager.getFont("defaultFont").deriveFont(Font.PLAIN, detail.getFont().getSize2D() + 9);
+                size.height = getFontMetrics(large).getHeight() + detail.getPreferredSize().height + 3;
+                return size;
+            }
+        };
+        private final JComponent trend = new JComponent() {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = (Graphics2D) graphics.create();
+                try { paintTrend(g, getWidth(), getHeight()); }
+                finally { g.dispose(); }
+            }
+        };
         Metric(String type, String name) {
             this.type = type;
             setName("monitor." + type);
@@ -249,16 +333,17 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             secondary(detail);
             value.setFont(value.getFont().deriveFont(Font.BOLD, type.equals("ip") ? 16f : 24f));
             figures.setOpaque(false);
-            figures.add(value, BorderLayout.CENTER);
-            figures.add(detail, BorderLayout.SOUTH);
-            add(title, BorderLayout.NORTH);
-            add(figures);
-            setCompact(false);
+            trend.setName("monitor." + type + ".trend");
+            layoutForHeight(100);
             setToolTipText(i18n.get("terminal.statusBar.details"));
             getAccessibleContext().setAccessibleName(name);
             addActionListener(e -> showDetails(type, title.getText(), this));
         }
         void accept(ServerMonitorSnapshot.Resource resource, boolean next) {
+            // The clock ticks more often than samples arrive. Keep the graph still
+            // until the metric changes or we have another point to plot.
+            if (!next && resource.equals(lastResource)) return;
+            lastResource = resource;
             value.setText(resource.value());
             detail.setText(resource.detail());
             detail.setToolTipText(resource.detail());
@@ -276,33 +361,78 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 Color base = UIManager.getColor("JLShell.formRaised");
-                g.setColor(base);
-                g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+                boolean glass = WorkbenchGlass.transparency(this) > 0;
+                g.setColor(glass ? WorkbenchGlass.tint(base, 65) : base);
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 if (getModel().isRollover() || hasFocus()) {
                     g.setColor(UIManager.getColor("JLShell.formHoverBorder"));
-                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
-                }
-                Color accent = percent >= dangerThreshold ? new Color(0xd45d62) : percent >= warningThreshold ? SwingTheme.color("yellow") : UIManager.getColor("Component.focusColor");
-                if (accent == null) accent = UIManager.getColor("Component.focusColor");
-                g.setColor(accent);
-                int y = getHeight() - 12, width = Math.max(0, getWidth() - 24);
-                if (!compact && history.size() > 1) {
-                    double max = type.equals("ip") ? Math.max(1024, history.stream().mapToDouble(Double::doubleValue).max().orElse(1)) : 100;
-                    Path2D line = new Path2D.Double();
-                    int i = 0;
-                    for (double point : history) {
-                        double x = 12 + (width * i / (double) Math.max(1, history.size() - 1));
-                        double py = y - Math.max(0, Math.min(1, point / max)) * 12;
-                        if (i++ == 0) line.moveTo(x, py); else line.lineTo(x, py);
-                    }
-                    g.setStroke(new BasicStroke(1.3f));
-                    g.draw(line);
-                } else if (!compact) {
-                    g.setColor(UIManager.getColor("Separator.foreground"));
-                    g.drawLine(12, y, 12 + width, y);
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+                } else if (glass) {
+                    g.setColor(WorkbenchGlass.tint(UIManager.getColor("Label.foreground"), 88));
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
                 }
             } finally { g.dispose(); }
             super.paintComponent(graphics);
+        }
+
+        private String amount(double number) {
+            if (!type.equals("ip")) return Math.round(number) + "%";
+            return number >= 1048576 ? String.format("%.1f MB/s", number / 1048576)
+                    : number >= 1024 ? Math.round(number / 1024) + " KB/s" : Math.round(number) + " B/s";
+        }
+
+        private void paintTrend(Graphics2D g, int width, int height) {
+            if (width < 4 || height < 4) return;
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setFont(detail.getFont());
+            var fm = g.getFontMetrics();
+            int row = fm.getHeight() + 4;
+            int top = 4, bottom = height - 3;
+            g.setColor(detail.getForeground());
+            if (height >= 3 * row && lastResource != null && lastResource.extra() != null && !lastResource.extra().isBlank()) {
+                String line = type.equals("ip") ? i18n.get("monitor.combined") + " · " + lastResource.extra() : lastResource.extra();
+                String extra = SwingUtilities.layoutCompoundLabel(fm, line, null, CENTER, LEFT, CENTER, RIGHT,
+                        new Rectangle(0, 0, width, row), new Rectangle(), new Rectangle(), 0);
+                g.drawString(extra, 0, fm.getAscent());
+                top += row;
+            }
+            if (history.size() < 2) {
+                g.drawLine(0, bottom, width, bottom);
+                return;
+            }
+            var stats = history.stream().mapToDouble(Double::doubleValue).summaryStatistics();
+            if (bottom - top >= 3 * row) {
+                String avg = i18n.get("monitor.history.avg") + " " + amount(stats.getAverage());
+                String peak = i18n.get("monitor.history.peak") + " " + amount(stats.getMax());
+                int right = width - fm.stringWidth(peak);
+                g.drawString(avg, 0, bottom - fm.getDescent());
+                if (right > fm.stringWidth(avg) + 6) g.drawString(peak, right, bottom - fm.getDescent());
+                bottom -= row;
+            }
+            Color accent = percent >= dangerThreshold ? new Color(0xd45d62)
+                    : percent >= warningThreshold ? SwingTheme.color("yellow") : UIManager.getColor("Component.focusColor");
+            if (accent == null) accent = detail.getForeground();
+            g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 32));
+            for (int n = 0; n <= 4; n++) {
+                int y = top + (bottom - top) * n / 4;
+                g.drawLine(0, y, width, y);
+            }
+            double max = type.equals("ip") ? Math.max(1024, stats.getMax()) : 100;
+            Path2D line = new Path2D.Double();
+            int i = 0;
+            for (double point : history) {
+                double x = (width - 1.0) * i / (history.size() - 1);
+                double y = bottom - Math.clamp(point / max, 0, 1) * (bottom - top);
+                if (i++ == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            g.setColor(accent);
+            g.setStroke(new BasicStroke(1.5f));
+            g.draw(line);
+            line.lineTo(width - 1, bottom);
+            line.lineTo(0, bottom);
+            g.setPaint(new GradientPaint(0, top, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 72),
+                    0, bottom, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 10)));
+            g.fill(line);
         }
     }
 
@@ -323,7 +453,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             int width = parent.getParent() instanceof JViewport viewport ? viewport.getExtentSize().width : parent.getWidth();
             return width <= 0 || width >= 800 ? 4 : width >= 420 ? 2 : 1;
         }
-        private int minimumRowHeight(Container parent) { return Math.max(32, parent.getFontMetrics(parent.getFont()).getHeight() + 14); }
+        private int minimumRowHeight(Container parent) { return Math.max(26, parent.getFontMetrics(parent.getFont()).getHeight() + 8); }
         public Dimension preferredLayoutSize(Container parent) {
             int rows = (parent.getComponentCount() + columns(parent) - 1) / columns(parent);
             return new Dimension(800, rows * minimumRowHeight(parent) + (rows - 1) * 8);
@@ -335,7 +465,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             int height = Math.max(0, (parent.getHeight() - (rows - 1) * 8) / rows);
             for (int i = 0; i < parent.getComponentCount(); i++) {
                 Component child = parent.getComponent(i);
-                if (child instanceof SwingServerMonitor.Metric metric) metric.setCompact(height < 100);
+                if (child instanceof SwingServerMonitor.Metric metric) metric.layoutForHeight(height);
                 child.setBounds((i % cols) * (width + 8), (i / cols) * (height + 8), width, height);
             }
         }

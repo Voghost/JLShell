@@ -3,7 +3,6 @@ package com.jlshell.plugin.loader;
 import com.jlshell.core.support.MutableValue;
 import com.jlshell.plugin.api.ui.ObservableValue;
 
-import java.net.URL;
 import java.net.URLClassLoader;
 import com.jlshell.core.support.PerformanceTrace;
 import java.nio.file.Files;
@@ -25,7 +24,6 @@ import com.jlshell.plugin.api.security.PluginAccessDecision;
 import com.jlshell.plugin.api.security.PluginAccessRequest;
 import com.jlshell.plugin.api.security.PluginOperation;
 import com.jlshell.plugin.api.storage.SecureStorage;
-import com.jlshell.plugin.loader.store.PluginPackageValidator;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -157,19 +155,16 @@ public class PluginManager {
             for (Path jarPath : jars) {
                 var jarTiming = timing.child("plugin-jar", jarPath.getFileName().toString());
                 try {
-                    jarTiming.call("validate-package", () -> { PluginPackageValidator.validateForLoading(jarPath, PluginScope.SESSION); return null; });
-                    URL[] urls = {jarPath.toUri().toURL()};
-                    URLClassLoader loader = jarTiming.call("classloader", () ->
-                            new URLClassLoader(urls, Thread.currentThread().getContextClassLoader()));
+                    var loader = PluginJarLoader.open(jarPath, PluginScope.SESSION, PluginManager.class.getClassLoader());
                     externalClassLoaders.add(loader);
                     loadFromClassLoader(loader, jarTiming);
                     jarTiming.finish("success");
                 } catch (Exception error) {
                     jarTiming.failed(error);
-                    log.warn("Failed to load plugin JAR: {}", jarPath.getFileName(), error);
+                    log.warn("Failed to load plugin JAR: {}", jarPath.toAbsolutePath(), error);
                 } catch (LinkageError | java.util.ServiceConfigurationError error) {
                     jarTiming.failed(error);
-                    log.warn("Cannot load incompatible plugin JAR {}. Rebuild it against the current Swing SDK.", jarPath.getFileName(), error);
+                    log.warn("Cannot load incompatible plugin JAR {}. Rebuild it against the current Swing SDK.", jarPath.toAbsolutePath(), error);
                 } catch (Error error) { jarTiming.failed(error); throw error; }
             }
         }

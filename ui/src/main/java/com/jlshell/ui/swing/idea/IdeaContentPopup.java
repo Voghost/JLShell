@@ -31,6 +31,8 @@ public final class IdeaContentPopup implements AutoCloseable, AWTEventListener, 
         int x = Math.max(screen.x, Math.min(location.x, screen.x + screen.width - window.getWidth()));
         int y = Math.max(screen.y, location.y - window.getHeight() - 4 + margin);
         window.setLocation(x, y);
+        surface.prepareMenu(anchor, new Rectangle(x + margin, y + margin,
+                window.getWidth() - 2 * margin, window.getHeight() - 2 * margin));
         Toolkit.getDefaultToolkit().addAWTEventListener(this, AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK | AWTEvent.COMPONENT_EVENT_MASK);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(this);
         window.setVisible(true);
@@ -40,7 +42,8 @@ public final class IdeaContentPopup implements AutoCloseable, AWTEventListener, 
         if (window == null) return;
         if (event instanceof MouseEvent mouse && mouse.getID() == MouseEvent.MOUSE_PRESSED) {
             if (!new Rectangle(window.getLocationOnScreen(), window.getSize()).contains(mouse.getLocationOnScreen())) close();
-        } else if (event instanceof WindowEvent focus && focus.getID() == WindowEvent.WINDOW_LOST_FOCUS) {
+        } else if (event instanceof WindowEvent focus && focus.getID() == WindowEvent.WINDOW_LOST_FOCUS
+                && (focus.getWindow() == owner || focus.getWindow() == window)) {
             JWindow active = window;
             SwingUtilities.invokeLater(() -> {
                 if (window != active) return;

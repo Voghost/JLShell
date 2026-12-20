@@ -15,7 +15,7 @@ public final class PluginPackageValidator {
     }
 
     /** 验证从本地目录发现的插件包。 */
-    public static void validateForLoading(Path jar, PluginScope expectedScope) throws IOException {
+    public static WorkbenchOptions validateForLoading(Path jar, PluginScope expectedScope) throws IOException {
         try (JarFile file = new JarFile(jar.toFile(), true)) {
             ValidatedPackage validated = validateStaticPackage(file, expectedScope);
             Attributes attributes = file.getManifest() == null ? null : file.getManifest().getMainAttributes();
@@ -25,6 +25,7 @@ public final class PluginPackageValidator {
                     || !validated.descriptor().scope().name().equals(attributes.getValue(PluginInstaller.MANIFEST_PLUGIN_SCOPE))) {
                 throw new IOException("插件 JAR 主清单与 JSON 静态清单不一致");
             }
+            return validated.descriptor().workbench();
         }
     }
 

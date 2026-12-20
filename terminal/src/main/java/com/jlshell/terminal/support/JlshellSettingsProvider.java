@@ -20,6 +20,7 @@ import com.jlshell.core.shortcut.ShortcutConverter;
 import com.jlshell.core.shortcut.ShortcutRegistry;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
+import com.jlshell.terminal.model.TerminalSelectionStyle;
 import javax.swing.KeyStroke;
 
 /**
@@ -32,6 +33,7 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     private final DoubleSupplier defaultFontSize;
     private final AtomicReference<TerminalColorScheme> colorScheme;
     private final AtomicReference<ColorPalette> colorPalette;
+    private volatile Color backdropTint;
     private final TerminalColor defaultForeground;
     private final TerminalColor defaultBackground;
     private final AtomicReference<TerminalRuntimeSettings> runtimeSettings;
@@ -74,6 +76,7 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
         this.defaultFontSize = defaultFontSize;
         this.colorScheme = new AtomicReference<>(colorScheme);
         this.colorPalette = new AtomicReference<>(buildPalette(colorScheme));
+        this.backdropTint = backdropTint(colorScheme);
         this.defaultForeground = new ThemeColor(() -> this.colorScheme.get().foreground());
         this.defaultBackground = new ThemeColor(() -> this.colorScheme.get().background());
         this.runtimeSettings = new AtomicReference<>(
@@ -220,6 +223,16 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     public void updateColorScheme(TerminalColorScheme updatedColorScheme) {
         colorScheme.set(updatedColorScheme);
         colorPalette.set(buildPalette(updatedColorScheme));
+        backdropTint = backdropTint(updatedColorScheme);
+    }
+
+    // 在配色变化时计算一次，避免滚动期间重复做亮度换算及创建颜色对象。
+    private static Color backdropTint(TerminalColorScheme scheme) {
+        return scheme.opacity() >= 1 ? null : scheme.glassTint();
+    }
+
+    Color backdropTint() {
+        return backdropTint;
     }
 
     public Color backgroundColor() {
@@ -298,10 +311,34 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
         return (float) font.get().effective().lineSpacing();
     }
 
+    private TerminalSelectionStyle selectionStyle() {
+        return highlights == null ? TerminalSelectionStyle.SOFT : highlights.config().selectionStyle();
+    }
+
+    @Override
+    public boolean useInverseSelectionColor() {
+        return selectionStyle() == TerminalSelectionStyle.INVERSE;
+    }
+
+    private record SelectionPalette(TerminalColorScheme scheme, TerminalSelectionStyle style,
+                                    TerminalSelectionStyle.Colors colors) {}
+    private volatile SelectionPalette cachedSelection;
+
+    private TerminalSelectionStyle.Colors selectionColors() {
+        var scheme = colorScheme.get();
+        var style = selectionStyle();
+        var cached = cachedSelection;
+        if (cached == null || cached.scheme() != scheme || cached.style() != style) {
+            cachedSelection = cached = new SelectionPalette(scheme, style, style.colors(scheme));
+        }
+        return cached.colors();
+    }
+
     @Override
     public TextStyle getSelectionColor() {
-        TerminalColorScheme scheme = colorScheme.get();
-        return new TextStyle(toTerminalColor(scheme.selectionForeground()), toTerminalColor(scheme.selectionBackground()));
+        // JediTerm caches the TextStyle, so resolve its colors against the current draft-free settings.
+        return new TextStyle(new ThemeColor(() -> selectionColors().foreground()),
+                new ThemeColor(() -> selectionColors().background()));
     }
 
     @Override

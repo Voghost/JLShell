@@ -19,6 +19,7 @@ import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.model.HostKeyVerificationMode;
 import com.jlshell.data.entity.AuthenticationType;
 import com.jlshell.ui.model.ConnectionFormData;
+import com.jlshell.ui.model.ConnectionTags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,6 +35,8 @@ import org.slf4j.LoggerFactory;
  *     "user": "root",
  *     "authType": "PASSWORD" | "PRIVATE_KEY",
  *     "privateKeyPath": "/path/to/key",
+ *     "tags": ["prod", "db"],
+ *     "iconKey": "ubuntu",
  *     "description": "optional"
  *   },
  *   ...
@@ -102,7 +105,7 @@ public class ManualJsonParser {
                 null, name, host, port, user,
                 authType, password, privateKeyPath, passphrase,
                 HostKeyVerificationMode.STRICT, description, "", false, projectId,
-                ConnectionType.SSH, null, null, null
+                ConnectionType.SSH, null, null, null, ConnectionTags.fromJson(obj.get("tags")), optString(obj, "iconKey", "")
         );
     }
 

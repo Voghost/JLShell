@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS connections (
     authentication_type      TEXT    NOT NULL DEFAULT 'PASSWORD',
     host_key_verification_mode TEXT  NOT NULL DEFAULT 'STRICT',
     description              TEXT,
+    tags                     TEXT    NOT NULL DEFAULT '',
+    icon_key                 TEXT    NOT NULL DEFAULT '',
     default_remote_path      TEXT,
     favorite                 INTEGER NOT NULL DEFAULT 0,
     connection_type          TEXT    DEFAULT 'SSH',

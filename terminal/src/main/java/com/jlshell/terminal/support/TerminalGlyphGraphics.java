@@ -12,6 +12,8 @@ final class TerminalGlyphGraphics extends HighlightGraphics {
     private int length, baseline;
     private Shape runClip;
     private final LayoutCache cache;
+    private final Color background;
+    private final Color tint;
     private byte[] glyphSafety;
     private boolean batchCompatible;
     private int requestedClipY,requestedClipHeight,runClipY,runClipHeight;
@@ -47,12 +49,23 @@ final class TerminalGlyphGraphics extends HighlightGraphics {
         void clear(){entries.clear();safeCharacters.clear();glyphCount=0;}
     }
     TerminalGlyphGraphics(Graphics2D graphics,LayoutCache cache) {
+        this(graphics, cache, null, null);
+    }
+
+    TerminalGlyphGraphics(Graphics2D graphics, LayoutCache cache, Color background, Color tint) {
         super(graphics,(x,y,color)->null);this.cache=cache;
+        this.background = background;
+        this.tint = tint;
         var metrics=graphics.getFontMetrics();ascent=metrics.getMaxAscent();descent=metrics.getMaxDescent();
     }
 
+    boolean clipsGlyph(int y) {
+        return clipEmpty || clipBounds.height > 0
+                && (y + descent + 2 < clipBounds.y || y - ascent - 2 > clipBounds.y + clipBounds.height);
+    }
+
     @Override public void drawChars(char[] data, int offset, int count, int x, int y) {
-        if (clipEmpty || clipBounds.height>0 && (y+descent+2<clipBounds.y || y-ascent-2>clipBounds.y+clipBounds.height)) return;
+        if (clipsGlyph(y)) return;
         if (count != 1 || data[offset] < 32 || data[offset] >= 127 || delegate.getFont().isItalic() || !safeToBatch(data[offset])) {
             flush(); delegate.drawChars(data,offset,count,x,y); return;
         }
@@ -111,12 +124,32 @@ final class TerminalGlyphGraphics extends HighlightGraphics {
     @Override public void setFont(Font font) { if(!font.equals(delegate.getFont())){flush();glyphSafety=null;var metrics=delegate.getFontMetrics(font);ascent=metrics.getMaxAscent();descent=metrics.getMaxDescent();}delegate.setFont(font); }
     @Override public void setPaint(Paint paint) { flush();delegate.setPaint(paint); }
     @Override public void setComposite(Composite composite) { flush();delegate.setComposite(composite); }
-    @Override public void fillRect(int x,int y,int width,int height) { flush();delegate.fillRect(x,y,width,height); }
+    @Override public void fillRect(int x, int y, int width, int height) {
+        flush();
+        if (background == null || !background.equals(delegate.getPaint())) {
+            delegate.fillRect(x, y, width, height);
+            return;
+        }
+        // JediTerm paints both the grid and individual cell backgrounds. Replace the
+        // existing pixel each time, or scrolling and selection changes accumulate tint.
+        Composite previous = delegate.getComposite();
+        // Metal may ignore the composite's extra alpha for accelerated rectangle fills.
+        delegate.setComposite(AlphaComposite.Src);
+        delegate.setColor(tint);
+        try { delegate.fillRect(x, y, width, height); }
+        finally {
+            delegate.setColor(background);
+            delegate.setComposite(previous);
+        }
+    }
     @Override public void drawLine(int x1,int y1,int x2,int y2) { flush();delegate.drawLine(x1,y1,x2,y2); }
     @Override public void fill(Shape shape) { flush();delegate.fill(shape); }
     @Override public void draw(Shape shape) { flush();delegate.draw(shape); }
     @Override public void drawString(String text,int x,int y) { flush();delegate.drawString(text,x,y); }
     @Override public void drawString(String text,float x,float y) { flush();delegate.drawString(text,x,y); }
-    @Override public Graphics create() { flush();return new TerminalGlyphGraphics((Graphics2D)delegate.create(),cache); }
+    @Override public TerminalGlyphGraphics create() {
+        flush();
+        return new TerminalGlyphGraphics((Graphics2D) delegate.create(), cache, background, tint);
+    }
     @Override public void dispose() { flush();delegate.dispose(); }
 }

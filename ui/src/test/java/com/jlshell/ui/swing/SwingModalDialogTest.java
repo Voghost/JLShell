@@ -1,6 +1,9 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.support.SwingExecutors;
+import com.jlshell.terminal.support.RefreshableTerminalPanel;
+import com.jlshell.ui.theme.AppTheme;
+import com.jlshell.ui.theme.GlassStyle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import javax.swing.*;
@@ -10,6 +13,37 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
 class SwingModalDialogTest {
+    @Test void formUsesTheOwnerMaterialButLeavesInputsReadable() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#8b5cf6", null, 13);
+            JFrame owner = new JFrame("JLShell");
+            var dialog = new SwingModalDialog(owner, "Edit connection");
+            try {
+                var style = new GlassStyle(24, 30, GlassStyle.STANDARD);
+                WorkbenchGlass.setStyle(owner.getRootPane(), style);
+                Container body = SwingDialogChrome.configureForm(dialog);
+                var field = new JTextField("fixture");
+                var content = new JPanel();
+                content.add(field);
+                var footer = SettingsStyle.footer();
+                body.add(content, BorderLayout.CENTER);
+                body.add(footer, BorderLayout.SOUTH);
+                assertEquals(style, WorkbenchGlass.style(dialog.getRootPane()));
+                boolean inputOpaque = field.isOpaque();
+                dialog.getRootPane().putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, true);
+                assertFalse(content.isOpaque());
+                assertFalse(footer.isOpaque());
+                assertEquals(inputOpaque, field.isOpaque());
+                dialog.getRootPane().putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, false);
+                assertTrue(content.isOpaque());
+                assertTrue(footer.isOpaque());
+            } finally {
+                dialog.dispose();
+                owner.dispose();
+            }
+        }).get(15, TimeUnit.SECONDS);
+    }
+
     @Test void restoresOwnerBeforeHidingAndPreservesNestedOwnerState() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             JFrame frame = new JFrame("JLShell modal fixture");

@@ -21,17 +21,15 @@ public final class IdeaComboBoxUI extends FlatComboBoxUI {
                 scroller.setViewportBorder(null);scroller.setBorder(BorderFactory.createEmptyBorder());
                 scroller.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
                 scroller.getVerticalScrollBar().setUnitIncrement(24);
-                // A transparent owned window supplies rounded corners without requiring JetBrains Runtime
-                // or FlatLaf's macOS native-corner path (disabled upstream on macOS 14.4+).
                 setUI(new FlatPopupMenuUI(){
                     @Override public Popup getPopup(JPopupMenu menu,int x,int y){
                         JWindow window=new JWindow(SwingUtilities.getWindowAncestor(comboBox));
                         window.setName("settings.comboWindow");window.setType(Window.Type.POPUP);window.setFocusableWindowState(false);
-                        boolean alpha=window.getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
-                        if(alpha)window.setBackground(new Color(0,true));
-                        window.getRootPane().putClientProperty("Window.shadow",false);
-                        window.setContentPane(new IdeaPopupSurface(menu,alpha));
-                        window.pack();int margin=alpha?IdeaPopupSurface.SHADOW:0;
+                        boolean alpha = IdeaPopupWindow.configure(window, false);
+                        window.setContentPane(new IdeaPopupSurface(menu, alpha));
+                        window.pack();
+                        IdeaPopupWindow.decorate(window, false);
+                        int margin = alpha ? IdeaPopupSurface.SHADOW : 0;
                         window.setLocation(x-margin-1,y-margin-1);
                         return new Popup() {
                             private boolean registered;

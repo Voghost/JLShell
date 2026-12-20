@@ -25,6 +25,12 @@ public interface ProgramFileService {
     default CompletableFuture<WriteResult> applyPatch(PatchRequest request) { return CompletableFuture.failedFuture(new UnsupportedOperationException("Patches unavailable")); }
     CompletableFuture<List<File>> list(String path);
     CompletableFuture<File> stat(String path);
+    /**
+     * Reads up to {@code length} bytes at a zero-based byte offset. The desktop host accepts
+     * at most 4 MiB per call. A read at or beyond the current end of the file returns an empty
+     * array. For growing logs, advance by the actual byte count and check {@link #stat(String)}
+     * for truncation before the next read. Separate calls do not form a snapshot.
+     */
     CompletableFuture<byte[]> readRange(String path,long offset,int length);
     CompletableFuture<Void> rename(String source,String target);
     CompletableFuture<Void> mkdir(String path,boolean recursive);

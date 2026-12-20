@@ -16,7 +16,8 @@ final class IdeaPopupDispatcher implements AWTEventListener, KeyEventDispatcher 
         if (INSTANCE.root == popup) return;
         INSTANCE.root = popup;
         Toolkit.getDefaultToolkit().addAWTEventListener(INSTANCE,
-                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK
+                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.MOUSE_WHEEL_EVENT_MASK
+                        | AWTEvent.WINDOW_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK
                         | AWTEvent.COMPONENT_EVENT_MASK);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(INSTANCE);
     }
@@ -35,6 +36,12 @@ final class IdeaPopupDispatcher implements AWTEventListener, KeyEventDispatcher 
             // 先检查整条父子链的屏幕区域；列表内部点击完整交给列表，不能被 JMenu 处理吞掉。
             Point point = mouse.getLocationOnScreen();
             if (!active.containsScreen(point)) active.setVisible(false);
+        } else if (event instanceof MouseWheelEvent wheel && wheel.getPreciseWheelRotation() != 0) {
+            // Let the original wheel event reach the terminal. A wheel event in the
+            // popup's own viewport (including a submenu) belongs to the list instead.
+            Component source = wheel.getComponent();
+            Window target = source instanceof Window window ? window : SwingUtilities.getWindowAncestor(source);
+            if (target == active.ownerWindow()) active.setVisible(false);
         } else if (event instanceof WindowEvent window
                 && (window.getID() == WindowEvent.WINDOW_LOST_FOCUS || window.getID() == WindowEvent.WINDOW_DEACTIVATED)) {
             SwingUtilities.invokeLater(() -> {

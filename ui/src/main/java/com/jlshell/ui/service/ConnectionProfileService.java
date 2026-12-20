@@ -35,6 +35,7 @@ import com.jlshell.plugin.api.event.ProjectUpdatedEvent;
 import com.jlshell.plugin.loader.PluginRuntimeServices;
 import com.jlshell.ui.model.ConnectionFormData;
 import com.jlshell.ui.model.ConnectionProfile;
+import com.jlshell.ui.model.ConnectionTags;
 import com.jlshell.ui.model.FavoriteConnectionProfile;
 import com.jlshell.ui.model.FolderProfile;
 import com.jlshell.ui.model.ProjectProfile;
@@ -127,7 +128,9 @@ public class ConnectionProfileService {
                     entity.getConnectionType() != null ? entity.getConnectionType() : ConnectionType.SSH,
                     entity.getFolderId(),
                     vaultEntryId,
-                    keyContent
+                    keyContent,
+                    ConnectionTags.decode(entity.getTags()),
+                    entity.getIconKey()
             );
         });
     }
@@ -154,7 +157,7 @@ public class ConnectionProfileService {
                         formData.privateKeyPath(), formData.passphrase(), formData.hostKeyVerificationMode(),
                         formData.description(), formData.defaultRemotePath(), formData.favorite(),
                         formData.projectId(), ConnectionType.SSH, formData.folderId(),
-                        formData.vaultEntryId(), formData.keyContent())
+                        formData.vaultEntryId(), formData.keyContent(), formData.tags(), formData.iconKey())
                 : formData;
         return doSave(sshForm);
     }
@@ -181,6 +184,8 @@ public class ConnectionProfileService {
             entity.setDisplayName(displayName);
             entity.setFavorite(formData.favorite());
             entity.setDescription(blankToNull(formData.description()));
+            entity.setTags(ConnectionTags.encode(formData.tags()));
+            entity.setIconKey(formData.iconKey());
             entity.setProjectId(blankToNull(formData.projectId()));
             entity.setFolderId(blankToNull(formData.folderId()));
 
@@ -251,6 +256,24 @@ public class ConnectionProfileService {
                     saved.id(), saved.projectId(), saved.displayName(), saved.host(), saved.port(), Instant.now()));
         }
         return saved;
+    }
+
+    public ConnectionProfile renameSshConnection(String id, String oldName, String newName,
+                                                 String host, int port, String username) {
+        if (newName == null || newName.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid connection display name");
+        }
+        String name = newName.strip();
+        if (name.isEmpty() || name.length() > 120) {
+            throw new IllegalArgumentException("Invalid connection display name");
+        }
+        return jdbi.inTransaction(handle -> {
+            var dao = handle.attach(ConnectionDao.class);
+            if (dao.renameSshConnection(id, oldName, name, host, port, username, Instant.now()) != 1) {
+                throw new IllegalArgumentException("SSH connection changed or was removed. Fetch the current profile and try again.");
+            }
+            return toProfile(dao.findById(id).orElseThrow());
+        });
     }
 
     public void delete(String id) {
@@ -571,7 +594,9 @@ public class ConnectionProfileService {
                 entity.getConnectionType() != null ? entity.getConnectionType() : ConnectionType.SSH,
                 entity.getFolderId(),
                 entity.getVaultEntryId(),
-                entity.getUpdatedAt() != null ? entity.getUpdatedAt() : Instant.EPOCH
+                entity.getUpdatedAt() != null ? entity.getUpdatedAt() : Instant.EPOCH,
+                ConnectionTags.decode(entity.getTags()),
+                entity.getIconKey()
         );
     }
 

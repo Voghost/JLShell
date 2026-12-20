@@ -18,7 +18,10 @@ final class ImagePreview extends JPanel implements AutoCloseable {
     private boolean fit = true;
     private final Canvas canvas = new Canvas();
     private final JScrollPane scroll = new JScrollPane(canvas);
-    private final JLabel scale = new JLabel();
+    private final Box toolbar = Box.createHorizontalBox();
+    private final JLabel scale = PreviewBar.muted("");
+    private final JButton fitButton = PreviewBar.tool(PreviewBar.Glyph.FIT, "适应窗口");
+    private final JButton actual = new JButton("100%");
 
     static Decoded decode(byte[] bytes) throws IOException {
         // Plugin-local providers avoid adding unloadable classes to the VM-global ImageIO registry.
@@ -60,17 +63,29 @@ final class ImagePreview extends JPanel implements AutoCloseable {
         } finally { reader.dispose(); }
     }
     ImagePreview(Decoded decoded) {
-        super(new BorderLayout(0, 8));
+        super(new BorderLayout());
         image = decoded.image();
-        var toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
-        toolbar.add(new JLabel(decoded.width() + " × " + decoded.height()
+        var details = PreviewBar.strip(false);
+        details.add(PreviewBar.muted(decoded.width() + " × " + decoded.height() + " px"
                 + (image.getWidth() != decoded.width() ? " · 已优化预览分辨率" : "")));
-        button(toolbar, "适应窗口", () -> { fit = true; refresh(); });
-        button(toolbar, "100%", () -> { fit = false; zoom = 1; refresh(); });
-        button(toolbar, "−", () -> changeZoom(1 / 1.25));
-        button(toolbar, "+", () -> changeZoom(1.25));
+        details.add(PreviewBar.muted("图片预览"), BorderLayout.EAST);
+        add(details, BorderLayout.SOUTH);
+        fitButton.addActionListener(e -> { fit = true; refresh(); });
+        toolbar.add(fitButton);
+        toolbar.add(Box.createHorizontalStrut(8));
+        button(PreviewBar.Glyph.MINUS, "缩小", () -> changeZoom(1 / 1.25));
+        scale.setHorizontalAlignment(SwingConstants.CENTER);
+        var scaleSize = new Dimension(Math.max(50, scale.getFontMetrics(scale.getFont()).stringWidth("100%") + 8), 30);
+        scale.setMinimumSize(scaleSize);
+        scale.setMaximumSize(scaleSize);
+        scale.setPreferredSize(scaleSize);
         toolbar.add(scale);
-        add(toolbar, BorderLayout.NORTH);
+        button(PreviewBar.Glyph.PLUS, "放大", () -> changeZoom(1.25));
+        toolbar.add(Box.createHorizontalStrut(8));
+        actual.putClientProperty("jlshell.settingsControl", true);
+        actual.setToolTipText("以预览原始尺寸显示");
+        actual.addActionListener(e -> { fit = false; zoom = 1; refresh(); });
+        toolbar.add(actual);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         add(scroll);
         scroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
@@ -78,9 +93,11 @@ final class ImagePreview extends JPanel implements AutoCloseable {
         });
         refresh();
     }
-    private void button(JPanel panel, String text, Runnable action) {
-        var button = new JButton(text);
-        button.addActionListener(event -> action.run()); panel.add(button);
+    JComponent actions() { return toolbar; }
+
+    private void button(PreviewBar.Glyph icon, String text, Runnable action) {
+        var button = PreviewBar.tool(icon, text);
+        button.addActionListener(event -> action.run()); toolbar.add(button);
     }
     private void changeZoom(double factor) { fit = false; zoom = Math.clamp(zoom * factor, 0.05, 8); refresh(); }
     private void refresh() {
@@ -91,6 +108,8 @@ final class ImagePreview extends JPanel implements AutoCloseable {
                     Math.max(1, size.height - 24) / (double) image.getHeight()));
         }
         scale.setText(Math.round(zoom * 100) + "%");
+        fitButton.setSelected(fit);
+        actual.setEnabled(fit || zoom != 1);
         canvas.setPreferredSize(new Dimension((int) (image.getWidth() * zoom) + 24, (int) (image.getHeight() * zoom) + 24));
         canvas.revalidate(); canvas.repaint();
     }
@@ -100,14 +119,14 @@ final class ImagePreview extends JPanel implements AutoCloseable {
             super.paintComponent(graphics);
             if (image == null) return;
             var g = (Graphics2D) graphics.create();
-            int width = (int) (image.getWidth() * zoom), height = (int) (image.getHeight() * zoom);
+            int width = Math.max(1, (int) (image.getWidth() * zoom)), height = Math.max(1, (int) (image.getHeight() * zoom));
             int x = Math.max(12, (getWidth() - width) / 2), y = Math.max(12, (getHeight() - height) / 2);
             Rectangle visible = g.getClipBounds().intersection(new Rectangle(x, y, width, height));
             int firstRow = Math.max(0, (visible.y - y) / 12 * 12);
             int firstCol = Math.max(0, (visible.x - x) / 12 * 12);
             Color tile = CodeEditors.color("formRaised", "Panel.background");
             Color alternate = CodeEditors.color("formBorder", "controlShadow");
-            for (int row = firstRow; row < Math.min(height, visible.y + visible.height - y); row += 12) {
+            for (int row = firstRow; image.getColorModel().hasAlpha() && row < Math.min(height, visible.y + visible.height - y); row += 12) {
                 for (int col = firstCol; col < Math.min(width, visible.x + visible.width - x); col += 12) {
                     g.setColor((row / 12 + col / 12) % 2 == 0 ? tile : alternate);
                     g.fillRect(x + col, y + row, Math.min(12, width - col), Math.min(12, height - row));

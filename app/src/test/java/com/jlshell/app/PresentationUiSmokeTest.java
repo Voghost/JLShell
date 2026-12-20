@@ -151,6 +151,18 @@ class PresentationUiSmokeTest {
                 awaitNative(() -> box(panel,"vault").getItemCount() == 2);
                 edt(() -> {
                     input(panel,"name").setText("验收连接"); input(panel,"host").setText("ui.example.invalid"); input(panel,"user").setText("fixture");
+                    assertEquals("", box(panel, "icon").getSelectedItem());
+                    box(panel, "icon").setSelectedItem("ubuntu");
+                    var tagInput = input(panel, "tags");
+                    for (String tag : List.of("生产", "数据库", "East Asia", "east asia", "临时")) {
+                        tagInput.setText(tag);
+                        tagInput.postActionEvent();
+                        assertEquals("", tagInput.getText());
+                    }
+                    var chips = (JPanel) named(panel, "connection-tag-chips");
+                    assertEquals(4, chips.getComponentCount());
+                    ((JButton) chips.getComponent(3)).doClick();
+                    assertEquals(3, chips.getComponentCount());
                     box(panel,"vault").setSelectedItem(profile);
                     return null;
                 });
@@ -173,14 +185,43 @@ class PresentationUiSmokeTest {
                 capture(dialog,"connection-"+theme.name().toLowerCase());
                 click(dialog,"dialog.ok");accepted=result.get(10,TimeUnit.SECONDS).orElseThrow();
                 assertEquals("fixture-vault",accepted.vaultEntryId());assertEquals("fixture-password",accepted.password());
+                assertEquals(List.of("生产", "数据库", "East Asia"), accepted.tags());
+                assertEquals("ubuntu", accepted.iconKey());
                 assertEquals("验收连接",accepted.displayName());assertEquals(projectId,accepted.projectId());
             }
+            var autoName = form(i18n,themes,ConnectionFormData.empty(projectId),projects,null,tester);
+            JDialog createDialog = window("jlshell.connection");
+            JComponent createPanel = edt(() -> (JComponent) named(createDialog,"dialog.content"));
+            awaitNative(() -> input(createPanel,"host").isFocusOwner());
+            edt(() -> {
+                input(createPanel,"host").setText("https://[2001:db8::a]:443/files?show=all");
+                input(createPanel,"port").setText("65536");
+                assertEquals("error", input(createPanel,"port").getClientProperty("JComponent.outline"));
+                input(createPanel,"port").setText("2222");
+                assertNull(input(createPanel,"port").getClientProperty("JComponent.outline"));
+                input(createPanel,"user").setText("fixture");
+                return null;
+            });
+            click(createDialog,"dialog.ok");
+            var generated = autoName.get(10,TimeUnit.SECONDS).orElseThrow();
+            assertEquals("2001:db8::a",generated.host());
+            assertEquals(generated.host(),generated.displayName());
+            assertEquals(2222,generated.port());
             // 编辑无操作必须返回原数据，取消则没有数据；本地终端字段退出布局。
             ConnectionFormData initial=new ConnectionFormData("fixture-id",accepted.displayName(),accepted.host(),accepted.port(),
                     accepted.username(),accepted.authenticationType(),accepted.password(),accepted.privateKeyPath(),accepted.passphrase(),
                     accepted.hostKeyVerificationMode(),accepted.description(),accepted.defaultRemotePath(),accepted.favorite(),projectId,
-                    accepted.connectionType(),accepted.folderId(),accepted.vaultEntryId(),accepted.keyContent());
+                    accepted.connectionType(),accepted.folderId(),accepted.vaultEntryId(),accepted.keyContent(),accepted.tags(),accepted.iconKey());
             var edit=form(i18n,themes,initial,projects,vault,tester);JDialog dialog=window("jlshell.connection");
+            JDialog editDialog = dialog;
+            edt(() -> {
+                var editor = (JComponent) named(editDialog, "dialog.content");
+                assertEquals("", input(editor, "tags").getText());
+                assertEquals(3, ((JPanel) named(editor, "connection-tag-chips")).getComponentCount());
+                assertEquals("ubuntu", box(editor, "icon").getSelectedItem());
+                return null;
+            });
+            capture(editDialog, "connection-edit");
             click(dialog,"dialog.ok");assertEquals(initial,edit.get(10,TimeUnit.SECONDS).orElseThrow());
             var cancel=form(i18n,themes,ConnectionFormData.empty(projectId),projects,vault,tester);dialog=window("jlshell.connection");
             JDialog localDialog=dialog;

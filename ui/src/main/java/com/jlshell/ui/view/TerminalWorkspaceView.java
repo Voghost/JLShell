@@ -105,6 +105,9 @@ public final class TerminalWorkspaceView {
                 throw new java.util.concurrent.CancellationException("Terminal workspace is closing");
             }
             handles.add(handle);
+            // A scheme change during asynchronous creation may have missed this handle.
+            var currentScheme = themeService.activeColorScheme();
+            if (!request.colorScheme().equals(currentScheme)) handle.updateColorScheme(currentScheme);
             handle.textActions(() -> {
                 String text=handle.selectedText();
                 var selection=new com.jlshell.plugin.api.host.HostExtensions.TextSelection(handle.sessionId().toString(),text,handle.currentDirectory());
@@ -251,7 +254,7 @@ public final class TerminalWorkspaceView {
     /** Reuses the existing read-only SSH detail commands; caller may use the returned future from any thread. */
     public java.util.concurrent.CompletableFuture<String> queryMonitorDetail(String type) {
         if (disconnected) return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Disconnected"));
-        if (!java.util.Set.of("cpu", "mem", "ip", "os", "disk").contains(type))
+        if (!java.util.Set.of("cpu", "mem", "ip", "os", "disk", "topCpu", "topRss").contains(type))
             return java.util.concurrent.CompletableFuture.failedFuture(new IllegalArgumentException("Unknown metric"));
         return sshSession.execute(new CommandRequest("LC_ALL=C; export LC_ALL; " + buildDetailCmd(type), java.time.Duration.ofSeconds(10), false, null))
                 .thenApply(output -> {
@@ -270,14 +273,16 @@ public final class TerminalWorkspaceView {
             return;
         }
         var cpu = new com.jlshell.ui.model.ServerMonitorSnapshot.Resource(currentCpuUsage,
-                summary.cores() + " cores · Load " + formatDecimal(summary.load()), currentCpuPercent, currentCpuPercent);
+                summary.cores() + " cores · Load " + formatDecimal(summary.load()), currentCpuPercent, currentCpuPercent, summary.kernel());
         int memory = usagePercent(summary.memUsed(), summary.memTotal());
         var mem = new com.jlshell.ui.model.ServerMonitorSnapshot.Resource(memory < 0 ? "--" : memory + "%",
-                formatBytes(summary.memUsed()) + " / " + formatBytes(summary.memTotal()), memory, memory);
+                formatBytes(summary.memUsed()) + " / " + formatBytes(summary.memTotal()), memory, memory,
+                remaining(summary.memTotal(), summary.memUsed()));
         var network = new com.jlshell.ui.model.ServerMonitorSnapshot.Resource("↓ " + currentDownloadRate,
-                "↑ " + currentUploadRate, monitorNetworkRate, -1);
+                "↑ " + currentUploadRate, monitorNetworkRate, -1, summary.iface() + " · " + summary.ip());
         var disk = new com.jlshell.ui.model.ServerMonitorSnapshot.Resource(summary.diskPercent() < 0 ? "--" : summary.diskPercent() + "%",
-                formatBytes(summary.diskUsed()) + " / " + formatBytes(summary.diskTotal()), summary.diskPercent(), summary.diskPercent());
+                formatBytes(summary.diskUsed()) + " / " + formatBytes(summary.diskTotal()), summary.diskPercent(), summary.diskPercent(),
+                remaining(summary.diskTotal(), summary.diskUsed()));
         monitorSnapshot.set(new com.jlshell.ui.model.ServerMonitorSnapshot(monitorSample, summary.host(), summary.os(), summary.kernel(),
                 summary.ip(), summary.iface(), serverClock, cpu, mem, network, disk, failure));
     }
@@ -494,6 +499,10 @@ public final class TerminalWorkspaceView {
         return Math.max(0, Math.min(100, percent));
     }
 
+    private String remaining(long total, long used) {
+        return total <= 0 || used < 0 || used > total ? "" : i18nService.get("monitor.remaining") + " " + formatBytes(total - used);
+    }
+
     private static String formatRate(double bytesPerSecond) {
         return formatBytes((long) Math.max(0, bytesPerSecond)) + "/s";
     }
@@ -555,8 +564,10 @@ public final class TerminalWorkspaceView {
         }
     }
 
-    private String buildDetailCmd(String type) {
+    static String buildDetailCmd(String type) {
         switch (type) {
+            case "topCpu", "topRss":
+                return MonitorProcessCommand.overview(type.equals("topRss"));
             case "ip":
                 return "echo '---ADDRESS---'; (ip -brief addr show 2>/dev/null || ifconfig 2>/dev/null); "
                         + "echo '---ROUTE---'; (ip route show 2>/dev/null || netstat -rn 2>/dev/null)";
@@ -570,23 +581,16 @@ public final class TerminalWorkspaceView {
                         + "else echo \"Load average: $(sysctl -n vm.loadavg 2>/dev/null)\"; fi; "
                         + "lscpu 2>/dev/null || (echo \"Model name: $(sysctl -n machdep.cpu.brand_string 2>/dev/null)\"; "
                         + "echo \"CPU(s): $(sysctl -n hw.logicalcpu 2>/dev/null)\"; echo \"Architecture: $(uname -m)\"); "
-                        + "echo '---PROCESSES---'; " + buildProcessCommand("cpu");
+                        + "echo '---PROCESSES---'; " + MonitorProcessCommand.build(false);
             case "mem":
                 return "free -k 2>/dev/null || (echo \"Total: $(sysctl -n hw.memsize 2>/dev/null | awk '{print $1\" B\"}')\"; "
                         + "echo \"Swap: $(sysctl -n vm.swapusage 2>/dev/null)\"); "
-                        + "echo '---PROCESSES---'; " + buildProcessCommand("mem");
+                        + "echo '---PROCESSES---'; " + MonitorProcessCommand.build(true);
             case "disk":
                 return "df -Pk 2>/dev/null || df -k 2>/dev/null";
             default:
                 return "echo N/A";
         }
-    }
-
-    private String buildProcessCommand(String type) {
-        int sortColumn = "mem".equals(type) ? 5 : 3;
-        return "{ ps -Ao pid=,user=,pcpu=,pmem=,rss=,comm= 2>/dev/null "
-                + "|| ps aux 2>/dev/null | awk 'NR>1 {print $2, $1, $3, $4, $6, $11}'; } "
-                + "| sort -k" + sortColumn + "," + sortColumn + "nr | head -n 10";
     }
 
     static List<ProcessUsage> parseTopProcesses(String raw) {

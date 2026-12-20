@@ -14,6 +14,8 @@ public class ConnectionEntity extends AbstractAuditableEntity {
     private AuthenticationType authenticationType;
     private String hostKeyVerificationMode = "STRICT";
     private String description;
+    private String tags = "";
+    private String iconKey = "";
     private String defaultRemotePath;
     private boolean favorite;
     private ConnectionType connectionType = ConnectionType.SSH;
@@ -44,6 +46,12 @@ public class ConnectionEntity extends AbstractAuditableEntity {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public String getTags() { return tags; }
+    public void setTags(String tags) { this.tags = tags; }
+
+    public String getIconKey() { return iconKey; }
+    public void setIconKey(String iconKey) { this.iconKey = iconKey; }
 
     public String getDefaultRemotePath() { return defaultRemotePath; }
     public void setDefaultRemotePath(String defaultRemotePath) { this.defaultRemotePath = defaultRemotePath; }

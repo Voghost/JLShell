@@ -13,6 +13,8 @@ public final class SidebarTreeView {
     private final int maxFolderDepth;
     private List<SidebarItem> selected = List.of();
     private List<FolderProfile> folders = List.of();
+    private final Map<String, ConnectionProfile> addresses = new HashMap<>();
+    private Consumer<String> onCopyAddress;
     private Set<String> favoriteIds = Set.of();
     private Runnable onConnect, onNewConnectionInEmpty, onNewFolderInEmpty;
     private Consumer<SidebarItem> onEdit, onDuplicate, onCopyShare;
@@ -33,6 +35,11 @@ public final class SidebarTreeView {
     }
     public void populate(List<FolderProfile> folders, List<ConnectionProfile> profiles, Set<String> collapsed) {
         this.folders = List.copyOf(folders);
+        addresses.clear();
+        for (var profile : profiles) {
+            if (profile.connectionType() == com.jlshell.core.model.ConnectionType.SSH
+                    && profile.host() != null && !profile.host().isBlank()) addresses.put(profile.id(), profile);
+        }
         favoriteIds = profiles.stream().filter(ConnectionProfile::favorite).map(ConnectionProfile::id).collect(java.util.stream.Collectors.toSet());
         Set<String> ids = new HashSet<>(); profiles.forEach(profile -> ids.add(profile.id())); folders.forEach(folder -> ids.add(folder.id()));
         selected = selected.stream().filter(item -> ids.contains(item.id())).toList();
@@ -42,10 +49,25 @@ public final class SidebarTreeView {
     public List<Item> contextMenuFor(SidebarItem item) {
         if (item instanceof SidebarItem.ConnectionItem connection) {
             boolean favorite = favoriteIds.contains(connection.id());
-            return List.of(action("action.connect", onConnect), action("action.editConnection", () -> onEdit.accept(connection)),
-                    action("action.duplicateConnection", () -> onDuplicate.accept(connection)), action("connection.share.copy", () -> onCopyShare.accept(connection)),
-                    action(favorite ? "connection.favorite.remove" : "connection.favorite.add", () -> onFavorite.accept(connection.id(), !favorite)),
-                    SwingMenuBridge.separator(), action("action.deleteConnection", () -> onDelete.accept(selected)));
+            List<Item> result = new ArrayList<>();
+            result.add(action("action.connect", onConnect));
+            result.add(action("action.editConnection", () -> onEdit.accept(connection)));
+            result.add(action("action.duplicateConnection", () -> onDuplicate.accept(connection)));
+            var profile = addresses.get(connection.id());
+            if (profile != null) {
+                String host = profile.host();
+                String port = Integer.toString(profile.port());
+                String endpoint = (host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host) + ":" + port;
+                result.add(SwingMenuBridge.submenu(i18n.get("sidebar.copy"), List.of(
+                        action("sidebar.copy.host", () -> onCopyAddress.accept(host)),
+                        action("sidebar.copy.endpoint", () -> onCopyAddress.accept(endpoint)),
+                        action("sidebar.copy.port", () -> onCopyAddress.accept(port)))));
+            }
+            result.add(action("connection.share.copy", () -> onCopyShare.accept(connection)));
+            result.add(action(favorite ? "connection.favorite.remove" : "connection.favorite.add", () -> onFavorite.accept(connection.id(), !favorite)));
+            result.add(SwingMenuBridge.separator());
+            result.add(action("action.deleteConnection", () -> onDelete.accept(selected)));
+            return List.copyOf(result);
         }
         if (item instanceof SidebarItem.FolderItem folder) {
             List<Item> result = new ArrayList<>();
@@ -60,7 +82,8 @@ public final class SidebarTreeView {
             result.add(SwingMenuBridge.separator()); result.add(action("folder.delete", () -> onDelete.accept(selected)));
             return List.copyOf(result);
         }
-        return List.of(action("action.newConnection", onNewConnectionInEmpty), action("folder.new", onNewFolderInEmpty));
+        return List.of(action("action.newConnection", onNewConnectionInEmpty), action("sidebar.newFolder", onNewFolderInEmpty),
+                action("connection.share.import", () -> onImportShare.accept(null)));
     }
     public void setOnConnect(Runnable v) { this.onConnect = v; }
     public void setOnEdit(Consumer<SidebarItem> v) { this.onEdit = v; }
@@ -68,6 +91,7 @@ public final class SidebarTreeView {
     public void setOnDuplicate(Consumer<SidebarItem> v) { this.onDuplicate = v; }
     public void setOnCopyShare(Consumer<SidebarItem> v) { this.onCopyShare = v; }
     public void setOnFavorite(BiConsumer<String, Boolean> v) { this.onFavorite = v; }
+    public void setOnCopyAddress(Consumer<String> v) { onCopyAddress = v; }
     public void setOnImportShare(Consumer<String> v) { this.onImportShare = v; }
     public void setOnNewConnectionInEmpty(Runnable v) { this.onNewConnectionInEmpty = v; }
     public void setOnNewFolderInEmpty(Runnable v) { this.onNewFolderInEmpty = v; }

@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import javax.swing.JPanel;
+import java.awt.AlphaComposite;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.LayoutManager;
@@ -24,11 +25,27 @@ final class IslandPanel extends JPanel {
     public void paint(Graphics graphics) {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             var shape = new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 16, 16);
-            g.setColor(SwingTheme.color(color));
-            g.fill(shape);
-            g.clip(shape);
+            int glass = WorkbenchGlass.transparency(this);
+            if (glass > 0) {
+                // On Metal an antialiased translucent Src shape reads every tile back
+                // from the GPU. Reuse the children's rounded clip for a single flat fill.
+                g.clip(shape);
+                var background = (Graphics2D) g.create();
+                try {
+                    background.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+                    background.setComposite(AlphaComposite.Src);
+                    background.setColor(WorkbenchGlass.surface(SwingTheme.color(color), glass, .82));
+                    background.fillRect(0, 0, getWidth(), getHeight());
+                } finally { background.dispose(); }
+            } else {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                var base = SwingTheme.color(color);
+                // Popup cards blend over the already blurred menu, never clear its backing store.
+                g.setColor(MenuGlass.hasBackdrop(this) ? WorkbenchGlass.tint(base, 46) : base);
+                g.fill(shape);
+                g.clip(shape);
+            }
             super.paint(g);
         } finally { g.dispose(); }
     }

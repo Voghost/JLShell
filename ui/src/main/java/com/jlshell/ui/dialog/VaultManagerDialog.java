@@ -8,6 +8,7 @@ import com.jlshell.ui.model.VaultEntryProfile;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.service.VaultService;
 import com.jlshell.ui.swing.SwingFormDialog;
+import com.jlshell.ui.swing.SwingMessages;
 import com.jlshell.ui.swing.SwingSettingsFileChooser;
 import com.jlshell.ui.theme.ThemeService;
 import javax.swing.*;
@@ -216,8 +217,8 @@ public final class VaultManagerDialog {
         private void delete() {
             VaultEntryProfile entry = list.getSelectedValue();
             if (busy || entry == null) return;
-            SwingFormDialog.showAsync(i18n.get("vault.manager.title"), "jlshell.vault.delete", i18n,
-                    () -> new SwingFormDialog.Form<>(new JLabel(i18n.get("vault.action.deleteConfirm", entry.name())), () -> Boolean.TRUE), 500, 180)
+            SwingMessages.confirmNamed(i18n.get("vault.manager.title"), "jlshell.vault.delete",
+                    i18n.get("vault.action.deleteConfirm", entry.name()), i18n.get("vault.action.delete"), i18n)
                     .thenAccept(confirmed -> {
                         if (closed || !Boolean.TRUE.equals(confirmed)) return;
                         run(() -> { service.delete(entry.id()); return Boolean.TRUE; }, ignored -> { reset(); reload(null); });

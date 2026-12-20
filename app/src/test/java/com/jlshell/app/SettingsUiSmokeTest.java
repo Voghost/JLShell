@@ -38,6 +38,7 @@ class SettingsUiSmokeTest {
             assertTrue(process.waitFor(55, TimeUnit.SECONDS), () -> read(log));
             assertEquals(0, process.exitValue(), () -> read(log));
             assertTrue(read(log).contains("SETTINGS_UI_READY"), () -> read(log));
+            assertFalse(read(log).contains("FlatLaf: Failed"), () -> read(log));
         } finally { if (process.isAlive()) process.destroyForcibly(); }
     }
 
@@ -97,6 +98,7 @@ class SettingsUiSmokeTest {
             int index = switch (query) {
                 case "通用" -> 0; case "账号" -> 1; case "终端" -> 2; case "导入" -> 3;
                 case "API" -> 4; case "插件" -> 5; case "快捷键" -> 6; case "关于" -> 7;
+                case "毛玻璃" -> 8;
                 default -> throw new IllegalArgumentException(query);
             };
             for (int attempt = 0; attempt < 200; attempt++) {
@@ -238,13 +240,74 @@ class SettingsUiSmokeTest {
                     "Draft changes must not write settings before Apply/OK");
         }
 
+        static void verifyTerminalPreferences() throws Exception {
+            var fonts = (com.jlshell.core.service.FontProfileService)field(main, "fontProfileService");
+            var settings = (AppSettingsService)field(main, "appSettingsService");
+            var i18n = (com.jlshell.ui.service.I18nService)field(main, "i18nService");
+            var themes = (com.jlshell.ui.theme.ThemeService)field(main, "themeService");
+            // Match TerminalWorkspaceView's shorter overload, which has no shortcut registry.
+            var finished = fx(() -> com.jlshell.ui.dialog.PreferencesDialog.show(null, fonts, settings, i18n,
+                    themes, null, null, null, com.jlshell.ui.dialog.PreferencesDialog.TAB_TERMINAL));
+            JDialog dialog = settings();
+            awaitPage(dialog, "终端");
+            edt(() -> {
+                ((JTextField)named(dialog, "settings.search")).setText("快捷键");
+                return null;
+            });
+            awaitPage(dialog, "快捷键");
+            edt(() -> {
+                var rows = (JPanel)named(dialog, "settings.actionsTree");
+                assertTrue(rows.getComponentCount() > 3);
+                var filter = (JTextField)named(dialog, "settings-shortcuts-search");
+                filter.setText("no-such-shortcut-fixture");
+                filter.setText("");
+                assertTrue(rows.getComponentCount() > 3);
+                return null;
+            });
+            click(dialog, "settings.cancel");
+            finished.get(10, TimeUnit.SECONDS);
+        }
+
+        static void verifyFileChooser(JDialog owner, String theme) throws Exception {
+            var folder = Files.createDirectories(Path.of(System.getProperty("user.home"), "Images"));
+            var files = new java.io.File[]{folder.resolve("sample.png").toFile(), folder.resolve("demo.jpg").toFile()};
+            for (var file : files) Files.writeString(file.toPath(), "");
+            class Picker extends JFileChooser {
+                Picker() { super(folder.toFile()); }
+                JDialog prepare() { return createDialog(owner); }
+            }
+            Picker chooser = edt(Picker::new);
+            var dialog = edt(() -> {
+                chooser.setDialogTitle("添加图片");
+                chooser.setMultiSelectionEnabled(true);
+                chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PNG / JPEG", "png", "jpg"));
+                var window = chooser.prepare();
+                assertTrue(SwingUtilities.isDescendingFrom(chooser, window));
+                assertNotNull(named(window, "dialog.header"));
+                assertEquals("添加图片", ((JLabel)named(window, "dialog.title")).getText());
+                assertTrue(chooser.accept(files[0]));
+                assertEquals("sample.png", chooser.getName(files[0]));
+                assertEquals("Images", chooser.getName(folder.toFile()));
+                assertFalse(chooser.accept(folder.resolve("readme.txt").toFile()));
+                chooser.setSelectedFiles(files);
+                assertArrayEquals(files, chooser.getSelectedFiles());
+                return window;
+            });
+            try { DialogUiSmokeTest.Probe.capture(dialog, "settings-images-" + theme); }
+            finally { edt(() -> { dialog.dispose(); return null; }); }
+        }
+
         static void verifyCachedPageThemes(JDialog dialog) throws Exception {
-            List<String> queries=List.of("账号","终端","导入","API","插件","快捷键","关于");
+            List<String> queries=List.of("账号","毛玻璃","终端","导入","API","插件","快捷键","关于");
             java.util.Map<String,Component> retained=new java.util.HashMap<>();
             for(String theme:List.of("Dark","Light")) {
                 edt(()->{((JTextField)named(dialog,"settings.search")).setText("通用");return null;});
                 awaitPage(dialog, "通用");
-                edt(()->{((JComboBox<?>)named(dialog,"settings-theme")).setSelectedItem(theme);return null;});
+                edt(() -> {
+                    ((JComboBox<?>)named(dialog, "settings-theme")).setSelectedItem(theme);
+                    ((JComboBox<?>)named(dialog, "settings-accent")).setSelectedItem(com.jlshell.ui.theme.AccentColor.VIOLET);
+                    return null;
+                });
                 fx(()->null);click(dialog,"settings.apply");fx(()->null);edt(()->null);
                 edt(()->{
                     JComponent footer=(JComponent)named(dialog,"settings.footer");
@@ -253,9 +316,42 @@ class SettingsUiSmokeTest {
                     assertEquals(com.jlshell.ui.swing.SwingTheme.color("border").getRGB(),image.getRGB(footer.getWidth()/2,0),"Footer separator must follow "+theme);
                     return null;
                 });
+                verifyFileChooser(dialog, theme);
                 for(String query:queries) {
                     edt(()->{((JTextField)named(dialog,"settings.search")).setText(query);return null;});
                     awaitPage(dialog, query);
+                    if (query.equals("毛玻璃")) edt(() -> {
+                        assertTrue(((JLabel) named(dialog, "settings.breadcrumb")).getText().contains("外观与行为"));
+                        assertNotNull(named(dialog, "terminal.glass.chrome"));
+                        assertNotNull(named(dialog, "terminal.opacity"));
+                        return null;
+                    });
+                    if (query.equals("终端")) edt(() -> {
+                        assertNull(named(dialog, "terminal.glass.chrome"));
+                        assertNull(named(dialog, "terminal.opacity"));
+                        return null;
+                    });
+                    if (query.equals("API")) {
+                        edt(() -> {
+                            var search = (JTextField) named(dialog, "settings-api-search");
+                            search.setText("session.connect");
+                            assertTrue(((JTextPane)named(dialog, "settings-api-documentation")).getText().contains("session.connect"));
+                            search.setText("");
+                            return null;
+                        });
+                        DialogUiSmokeTest.Probe.capture(dialog, "settings-api-" + theme);
+                    }
+                    if (query.equals("终端")) {
+                        edt(() -> {
+                            var list = (JList<?>)named(dialog, "terminal.colorSchemes");
+                            var inner = (JScrollPane)SwingUtilities.getAncestorOfClass(JScrollPane.class, list);
+                            var outer = (JScrollPane)SwingUtilities.getAncestorOfClass(JScrollPane.class, inner);
+                            var point = SwingUtilities.convertPoint(list, 0, 0, outer.getViewport().getView());
+                            outer.getVerticalScrollBar().setValue(Math.max(0, point.y - 150));
+                            return null;
+                        });
+                        DialogUiSmokeTest.Probe.capture(dialog, "settings-schemes-" + theme);
+                    }
                     if(query.equals("关于")) edt(()->{
                         DialogUiSmokeTest.Probe.assertAboutComplete(dialog,"settings.nativePage.7");
                         var size=dialog.getSize();dialog.setSize(900,640);dialog.validate();
@@ -352,6 +448,11 @@ class SettingsUiSmokeTest {
                     @SuppressWarnings("unchecked") var menus = (java.util.List<com.jlshell.ui.swing.SwingMenuBridge.Item>) build.invoke(main);
                     var viewMenu = menus.stream().filter(menu -> "视图".equals(menu.text())).findFirst().orElseThrow();
                     assertTrue(viewMenu.children().stream().anyMatch(item -> "恢复默认布局".equals(item.text()) && item.action() != null));
+                    var settings = menus.stream().filter(menu -> "设置".equals(menu.text())).findFirst().orElseThrow();
+                    assertEquals(java.util.List.of("偏好设置...", "主题…", "透明与毛玻璃…", "终端字体与配色…", "快捷键…",
+                                    "账号与同步…", "插件…", "导入连接…", "外部 API…"),
+                            settings.children().stream().filter(item -> item.kind() != 1).map(item -> item.text()).toList());
+                    assertEquals(2, settings.children().get(2).children().size());
                     var pluginMenu = menus.stream().filter(menu -> "插件".equals(menu.text())).findFirst().orElseThrow();
                     assertEquals("打开插件面板", pluginMenu.children().get(0).text());
                     assertTrue(pluginMenu.children().get(0).disabled());
@@ -382,6 +483,7 @@ class SettingsUiSmokeTest {
             assertNotNull(popup);
             IdeaListPopup menu = popup;
             edt(() -> {
+                assertNotNull(UIManager.getColor("JLShell.textSelection"));
                 @SuppressWarnings("unchecked") JList<IdeaListPopup.Row> list = (JList<IdeaListPopup.Row>) named(menu, "popup.list");
                 int settingsIndex = -1, themeIndex = -1;
                 for (int index = 0; index < list.getModel().getSize(); index++) {
@@ -486,6 +588,7 @@ class SettingsUiSmokeTest {
             assertFalse(fx(() -> com.jlshell.terminal.model.TerminalHighlightConfig.parse(
                     persisted.get(com.jlshell.terminal.model.TerminalHighlightConfig.SETTINGS_KEY, "")).enabled()),
                     "Cancel must discard the un-applied highlight toggle");
+            verifyTerminalPreferences();
             verifyFolderAndShareForms();
             edt(() -> { workbench.close(); return null; });
             fx(() -> { context.close(); return null; });

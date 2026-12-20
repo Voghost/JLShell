@@ -159,6 +159,7 @@ public class PluginsTabView {
         return new DefaultPluginContext.Callbacks() {
             private WorkspacePage openedTab;
 
+            @Override public String notificationPageId() { return item.tabKey(); }
             @Override public boolean supportsSwingViews() { return true; }
 
             @Override public void openSwingTab(String title, java.util.function.Supplier<javax.swing.JComponent> content) {
@@ -176,6 +177,7 @@ public class PluginsTabView {
                         javax.swing.JComponent component=content.get();
                         var host=extensions.get();
                         component.putClientProperty("jlshell.hostExtensions",host);
+                        com.jlshell.plugin.loader.PluginNotifications.attachAgent(component, item.ownerPluginId(), sessionId, item.tabKey());
                         var options=host.viewOptions();
                         if(options!=null) {
                             var preferred=component.getPreferredSize();

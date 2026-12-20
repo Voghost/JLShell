@@ -54,6 +54,7 @@ public class UpdateService {
     private final ExecutorService executor;
     private final java.util.function.Supplier<HttpClient> httpClient;
     private final Path updatesDir;
+    private final Path installerDownloads;
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
     public UpdateService(AppSettingsService appSettings, ExecutorService executor) {
@@ -61,7 +62,8 @@ public class UpdateService {
                 .connectTimeout(Duration.ofSeconds(10))
                 .executor(executor)
                 .followRedirects(HttpClient.Redirect.NORMAL)
-                .build(), defaultUpdatesDir());
+                .build(), defaultUpdatesDir(),
+                Path.of(System.getProperty("user.home"), ".jlshell", "updates", "downloads"));
     }
 
     UpdateService(AppSettingsService appSettings, ExecutorService executor, HttpClient httpClient, Path updatesDir) {
@@ -71,10 +73,16 @@ public class UpdateService {
 
     UpdateService(AppSettingsService appSettings, ExecutorService executor,
                   java.util.function.Supplier<HttpClient> httpClientFactory, Path updatesDir) {
+        this(appSettings, executor, httpClientFactory, updatesDir, updatesDir.resolve("downloads"));
+    }
+
+    UpdateService(AppSettingsService appSettings, ExecutorService executor,
+                  java.util.function.Supplier<HttpClient> httpClientFactory, Path updatesDir, Path installerDownloads) {
         this.appSettings = Objects.requireNonNull(appSettings);
         this.executor = Objects.requireNonNull(executor);
         this.httpClient = new com.jlshell.ui.support.LazyValue<>(httpClientFactory);
         this.updatesDir = Objects.requireNonNull(updatesDir);
+        this.installerDownloads = installerDownloads;
     }
 
     public CompletableFuture<UpdateResponse> checkLatest(String currentVersion) {
@@ -128,7 +136,13 @@ public class UpdateService {
                     throw new IOException("No update is available");
                 }
                 if (canUseJarUpdate(update) && downloadable(update.asset())) {
-                    return downloadAndStageJar(update, update.asset(), progressCallback);
+                    try {
+                        return downloadAndStageJar(update, update.asset(), progressCallback);
+                    } catch (java.nio.file.AccessDeniedException | java.nio.file.ReadOnlyFileSystemException error) {
+                        if (!downloadable(update.fallbackInstaller())) throw error;
+                        log.info("Update staging directory is not writable. Downloading the full installer instead.", error);
+                        return downloadInstaller(update.fallbackInstaller(), progressCallback);
+                    }
                 }
                 log.info("JAR update unavailable: type={}, requiresFullInstaller={}, launcher={}, minimum={}, directory={}",
                         update.updateType(), update.requiresFullInstaller(),
@@ -200,7 +214,7 @@ public class UpdateService {
     private synchronized DownloadResult downloadAndStageJar(UpdateResponse update, UpdateAsset asset, DoubleConsumer progressCallback) throws Exception {
         log.info("Downloading JLShell jar update: version={}, fileName={}, url={}, size={}",
                 update.latestVersion(), asset.fileName(), asset.url(), asset.size());
-        Path downloaded = downloadVerified(asset, progressCallback);
+        Path downloaded = downloadVerified(asset, updatesDir.resolve("downloads"), progressCallback);
         Path versionDir = updatesDir.resolve("versions").resolve(update.latestVersion());
         Files.createDirectories(versionDir);
         Path stagedJar = versionDir.resolve(asset.fileName());
@@ -222,13 +236,17 @@ public class UpdateService {
         }
         log.info("Downloading JLShell full installer: fileName={}, url={}, size={}",
                 asset.fileName(), asset.url(), asset.size());
-        Path file = downloadVerified(asset, progressCallback);
+        Path file = downloadVerified(asset, installerDownloads, progressCallback);
         log.info("Downloaded JLShell full installer: path={}", file);
         return new DownloadResult(true, false, file);
     }
 
-    private Path downloadVerified(UpdateAsset asset, DoubleConsumer progressCallback) throws Exception {
-        Path downloads = updatesDir.resolve("downloads");
+    private Path downloadVerified(UpdateAsset asset, Path downloads, DoubleConsumer progressCallback) throws Exception {
+        String name = asset.fileName();
+        if (name.equals(".") || name.equals("..") || name.indexOf('/') >= 0
+                || name.indexOf('\\') >= 0 || name.indexOf(':') >= 0) {
+            throw new UpdateException("Invalid update file name", null, "updates.error.noPackage");
+        }
         Files.createDirectories(downloads);
         Path tempFile = downloads.resolve(asset.fileName() + ".part");
         Path finalFile = downloads.resolve(asset.fileName());

@@ -88,6 +88,14 @@ public class DatabaseFactory {
                         handle.execute(trimmed);
                     }
                 }
+                // CREATE TABLE IF NOT EXISTS 不会更新已有表。兼容已迁移和未迁移凭据库的数据库。
+                var columns = handle.createQuery("SELECT name FROM pragma_table_info('connections')").mapTo(String.class).list();
+                if (!columns.contains("tags")) {
+                    handle.execute("ALTER TABLE connections ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+                }
+                if (!columns.contains("icon_key")) {
+                    handle.execute("ALTER TABLE connections ADD COLUMN icon_key TEXT NOT NULL DEFAULT ''");
+                }
             });
             log.info("Database schema initialized");
         } catch (Exception e) {
@@ -154,6 +162,8 @@ public class DatabaseFactory {
                     "authentication_type      TEXT    NOT NULL DEFAULT 'PASSWORD'," +
                     "host_key_verification_mode TEXT  NOT NULL DEFAULT 'STRICT'," +
                     "description              TEXT," +
+                    "tags                     TEXT    NOT NULL DEFAULT ''," +
+                    "icon_key                 TEXT    NOT NULL DEFAULT ''," +
                     "default_remote_path      TEXT," +
                     "favorite                 INTEGER NOT NULL DEFAULT 0," +
                     "connection_type          TEXT    DEFAULT 'SSH'," +
@@ -166,11 +176,11 @@ public class DatabaseFactory {
 
             // 3. 复制数据：先不带 vault_entry_id（该列在旧表中不存在）
             h.execute("INSERT INTO connections_new (id, display_name, host, port, username, " +
-                    "authentication_type, host_key_verification_mode, description, default_remote_path, " +
+                    "authentication_type, host_key_verification_mode, description, tags, icon_key, default_remote_path, " +
                     "favorite, connection_type, project_id, folder_id, credential_id, " +
                     "created_at, updated_at) " +
                     "SELECT id, display_name, host, port, username, " +
-                    "authentication_type, host_key_verification_mode, description, default_remote_path, " +
+                    "authentication_type, host_key_verification_mode, description, tags, icon_key, default_remote_path, " +
                     "favorite, connection_type, project_id, folder_id, credential_id, " +
                     "created_at, updated_at FROM connections");
 

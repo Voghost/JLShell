@@ -26,10 +26,13 @@ record TextContent(String text, Charset charset, byte[] bom, String newline, jav
         String newline = raw.contains("\r\n") ? "\r\n" : raw.contains("\r") ? "\r" : "\n";
         var endings = new java.util.ArrayList<String>();
         var matcher = java.util.regex.Pattern.compile("\\r\\n|\\r|\\n").matcher(raw);
-        while (matcher.find()) endings.add(matcher.group());
+        while (matcher.find()) {
+            if (endings.size() >= 19_999) throw new FileStore.EditLimit();
+            endings.add(matcher.group());
+        }
         String normalized = raw.replace("\r\n", "\n").replace('\r', '\n');
         validate(normalized);
-        return new TextContent(raw.replace("\r\n", "\n").replace('\r', '\n'), charset, Arrays.copyOf(bytes, offset), newline, java.util.List.copyOf(endings));
+        return new TextContent(normalized, charset, Arrays.copyOf(bytes, offset), newline, java.util.List.copyOf(endings));
     }
     byte[] encode(String edited) throws IOException {
         validate(edited);
@@ -64,7 +67,7 @@ record TextContent(String text, Charset charset, byte[] bom, String newline, jav
     }
     static void validate(String text) throws IOException {
         if (text.length() > FileStore.TEXT_LIMIT || text.chars().filter(c -> c == '\n').count() >= 20000) {
-            throw new IOException("文本编辑限制为 1 MiB、20000 行");
+            throw new FileStore.EditLimit();
         }
     }
     private static boolean starts(byte[] bytes, int... prefix) {

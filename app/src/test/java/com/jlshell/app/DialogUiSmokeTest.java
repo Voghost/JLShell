@@ -148,7 +148,15 @@ class DialogUiSmokeTest {
 
                 var projectClosed=ProjectManagerDialog.show(owner,profiles,i18n,themes,vault,null,ignored->{});
                 JDialog projects=window("jlshell.projects");
-                edt(() -> { NativeSettingsProbe.assertNative(projects); return null; });
+                edt(() -> {
+                    NativeSettingsProbe.assertNative(projects);
+                    var close = (JButton) named(projects, "dialog.close");
+                    var save = (JButton) named(projects, "projects.save");
+                    assertSame(save.getParent(), close.getParent());
+                    assertNotSame(close, projects.getRootPane().getDefaultButton(),
+                            "Enter in the project name field must not silently discard the draft");
+                    return null;
+                });
                 if(theme==AppTheme.DARK) {
                     edt(() -> {
                         ((JButton) named(projects,"projects.new")).doClick();

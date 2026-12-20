@@ -15,15 +15,22 @@ class RuntimePluginDirectoriesTest {
 
     @Test void previewDirectoryPrecedesInstalledPluginsWithoutChangingNormalLaunch() {
         String oldPreview=System.getProperty("jlshell.ui.preview"), oldDir=System.getProperty("jlshell.preview.plugins");
+        String oldOverlay = System.getProperty("jlshell.preview.programOverlay");
+        Path programs = tempDir.resolve("program-preview");
         Path preview=tempDir.resolve("native-preview"), installed=tempDir.resolve("installed");
         try {
             System.setProperty("jlshell.preview.plugins",preview.toString());
             System.setProperty("jlshell.ui.preview","true");
             assertThat(RuntimePluginDirectories.resolve(installed.toString(),"plugins")).startsWith(preview,installed);
             assertThat(RuntimePluginDirectories.resolve(installed.toString(),"program-plugins")).doesNotContain(preview);
+            System.setProperty("jlshell.preview.programOverlay", programs.toString());
+            assertThat(RuntimePluginDirectories.resolve(installed.toString(),"program-plugins")).startsWith(programs, installed);
+            assertThat(RuntimePluginDirectories.resolve(installed.toString(),"plugins")).doesNotContain(programs);
             System.setProperty("jlshell.ui.preview","false");
+            assertThat(RuntimePluginDirectories.resolve(installed.toString(),"program-plugins")).doesNotContain(programs);
             assertThat(RuntimePluginDirectories.resolve(installed.toString(),"plugins")).doesNotContain(preview).startsWith(installed);
         } finally {
+            restoreProperty("jlshell.preview.programOverlay", oldOverlay);
             restoreProperty("jlshell.ui.preview",oldPreview); restoreProperty("jlshell.preview.plugins",oldDir);
         }
     }
