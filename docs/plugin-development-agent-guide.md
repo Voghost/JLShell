@@ -21,7 +21,7 @@
 
 不要仅因为操作发生在 SSH 会话中，就默认拆成 Session 插件。若功能需要全局设置、登录态、后台 Connector/Agent、项目配置或连接路由，应由一个 Program 插件负责全局生命周期，再通过 `sessionIntegration()` 或其他 Program 扩展点接入会话。
 
-公开 SDK 的 Maven 坐标为 `net.oomn.jlshell:plugin-api` 和 `net.oomn.jlshell:program-api`。本文以 2.2.0 的 Swing 接口为例，页面和设置中心的接入方式见[插件页面指南](plugin-swing-views.md)。独立插件不能通过源码路径依赖桌面端仓库。
+公开 SDK 的 Maven 坐标为 `net.oomn.jlshell:plugin-api` 和 `net.oomn.jlshell:program-api`。本文以 2.2.1 的 Swing 接口为例，页面和设置中心的接入方式见[插件页面指南](plugin-swing-views.md)。独立插件不能通过源码路径依赖桌面端仓库。
 
 ```xml
 <dependency>
