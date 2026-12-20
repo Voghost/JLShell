@@ -203,8 +203,10 @@ public class PreferencesDialog {
                             String selectedSessionId,
                             MemoryReclaimService memoryReclaimService,
                             AccountService accountService,
-                            ShortcutRegistry shortcutRegistry,
+                            ShortcutRegistry suppliedShortcuts,
                             int initialTabIndex, String pluginId) {
+        // The terminal context menu opens preferences without MainWindow's shared registry.
+        ShortcutRegistry shortcutRegistry = suppliedShortcuts != null ? suppliedShortcuts : new ShortcutRegistry(appSettings);
         FontProfile[] pending = { fontProfileService.activeProfile() };
         String[] pendingLang = { appSettings.get("ui.language", null) };
         String[] pendingTheme = { appSettings.get("ui.theme", "DARK") };
@@ -742,7 +744,7 @@ public class PreferencesDialog {
     private static String prettyJson(String json) {
         if (json == null || json.isBlank()) return "{}";
         try {
-            return new com.google.gson.GsonBuilder().setPrettyPrinting().create()
+            return new com.google.gson.GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
                     .toJson(com.google.gson.JsonParser.parseString(json));
         } catch (RuntimeException ignored) {
             return json.trim();

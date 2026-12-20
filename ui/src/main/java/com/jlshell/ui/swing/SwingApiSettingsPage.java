@@ -44,18 +44,22 @@ public final class SwingApiSettingsPage extends JPanel {
         JList<Entry> list = new JList<>(model);
         list.setName("settings-api-methods");
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setFixedCellHeight(48);
+        list.setFixedCellHeight(Math.max(52, 2 * list.getFontMetrics(list.getFont()).getHeight() + 16));
+        list.setFixedCellWidth(1); // Keep long plugin method names within the resizable column.
         list.setCellRenderer((items, entry, index, selected, focus) -> {
-            JPanel cell = new JPanel(new BorderLayout(0, 3));
-            cell.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-            cell.setBackground(selected ? items.getSelectionBackground() : items.getBackground());
-            JLabel name = new JLabel(entry.name());
+            var cell = new JPanel(new BorderLayout(10, 0));
+            var kind = entry.type().equals(i18n.get("api.docs.system")) ? WorkbenchIcon.Kind.SERVER : WorkbenchIcon.Kind.PLUGIN;
+            cell.add(new JLabel(new WorkbenchIcon(kind)), BorderLayout.WEST);
+            var lines = new JPanel(new GridLayout(2, 1, 0, 2));
+            lines.setOpaque(false);
+            var name = new JLabel();
+            name.putClientProperty("html.disable", true);
+            name.setText(entry.name());
             name.setFont(name.getFont().deriveFont(Font.BOLD));
-            name.setForeground(selected ? items.getSelectionForeground() : items.getForeground());
-            JLabel type = new JLabel(entry.type());
-            type.setForeground(selected ? items.getSelectionForeground() : UIManager.getColor("Label.disabledForeground"));
-            cell.add(name, BorderLayout.NORTH); cell.add(type);
-            return cell;
+            lines.add(name);
+            lines.add(SettingsStyle.secondary(new JLabel(entry.type())));
+            cell.add(lines);
+            return SettingsStyle.choice(cell, selected);
         });
         CodePane text = new CodePane();
         text.setName("settings-api-documentation");
@@ -69,7 +73,10 @@ public final class SwingApiSettingsPage extends JPanel {
         sections.addActionListener(e -> menu.show(sections, 0, sections.getHeight()));
         JPanel copies = new JPanel(new BorderLayout(8, 0));
         copies.setOpaque(false);
-        copies.add(new JLabel("JSON-RPC"));
+        var title = new JLabel();
+        title.putClientProperty("html.disable", true);
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 1));
+        copies.add(title);
         JPanel copyActions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
         copyActions.setOpaque(false);
         copyActions.add(copyAll);
@@ -88,15 +95,23 @@ public final class SwingApiSettingsPage extends JPanel {
             menu.add(button);
         }
         detail.add(copies, BorderLayout.NORTH);
-        detail.add(new JScrollPane(text));
+        detail.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 2));
+        detail.add(SettingsStyle.insetScroll(text));
         list.addListSelectionListener(event -> {
             if (event.getValueIsAdjusting()) return;
             Entry selected = list.getSelectedValue();
+            title.setText(selected == null ? "JSON-RPC" : selected.name());
             text.showCode(selected == null ? "" : selected.detail());
             copyAll.setEnabled(selected != null);
             sections.setEnabled(selected != null);
         });
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(list), detail);
+        var methods = SettingsStyle.surface(SettingsStyle.insetScroll(list));
+        var documentation = SettingsStyle.surface(detail);
+        methods.setMinimumSize(new Dimension(140, 80));
+        documentation.setMinimumSize(new Dimension(270, 80));
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, methods, documentation);
+        split.setOpaque(false);
+        split.setDividerSize(12);
         split.setResizeWeight(.3); split.setDividerLocation(230); split.setBorder(BorderFactory.createEmptyBorder());
         JTextField search = new JTextField();
         WorkbenchControls.search(search, i18n.get("api.docs.search"));
@@ -135,8 +150,9 @@ public final class SwingApiSettingsPage extends JPanel {
 
     private static final class CodePane extends JTextPane {
         private static final Pattern TOKENS = Pattern.compile("(https?://[^\\s]+)|(\"(?:\\\\.|[^\"\\\\])*\")|\\b(true|false|null)\\b|(?<![\\w.])(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b|([{}\\[\\],:])");
+        private static final Pattern HEADING = Pattern.compile("(?m)^([\\p{L}][^\\n:]{0,42}):");
         private String code;
-        CodePane() { setEditable(false); setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); }
+        CodePane() { setEditable(false); setMargin(new Insets(4, 0, 6, 10)); }
         void showCode(String value) { code = value; setText(value); highlight(); setCaretPosition(0); }
         @Override public void updateUI() { super.updateUI(); if (code != null) highlight(); }
         private void highlight() {
@@ -144,14 +160,28 @@ public final class SwingApiSettingsPage extends JPanel {
             SimpleAttributeSet normal = new SimpleAttributeSet();
             StyleConstants.setForeground(normal, UIManager.getColor("TextPane.foreground"));
             StyleConstants.setFontFamily(normal, Font.MONOSPACED);
+            StyleConstants.setFontSize(normal, UIManager.getFont("Label.font").getSize());
+            StyleConstants.setLineSpacing(normal, .16f);
+            document.setParagraphAttributes(0, document.getLength(), normal, true);
             document.setCharacterAttributes(0, document.getLength(), normal, true);
             var matcher = TOKENS.matcher(code);
             while (matcher.find()) {
-                Color color = matcher.group(1) != null ? UIManager.getColor("JLShell.formLink")
-                        : matcher.group(2) != null ? UIManager.getColor("Label.disabledForeground")
-                        : matcher.group(3) != null ? UIManager.getColor("Component.focusColor") : UIManager.getColor("TextPane.foreground");
-                SimpleAttributeSet token = new SimpleAttributeSet(); StyleConstants.setForeground(token, color);
+                boolean key = matcher.group(2) != null && matcher.end() < code.length() && code.charAt(matcher.end()) == ':';
+                Color color = key || matcher.group(1) != null || matcher.group(3) != null || matcher.group(4) != null
+                        ? SwingTheme.color("formLink") : matcher.group(5) != null ? SwingTheme.color("secondary")
+                        : UIManager.getColor("TextPane.foreground");
+                var token = new SimpleAttributeSet();
+                StyleConstants.setForeground(token, color);
                 document.setCharacterAttributes(matcher.start(), matcher.end() - matcher.start(), token, false);
+            }
+            var heading = new SimpleAttributeSet();
+            StyleConstants.setFontFamily(heading, UIManager.getFont("Label.font").getFamily());
+            StyleConstants.setBold(heading, true);
+            StyleConstants.setForeground(heading, SwingTheme.color("formLink"));
+            var labels = HEADING.matcher(code);
+            while (labels.find()) {
+                if (!code.startsWith("//", labels.end()))
+                    document.setCharacterAttributes(labels.start(), labels.end() - labels.start(), heading, false);
             }
         }
     }

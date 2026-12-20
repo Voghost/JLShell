@@ -471,8 +471,7 @@ public final class SwingPreferencesDialog {
         Color base = SwingTheme.color("panel");
         navigation.setBackground(new Color(base.getRGB()));
         tree.setOpaque(false);
-        Color accent = UIManager.getColor("Component.focusColor");
-        Color highlight = com.formdev.flatlaf.util.ColorFunctions.mix(accent, base, .24f);
+        Color highlight = SwingTheme.color("tabSelection");
         if (tree.getCellRenderer() instanceof DefaultTreeCellRenderer renderer)
             renderer.setBackgroundSelectionColor(highlight);
         tree.putClientProperty("FlatLaf.style", java.util.Map.of(

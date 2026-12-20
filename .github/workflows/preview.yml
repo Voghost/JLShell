@@ -186,6 +186,7 @@ jobs:
           EOF
 
           APP_BUNDLE="dist/mac-work/JLShellPreview.app"
+          bash .github/scripts/build_mac_notifications.sh "$APP_BUNDLE" "$JDK"
           codesign --force --deep --sign - "$APP_BUNDLE"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 

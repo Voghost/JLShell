@@ -227,6 +227,7 @@ assemble_mac() {
 EOF
     ok "macOS .app bundle created"
 
+    bash "$SCRIPT_DIR/.github/scripts/build_mac_notifications.sh" "$app_bundle" "$jdk"
     sign_mac_bundle "$app_bundle"
 
     # Package as .zip (user can drag .app to Applications)

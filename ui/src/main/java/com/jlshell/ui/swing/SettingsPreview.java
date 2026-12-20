@@ -20,8 +20,9 @@ abstract class SettingsPreview extends JComponent {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setPaint(new LinearGradientPaint(0, height, width, 0, new float[]{0, .4f, .7f, 1},
-                    new Color[]{new Color(0x39AEBC), new Color(0x224592), new Color(0x886AE3), new Color(0xE092AE)}));
+            g.setPaint(new LinearGradientPaint(0, height, width, 0, new float[]{0, .55f, 1},
+                    new Color[]{SwingTheme.color("tabBorder"), SwingTheme.color("headerTint"),
+                            SwingTheme.color("tabSelection")}));
             g.fillRoundRect(0, 0, width, height, 22, 22);
             g.translate(INSET, INSET);
             width -= 2 * INSET;
