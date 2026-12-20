@@ -9,10 +9,11 @@ final class PreviewBar {
     private PreviewBar() {}
 
     static JLabel muted(String text) {
-        var label = new JLabel(text);
+        var label = new JLabel(text) {
+            @Override public Color getForeground() { return CodeEditors.color("secondary", "Label.foreground"); }
+        };
         label.putClientProperty("html.disable", true);
         label.putClientProperty("JLShell.secondaryForeground", true);
-        label.setForeground(CodeEditors.color("secondary", "Label.foreground"));
         return label;
     }
 
@@ -20,12 +21,18 @@ final class PreviewBar {
         var bar = new JPanel(new BorderLayout(10, 0)) {
             @Override protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
+                var fill = (Graphics2D) g.create();
+                fill.setColor(CodeEditors.color(top ? "formRaised" : "formBackground", "Panel.background"));
+                fill.setComposite(AlphaComposite.SrcOver.derive(top ? .35f : .18f));
+                fill.fillRect(0, 0, getWidth(), getHeight());
+                fill.dispose();
                 g.setColor(CodeEditors.color("border", "controlShadow"));
                 g.fillRect(0, top ? getHeight()-1 : 0, getWidth(), 1);
             }
         };
+        bar.setOpaque(false);
         int pad = top ? 8 : 4;
-        bar.setBorder(BorderFactory.createEmptyBorder(pad, 14, pad, 12));
+        bar.setBorder(BorderFactory.createEmptyBorder(pad, 12, pad, 12));
         return bar;
     }
 
@@ -77,9 +84,34 @@ final class PreviewBar {
     }
 
     static JButton tool(Glyph icon, String tip) {
-        var button = new JButton(icon);
+        var button = new JButton(icon) {
+            @Override protected void paintComponent(Graphics g) {
+                boolean active = isSelected() || isFocusOwner();
+                if (isEnabled() && (active || getModel().isRollover() || getModel().isPressed())) {
+                    var fill = (Graphics2D) g.create();
+                    fill.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    Color accent = CodeEditors.color("formLink", "Label.foreground");
+                    fill.setColor(active ? accent : getForeground());
+                    fill.setComposite(AlphaComposite.SrcOver.derive(getModel().isPressed() ? .22f : active ? .15f : .09f));
+                    int arc = Math.max(10, UIManager.getInt("Component.arc"));
+                    fill.fillRoundRect(1, 1, getWidth() - 2, getHeight() - 2, arc, arc);
+                    if (isFocusOwner()) {
+                        fill.setComposite(AlphaComposite.SrcOver.derive(.85f));
+                        fill.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, arc, arc);
+                    }
+                    fill.dispose();
+                }
+                super.paintComponent(g);
+            }
+        };
         button.putClientProperty("jlshell.ideaForm", false);
         button.putClientProperty("JButton.buttonType", "toolBarButton");
+        button.setBorder(BorderFactory.createEmptyBorder());
+        button.setContentAreaFilled(false);
+        button.setFocusPainted(false);
+        button.setRolloverEnabled(true);
+        button.setMinimumSize(new Dimension(28,28));
+        button.setMaximumSize(new Dimension(30,30));
         button.setPreferredSize(new Dimension(30,30));
         button.setToolTipText(tip);
         button.getAccessibleContext().setAccessibleName(tip);
@@ -95,8 +127,8 @@ final class PreviewBar {
             g.translate(x,y);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setStroke(new BasicStroke(1.45f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.setColor(c instanceof AbstractButton b && b.isSelected()
-                    ? CodeEditors.color("formLink", "Label.foreground") : c.getForeground());
+            g.setColor(c != null && !c.isEnabled() ? UIManager.getColor("Label.disabledForeground")
+                    : CodeEditors.color("icon", "Label.foreground"));
             switch (this) {
                 case COPY -> { g.drawRoundRect(5,5,9,9,3,3); g.drawPolyline(new int[]{2,2,10},new int[]{10,2,2},3); }
                 case SEARCH -> { g.drawOval(2,2,9,9); g.drawLine(10,10,14,14); }
