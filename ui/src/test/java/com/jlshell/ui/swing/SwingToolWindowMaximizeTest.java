@@ -2,6 +2,7 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.support.SwingExecutors;
 import com.jlshell.core.support.RecentApplicationLogs;
+import com.jlshell.plugin.loader.store.WorkbenchOptions;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.theme.AppTheme;
@@ -128,17 +129,44 @@ class SwingToolWindowMaximizeTest {
                 var terminal = new JPanel();
                 var program = new JPanel();
                 var history = new JPanel();
-                workbench.setWelcomeTools(Map.of("AI Agent",
+                workbench.setWelcomeTools(List.of(new SwingWorkbench.ProgramTool("assistant", "AI Agent",
                         () -> {
                             if (!workbench.revealProgramWorkspace("assistant"))
                                 workbench.addProgramWorkspace("assistant", "AI Agent", program, history);
-                        }));
+                        }), new SwingWorkbench.ProgramTool("example.storage", "Database",
+                                new WorkbenchOptions("database", 100, true, false), () ->
+                                workbench.addProgramWorkspace("example.storage", "Database", new JPanel(), new JPanel()))));
                 workbench.show();
                 workbench.addTab("terminal", "Terminal", terminal, noop);
                 var frame = workbench.frame();
                 var rail = named(frame, "workspace.leftStripe", JPanel.class);
-                var shortcut = (JToggleButton) named(rail, "workspace.programStripe", JPanel.class).getComponent(0);
+                var shortcut = (JToggleButton) named(rail, "workspace.programStripe", JPanel.class).getComponent(1);
                 var connectionButton = named(rail, "workspace.connectionStripe", JButton.class);
+                var database = (JToggleButton) shortcut.getParent().getComponent(0);
+                assertEquals(WorkbenchIcon.Kind.CHAT, ((WorkbenchIcon) shortcut.getIcon()).kind());
+                assertEquals(WorkbenchIcon.Kind.DATABASE, ((WorkbenchIcon) database.getIcon()).kind());
+                database.doClick();
+                frame.validate();
+                assertTrue(database.isSelected());
+                assertFalse(connectionButton.isSelected());
+                assertNull(named(frame, "workspace.sidebarSections", JSplitPane.class).getTopComponent());
+                connectionButton.doClick();
+                frame.validate();
+                assertTrue(connectionButton.isSelected());
+                assertFalse(database.isSelected());
+                assertTrue(terminal.isShowing());
+                database.doClick();
+                frame.validate();
+                assertTrue(database.isSelected());
+                assertFalse(terminal.isShowing());
+                database.doClick();
+                frame.validate();
+                assertFalse(database.isSelected());
+                assertFalse(terminal.isShowing(), "Folding navigation must preserve the workbench");
+                connectionButton.doClick();
+                assertTrue(connectionButton.isSelected(), "Switching from an exclusive tool must keep SSH visible");
+                frame.validate();
+                assertTrue(terminal.isShowing());
                 var connections = named(frame, "workspace.connectionTree", JScrollPane.class);
                 var sidebar = named(frame, "workspace.sidebarSections", JSplitPane.class);
                 var connect = named(frame, "workspace.connect", JButton.class);

@@ -65,8 +65,50 @@ META-INF/jlshell-plugin.json
 | `repository` | 否 | HTTPS 源码仓库地址 |
 | `minHostVersion` | 否 | 最低兼容 JLShell SemVer |
 | `maxHostVersion` | 否 | 最高兼容 JLShell SemVer |
+| `workbench` | 否 | PROGRAM 工作台的左侧入口与导航选项 |
 
 清单 `id`、`version` 和 `scope` 必须与网站中创建的插件及版本声明一致。
+
+## 程序级工作台
+
+实现 `JlShellProgramPlugin.workbenchView(context)` 并返回非空的 Swing 组件供应器，即可获得欢迎页和左上工具栏入口。
+如需提供导航树，还应实现带 `navigation`、`reveal` 参数的重载，在创建工作台时将导航组件交给 `navigation.accept(...)`。
+工具栏入口由宿主根据已启用的插件清单生成，按插件 ID 区分同名工具，不需要改动 Java SDK。
+
+数据库连接工具可在静态清单根对象中加入以下字段。
+
+```json
+{
+  "workbench": {
+    "icon": "database",
+    "order": 100,
+    "navigation": "exclusive",
+    "acceptsSsh": false
+  }
+}
+```
+
+| 选项 | 声明了 `workbench` 时的默认值 | 作用 |
+| --- | --- | --- |
+| `icon` | `plugin` | 使用宿主单色图标，如 `database`、`server`、`chat`、`terminal`、`folder`、`monitor`、`computer`。未知名称使用插件图标。 |
+| `order` | `500` | SSH 固定在首位，其余工具按整数升序排列，同序按插件 ID 排列。空间不足时可在更多菜单中打开。 |
+| `navigation` | `shared` | `shared` 将导航放在 SSH 连接列表下方。`exclusive` 让导航占用整个左栏，点击 SSH 可返回终端。 |
+| `acceptsSsh` | `false` | 设为 `true` 且实现 `addWorkbenchConnection` 后可通过 SSH 连接右键菜单添加连接。此设置只控制菜单展示，不授予任何额外权限。 |
+
+旧插件可以省略整个 `workbench` 对象。此时宿主保留会话图标、共享导航和 SSH 右键菜单，排序值为 500。
+旧版宿主会忽略可选的 `workbench` 字段。
+
+### 与终端共用标签及分屏
+
+使用 SDK 2.2.0 的程序插件可在工作台根组件上设置 `jlshell.workspace.tabs.v1 = Boolean.TRUE`。
+支持此功能的宿主在挂载时将该属性替换为 `BiConsumer<String, JComponent>`。
+调用前请检查实际类型，旧宿主仍由插件自行展示页面。未声明此属性的插件保持独立工作台。
+
+- 通过 `accept("open", page)` 打开新页面，重复传入同一组件会定位已有页面。首次打开业务页时，宿主移除临时的插件欢迎标签。页面必须是尚未加入其他容器的组件。
+- 首次打开前可在页面设置 `jlshell.tab.title`、`jlshell.tab.tooltip` 两项纯文本及 `jlshell.tab.icon` 单色 Swing 图标。标题和提示不得含密钥、令牌或连接 URL。
+- 用户关闭标签时，宿主调用页面可选的 `jlshell.tab.close`（`BooleanSupplier`）。需要保留草稿时返回 `false`，否则由插件清理业务状态并返回 `true`。
+- 插件已自行确认断开连接并清理页面时，可调用 `accept("remove", page)` 直接移除。插件停用后旧回调失效，插件仍应在 `deactivate` 中释放全部资源。
+- 宿主将该工作台最近选中的页面写到根组件的 `jlshell.workspace.active.v1`。组件操作在 EDT 进行。页面与终端共享排序、分屏和标签菜单，不会取得终端会话身份。
 
 ## SPI 文件
 

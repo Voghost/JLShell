@@ -10,7 +10,7 @@ import java.awt.geom.Path2D;
 
 /** 独立的 16px 线条图标，使用逻辑坐标，由 Swing 的 HiDPI 变换缩放。 */
 public record WorkbenchIcon(Kind kind) implements Icon {
-    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, GLASS, THEME, KEYBOARD, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, ENTER_FOCUS, EXIT_FOCUS, EXPAND_ALL, COLLAPSE_ALL, BELL, CHAT }
+    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, GLASS, THEME, KEYBOARD, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, ENTER_FOCUS, EXIT_FOCUS, EXPAND_ALL, COLLAPSE_ALL, BELL, CHAT, DATABASE }
     public int getIconWidth() { return 16; }
     public int getIconHeight() { return 16; }
 
@@ -157,6 +157,13 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                     g.drawLine(12, 6, 15, 6); g.drawLine(12, 10, 15, 10);
                 }
                 case TERMINAL -> { g.drawRoundRect(1, 2, 14, 12, 2, 2); g.drawLine(4, 5, 7, 8); g.drawLine(7, 8, 4, 11); g.drawLine(9, 11, 12, 11); }
+                case DATABASE -> {
+                    g.drawOval(2, 1, 12, 4);
+                    g.drawLine(2, 3, 2, 13);
+                    g.drawLine(14, 3, 14, 13);
+                    g.drawArc(2, 6, 12, 4, 180, 180);
+                    g.drawArc(2, 11, 12, 4, 180, 180);
+                }
                 case CHAT -> {
                     Path2D bubble = new Path2D.Double();
                     bubble.moveTo(4, 2); bubble.lineTo(12, 2); bubble.quadTo(14, 2, 14, 4);

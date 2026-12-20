@@ -1,6 +1,7 @@
 package com.jlshell.plugin.loader.store;
 
 import com.jlshell.plugin.api.PluginScope;
+import com.jlshell.plugin.loader.PluginJarLoader;
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +21,32 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PluginInstallerTest {
+
+    @Test
+    void workbenchHintsAreScopedToTheValidatedPluginGeneration(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        Path path = root.resolve("plugin.jar");
+        Files.write(path, jar("1.0.0", PluginScope.PROGRAM));
+        try (var legacy = PluginJarLoader.open(path, PluginScope.PROGRAM, getClass().getClassLoader())) {
+            String updated = descriptor("1.1.0", PluginScope.PROGRAM).replaceFirst("\\{", """
+                    {
+                      "workbench": { "icon": "database", "order": 100, "navigation": "exclusive", "acceptsSsh": false },
+                    """);
+            Files.write(path, jar("1.1.0", PluginScope.PROGRAM, updated));
+            try (var current = PluginJarLoader.open(path, PluginScope.PROGRAM, getClass().getClassLoader())) {
+                assertThat(current.workbench()).isEqualTo(new WorkbenchOptions("database", 100, true, false));
+                assertThat(legacy.workbench()).isEqualTo(new WorkbenchOptions("chat", 500, false, true));
+            }
+        }
+    }
+
+    @Test
+    void workbenchHintsRequireBooleanSshOptInAndTolerateInvalidFields() {
+        var invalid = com.google.gson.JsonParser.parseString("""
+                {"icon":{}, "order":1.2, "navigation":"unknown", "acceptsSsh":"true"}
+                """);
+        assertThat(WorkbenchOptions.parse(invalid)).isEqualTo(new WorkbenchOptions("plugin", 500, false, false));
+        assertThat(WorkbenchOptions.parse(com.google.gson.JsonParser.parseString("{\"acceptsSsh\":true}")).acceptsSsh()).isTrue();
+    }
 
     @Test
     void programReplacementRecoversFromDuplicateAndRestoresFailedActivation(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
@@ -279,6 +306,10 @@ class PluginInstallerTest {
     }
 
     private static byte[] jar(String version, PluginScope scope, boolean includeDescriptor) throws Exception {
+        return jar(version, scope, includeDescriptor ? descriptor(version, scope) : null);
+    }
+
+    private static byte[] jar(String version, PluginScope scope, String descriptor) throws Exception {
         Manifest manifest = new Manifest();
         Attributes attributes = manifest.getMainAttributes();
         attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
@@ -287,9 +318,9 @@ class PluginInstallerTest {
         attributes.putValue(PluginInstaller.MANIFEST_PLUGIN_SCOPE, scope.name());
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (JarOutputStream jar = new JarOutputStream(out, manifest)) {
-            if (includeDescriptor) {
+            if (descriptor != null) {
                 jar.putNextEntry(new JarEntry(PluginPackageDescriptor.PATH));
-                jar.write(descriptor(version, scope).getBytes(StandardCharsets.UTF_8));
+                jar.write(descriptor.getBytes(StandardCharsets.UTF_8));
                 jar.closeEntry();
             }
             String spi = scope == PluginScope.PROGRAM

@@ -5,6 +5,8 @@ import com.jlshell.plugin.api.PluginCompatibilityStatus;
 import com.jlshell.plugin.api.PluginMetadata;
 import com.jlshell.plugin.api.PluginScope;
 import com.jlshell.plugin.api.ProgramPluginContext;
+import com.jlshell.plugin.loader.PluginJarLoader;
+import com.jlshell.plugin.loader.store.WorkbenchOptions;
 
 public record ProgramPluginDescriptor(
         String id,
@@ -19,6 +21,11 @@ public record ProgramPluginDescriptor(
         JlShellProgramPlugin instance,
         ProgramPluginContext context
 ) {
+    public WorkbenchOptions workbench() {
+        return instance.getClass().getClassLoader() instanceof PluginJarLoader loader
+                ? loader.workbench() : WorkbenchOptions.LEGACY;
+    }
+
     public PluginMetadata metadata() {
         return new PluginMetadata(
                 id,

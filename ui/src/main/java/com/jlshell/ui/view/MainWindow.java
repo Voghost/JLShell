@@ -319,12 +319,12 @@ public class MainWindow {
     }
 
     private void refreshProgramWorkbenches(SwingWorkbench view) {
-        var tools = new java.util.LinkedHashMap<String, Runnable>();
         var plugins = workbenchPlugins();
         Set<String> enabled = plugins.stream().map(ProgramPluginDescriptor::id).collect(Collectors.toSet());
         view.retainProgramWorkspaces(enabled);
-        plugins.forEach(plugin -> tools.put(plugin.instance().displayName(i18nService.getLocale()), () -> openProgramWorkbench(plugin, null)));
-        view.setWelcomeTools(tools);
+        view.setWelcomeTools(plugins.stream().map(plugin -> new SwingWorkbench.ProgramTool(plugin.id(),
+                plugin.instance().displayName(i18nService.getLocale()), plugin.workbench(),
+                () -> openProgramWorkbench(plugin, null))).toList());
     }
 
     private List<Item> sidebarContextMenu(SidebarItem item) {
@@ -334,9 +334,10 @@ public class MainWindow {
             items.add(action("action.refresh", this::loadConnections));
         }
         if (item instanceof SidebarItem.ConnectionItem connection && connection.connectionType() == ConnectionType.SSH) {
-            workbenchPlugins().forEach(plugin -> items.add(SwingMenuBridge.action(
-                    i18nService.get("welcome.addToProgramWorkbench", plugin.instance().displayName(i18nService.getLocale())),
-                    () -> openProgramWorkbench(plugin, connection.id()))));
+            workbenchPlugins().stream().filter(plugin -> plugin.workbench().acceptsSsh())
+                    .forEach(plugin -> items.add(SwingMenuBridge.action(
+                            i18nService.get("welcome.addToProgramWorkbench", plugin.instance().displayName(i18nService.getLocale())),
+                            () -> openProgramWorkbench(plugin, connection.id()))));
         }
         return items;
     }
@@ -369,7 +370,11 @@ public class MainWindow {
                     };
                     content.putClientProperty("jlshell.openNativeCli.v1", openCli);
                 }
-                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()), content, navigation.get());
+                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()),
+                        content, navigation.get(), workspaceTabs::add, page -> {
+                            workspaceTabs.remove(page);
+                            afterWorkspaceTabRemoved();
+                        });
             } catch (RuntimeException | LinkageError error) {
                 log.warn("Could not open Program workbench {}", plugin.id(), error);
             }
@@ -599,6 +604,7 @@ public class MainWindow {
         if(id!=null) com.jlshell.plugin.loader.HostExtensionRegistry.unbind(id);
         workspaceTabs.remove(tab); withSwing(view -> view.removeTab(tab)); updateWindowTitle(); }
     private void closeTab(WorkspacePage tab) {
+        if (tab instanceof ProgramTab plugin) { plugin.requestClose(); return; }
         if (!closingTabs.add(tab)) return;
         CompletableFuture<Void> closed;
         if (tab instanceof SessionWorkspaceTab session) closed = session.closeWorkspace();
