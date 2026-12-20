@@ -18,7 +18,7 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
     private volatile boolean active;
     public String id() { return "com.jlshell.file-preview"; }
     public String displayName() { return "文件预览与编辑"; }
-    public String version() { return "1.1.0"; }
+    public String version() { return "1.1.1"; }
     public String author() { return "JLShell"; }
     public String minHostVersionInclusive() { return "0.2.4"; }
     public String description() { return "本地与 SFTP 代码高亮、日志跟随与搜索、保存前对比和图片预览。"; }

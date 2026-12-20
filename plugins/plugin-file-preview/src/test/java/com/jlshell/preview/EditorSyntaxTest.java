@@ -12,6 +12,21 @@ import static org.fife.ui.rsyntaxtextarea.SyntaxConstants.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class EditorSyntaxTest {
+    @Test void textSelectionTracksHostThemeChanges() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var previous = UIManager.get("JLShell.textSelection");
+            try {
+                var editor = CodeEditors.create("sample.java", true);
+                for (var tint : List.of(new Color(0x344777), new Color(0xc8dafa))) {
+                    UIManager.put("JLShell.textSelection", tint);
+                    CodeEditors.theme(editor);
+                    assertEquals(tint, editor.getSelectionColor());
+                    assertEquals(editor.getForeground(), editor.getSelectedTextColor());
+                }
+            } finally { UIManager.put("JLShell.textSelection", previous); }
+        });
+    }
+
     @Test void selectedPreviewToolsKeepTheHostIconColor() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var old = UIManager.get("JLShell.icon");
