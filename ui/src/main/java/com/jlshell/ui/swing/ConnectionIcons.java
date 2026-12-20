@@ -81,10 +81,7 @@ public final class ConnectionIcons {
     /** 在后台预热一次。绘制只读取缓存的矢量轮廓，换肤时按新主题着色。 */
     static synchronized void prepareIcons() {
         if (prepared) return;
-        BundledFontLoader.ensureAwtRegistered();
-        var font = new Font(BundledFontLoader.BUNDLED_FONT_FAMILY, Font.PLAIN, 64);
-        // 部分平台按 TTF 的 family name 注册短名，另一些按 typographic family 注册长名。
-        if (Font.DIALOG.equals(font.getFamily(Locale.ROOT))) font = new Font("SauceCodePro NFM", Font.PLAIN, 64);
+        var font = BundledFontLoader.regularFont(64);
         if (Font.DIALOG.equals(font.getFamily(Locale.ROOT))) return;
         var context = new FontRenderContext(null, true, true);
         var icons = new Outlines(font, context);

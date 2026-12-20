@@ -155,6 +155,11 @@
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.4.2</version>
                 <configuration>
+                    <!-- Installer inputs stay in the source tree. Swing uses icons/brand/. -->
+                    <excludes>
+                        <exclude>icons/app_icon.*</exclude>
+                        <exclude>icons/jlshell_app_icon*</exclude>
+                    </excludes>
                     <archive>
                         <manifest>
                             <mainClass>com.jlshell.app.Launcher</mainClass>

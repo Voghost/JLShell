@@ -292,7 +292,7 @@ jobs:
             echo "::warning::macOS app is ad-hoc signed only. Users may need to remove quarantine or use Open Anyway until Developer ID notarization is configured."
           fi
 
-          ditto -c -k --keepParent "$APP_BUNDLE" dist/JLShell-${VERSION}-mac.zip
+          ditto -c -k --keepParent --zlibCompressionLevel 9 "$APP_BUNDLE" dist/JLShell-${VERSION}-mac.zip
 
       - uses: actions/upload-artifact@v4
         with:
