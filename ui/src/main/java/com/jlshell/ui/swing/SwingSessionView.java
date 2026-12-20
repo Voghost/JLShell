@@ -62,6 +62,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     private boolean closed;
     private String statusName = "", statusAddress = "", connectionState = "connecting";
     private boolean localSession;
+    private com.jlshell.core.support.RecentApplicationLogs.Connection notificationTarget;
     private java.time.Instant connectedAt;
 
     SwingStatusBar.SessionInfo statusInfo() {
@@ -86,6 +87,11 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
 
     /** 配置会话后，在 EDT 延迟创建终端与工具窗口。 */
     public static CompletableFuture<SwingSessionView> create(SessionWorkspaceTab source, ThemeService themes, I18nService i18n) {
+        return create(source, themes, i18n, os -> {});
+    }
+
+    public static CompletableFuture<SwingSessionView> create(SessionWorkspaceTab source, ThemeService themes,
+            I18nService i18n, java.util.function.Consumer<String> systemChanged) {
         WorkspaceTabs model = source.getInnerTabPane();
         var initial = source.getTerminalWorkspaceView();
         var future = SwingExecutors.supplyOnEdtAsync(() -> {
@@ -106,8 +112,10 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         java.util.function.Consumer<TerminalWorkspaceView> configure = controller -> {
             controller.setNativeTerminalHost(host);
             var files = source.prepareNativeFiles();
-            var monitor = SwingServerMonitor.prepare(controller, i18n);
+            var monitor = SwingServerMonitor.prepare(controller, i18n, systemChanged);
             future.thenAccept(view -> SwingUtilities.invokeLater(() -> {
+                view.notificationTarget = new com.jlshell.core.support.RecentApplicationLogs.Connection(
+                        source.getConnectionProfile().id(), source.getSessionId());
                 view.terminalView = controller; view.installFiles(files); view.installChrome(monitor);
             }));
         };
@@ -142,6 +150,8 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         add(terminal, BorderLayout.CENTER);
         navigation.setLayout(new javax.swing.BoxLayout(navigation, javax.swing.BoxLayout.Y_AXIS));
         navigation.setOpaque(false);
+        monitoring.setOpaque(false);
+        rightHost.setOpaque(false);
     }
 
     public SwingSftpBrowser ensureFiles() {
@@ -307,6 +317,13 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         selectToolPage(index >= 0 ? index : 2);
     }
 
+    boolean prepareNotification(int index, java.util.UUID turn) {
+        if (closed || index < 1 || index >= pageTabs.size()) return false;
+        if (index == 1) return files != null || fileComponent != null;
+        var page = pluginPages.get(pageTabs.get(index));
+        return page != null && com.jlshell.plugin.loader.PluginNotifications.focusTurn(page.viewContent(), turn);
+    }
+
     void selectToolPage(int index) {
         if (closed || index < 1 || index >= pageTabs.size()) return;
         WorkspacePage tab = pageTabs.get(index);
@@ -470,6 +487,10 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         revalidate();
     }
 
+    void requestTerminalFocus() {
+        if (!closed && handle != null && handle.component().isShowing()) handle.requestFocus();
+    }
+
     public void attach(TerminalViewHandle viewHandle) {
         SwingUtilities.invokeLater(() -> {
             if (closed) return;
@@ -523,7 +544,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             if (closed) return;
             if (connectionState.equals("connected")) {
                 com.jlshell.core.support.RecentApplicationLogs.shared().append(java.time.Instant.now(), "INFO", "Connection",
-                        i18n.get("statusbar.sessionEnded", statusName));
+                        i18n.get("statusbar.sessionEnded", statusName), notificationTarget);
             }
             handle = null; connectionState = "disconnected"; connectedAt = null;
             if (status != null) status.disconnected();

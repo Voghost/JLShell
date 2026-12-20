@@ -1,9 +1,11 @@
 package com.jlshell.ui.swing;
 
+import com.jlshell.plugin.loader.PluginNotifications;
 import com.jlshell.plugin.api.PluginMetadata;
 import com.jlshell.plugin.api.PluginScope;
 import com.jlshell.plugin.loader.store.*;
 import com.jlshell.ui.service.I18nService;
+import com.jlshell.ui.swing.PluginUpdates.State;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -36,7 +38,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     private final PluginInstaller installer;
     private final JPanel cards = new JPanel(new CardLayout());
     private final JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-    private final JToggleButton installedTab;
+    private final JToggleButton marketTab, installedTab;
     private final DefaultListModel<Entry> installedModel = new DefaultListModel<>();
     private final DefaultListModel<PluginStoreListing> marketModel = new DefaultListModel<>();
     private final JList<Entry> installedList = new JList<>(installedModel) { @Override public boolean getScrollableTracksViewportWidth() { return true; } };
@@ -50,7 +52,10 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     private final Map<String, JComponent> settingsPages = new HashMap<>();
     private List<Entry> installed = List.of();
     private JButton marketInstall;
-    private boolean closed, operating;
+    private JButton installedUpdate;
+    private Map<String, PluginStoreListing> catalog = Map.of();
+    private boolean closed, operating, installedReady, approved, catalogReady;
+    private long installedRevision;
     private long searchRevision, detailRevision;
 
     public SwingPluginSettingsPage(String baseUrl, String hostVersion, I18nService i18n, Runtime runtime) {
@@ -68,12 +73,28 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         search = new JButton(i18n.get("plugins.store.searchButton"));
         updates = new JButton(i18n.get("plugins.store.checkUpdates"));
         SettingsStyle.page(this);
-        installedList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.metadata().displayName(),
-                entry.metadata().description(), scopeName(entry.metadata().scope()) + "   ·   " + entry.metadata().version(),
-                i18n.get(entry.enabled() ? "plugins.store.enabled" : "plugins.store.disabled"), entry.icon(), selected));
-        marketList.setCellRenderer((list, entry, index, selected, focused) -> cell(list, entry.displayName(),
-                entry.description(), scopeName(entry.scope()) + "   ·   " + entry.latestVersion() + "   ·   ↓ " + entry.downloads(),
-                isInstalled(entry) ? i18n.get("plugins.store.installedBadge") : null, marketIcon(entry), selected));
+        installedList.setName("plugins.installedList");
+        marketList.setName("plugins.marketList");
+        installedList.setCellRenderer((list, entry, index, selected, focused) -> {
+            var meta = entry.metadata();
+            var next = updateFor(meta);
+            String version = meta.version() + (next == null ? "" : " → " + next.latestVersion());
+            return cell(list, meta.displayName(), meta.description(), scopeName(meta.scope()) + "   ·   " + version,
+                    next == null ? i18n.get(entry.enabled() ? "plugins.store.enabled" : "plugins.store.disabled")
+                            : i18n.get("plugins.store.available"), entry.icon(), selected);
+        });
+        marketList.setCellRenderer((list, entry, index, selected, focused) -> {
+            State state = stateOf(entry);
+            String badge = switch (state) {
+                case UPDATE -> i18n.get("plugins.store.available");
+                case CURRENT, LOCAL_NEWER, UNKNOWN -> i18n.get("plugins.store.installedBadge");
+                default -> null;
+            };
+            String version = state == State.UPDATE ? local(entry).version() + " → " + entry.latestVersion()
+                    : entry.latestVersion() + "   ·   ↓ " + entry.downloads();
+            return cell(list, entry.displayName(), entry.description(), scopeName(entry.scope()) + "   ·   " + version,
+                    badge, marketIcon(entry), selected);
+        });
         WorkbenchControls.search(marketSearch, i18n.get("plugins.store.search"));
         WorkbenchControls.search(installedSearch, i18n.get("plugins.store.searchInstalled"));
         progress.setVisible(false);
@@ -81,7 +102,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         installedDetail.add(empty("plugins.store.selectInstalledHint"));
         cards.add(workspace(marketSearch, marketScope, search, marketList, marketDetail, marketStatus, progress), "market");
         cards.add(workspace(installedSearch, installedScope, updates, installedList, installedDetail, installedStatus, null), "installed");
-        JToggleButton marketTab = sectionButton(i18n.get("plugins.store.marketplace"), true);
+        marketTab = sectionButton(i18n.get("plugins.store.marketplace"), true);
         installedTab = sectionButton(i18n.get("plugins.store.installed", 0), false);
         marketTab.setName("settings.pluginTab.0");
         installedTab.setName("settings.pluginTab.1");
@@ -95,7 +116,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         add(cards);
         search.addActionListener(event -> search());
         marketSearch.addActionListener(event -> search());
-        marketScope.addActionListener(event -> search());
+        marketScope.addActionListener(event -> filterMarket(null));
         installedScope.addActionListener(event -> filterInstalled());
         installedSearch.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent event) { filterInstalled(); }
@@ -104,7 +125,10 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         });
         marketList.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showMarket(marketList.getSelectedValue()); });
         installedList.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) showInstalled(installedList.getSelectedValue()); });
-        updates.addActionListener(event -> checkUpdates());
+        updates.addActionListener(event -> {
+            if (!installedReady) refreshInstalled();
+            search();
+        });
         SettingsStyle.controls(this);
         refreshInstalled();
         search();
@@ -221,9 +245,16 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         caption.add(title);
         if (state != null) {
             JLabel badge = plain(state);
-            if (!state.equals(i18n.get("plugins.store.disabled"))) badge.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.CHECK));
+            boolean update = state.equals(i18n.get("plugins.store.available"));
+            if (!update && !state.equals(i18n.get("plugins.store.disabled")))
+                badge.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.CHECK));
             badge.setFont(title.getFont().deriveFont(Font.PLAIN, Math.max(11f, title.getFont().getSize2D() - 2)));
-            caption.add(SettingsStyle.secondary(badge), BorderLayout.EAST);
+            if (update) {
+                badge.setForeground(com.formdev.flatlaf.util.ColorFunctions.mix(UIManager.getColor("Component.focusColor"),
+                        list.getForeground(), .55f));
+                badge.setFont(badge.getFont().deriveFont(Font.BOLD));
+            } else SettingsStyle.secondary(badge);
+            caption.add(badge, BorderLayout.EAST);
         }
         text.add(caption);
         if (description != null && !description.isBlank() && !description.equals(name))
@@ -256,41 +287,71 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     private void search() {
         long revision = ++searchRevision;
         search.setEnabled(false);
+        updates.setEnabled(false);
+        catalogReady = false;
         marketStatus.setText(i18n.get("plugins.store.loading"));
-        CompletableFuture<PluginStorePage> request;
-        try {
-            request = client.search(new PluginStoreSearch(marketSearch.getText(), selectedScope(marketScope),
-                    hostVersion, i18n.getLocale(), 0, 20, PluginStoreSearch.Sort.UPDATED));
-        } catch (RuntimeException invalid) {
-            request = CompletableFuture.failedFuture(invalid);
-        }
-        request.whenComplete((page, error) -> SwingUtilities.invokeLater(() -> {
+        installedStatus.setText(i18n.get("plugins.store.checkingUpdates"));
+        PluginUpdates.catalog(client, hostVersion, i18n.getLocale()).whenComplete((items, error) -> SwingUtilities.invokeLater(() -> {
             if (closed || revision != searchRevision) return;
             search.setEnabled(true);
-            if (error != null) { fail(marketStatus, error); return; }
-            marketModel.clear();
-            marketModel.addAll(page.content());
-            for (var listing : page.content()) {
-                var source = marketIcon(listing);
-                if (source != null) source.image().thenRun(marketList::repaint);
+            updates.setEnabled(true);
+            if (error != null) {
+                fail(marketStatus, error);
+                fail(installedStatus, error);
+                return;
             }
-            marketStatus.setText(i18n.get("plugins.store.results", page.totalElements()));
-            if (!marketModel.isEmpty()) marketList.setSelectedIndex(0);
+            catalogReady = true;
+            catalog = items;
+            var selected = marketList.getSelectedValue();
+            filterMarket(selected == null ? null : selected.pluginId());
+            refreshUpdates();
         }));
     }
 
+    private void filterMarket(String preferred) {
+        String query = marketSearch.getText().strip().toLowerCase(Locale.ROOT);
+        PluginScope scope = selectedScope(marketScope);
+        marketModel.clear();
+        int index = 0;
+        for (var listing : catalog.values()) {
+            if (scope != null && listing.scope() != scope) continue;
+            String searchable = listing.pluginId() + " " + listing.displayName() + " " + listing.description();
+            if (!searchable.toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (listing.pluginId().equals(preferred)) index = marketModel.size();
+            marketModel.addElement(listing);
+            var source = marketIcon(listing);
+            if (source != null) source.image().thenRun(marketList::repaint);
+        }
+        marketStatus.setText(i18n.get("plugins.store.results", marketModel.size()));
+        if (!marketModel.isEmpty()) {
+            marketList.setSelectedIndex(index);
+            marketList.ensureIndexIsVisible(index);
+        }
+    }
+
     private void refreshInstalled() {
+        refreshInstalled(null);
+    }
+
+    private void refreshInstalled(String successMessage) {
+        long revision = ++installedRevision;
+        installedReady = false;
+        refreshInstallButton();
         runtime.entries().whenComplete((entries, error) -> SwingUtilities.invokeLater(() -> {
-            if (closed) return;
-            if (error != null) { fail(installedStatus, error); return; }
+            if (closed || revision != installedRevision) return;
+            if (error != null) {
+                fail(installedStatus, error);
+                fail(marketStatus, error);
+                if (marketInstall != null) marketInstall.setText(i18n.get("plugins.store.unknownVersion"));
+                return;
+            }
+            installedReady = true;
             closeSettingsPages();
             installed = List.copyOf(entries);
             for (var entry : installed) if (entry.icon() != null) entry.icon().image().thenRun(installedList::repaint);
-            installedTab.setText(i18n.get("plugins.store.installed", entries.size()));
             filterInstalled();
-            marketList.repaint();
-            if (marketInstall != null && marketList.getSelectedValue() != null)
-                labelInstall(marketInstall, marketList.getSelectedValue());
+            refreshUpdates();
+            if (successMessage != null) installedStatus.setText(successMessage);
         }));
     }
 
@@ -312,18 +373,58 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
         if (installedList.getSelectedIndex() < 0 && !installedModel.isEmpty()) installedList.setSelectedIndex(0);
     }
 
-    private void labelInstall(JButton button, PluginStoreListing listing) {
-        var local = installed.stream().map(Entry::metadata)
-                .filter(m -> m.id().equals(listing.pluginId()) && m.scope() == listing.scope()).findFirst();
-        String key = local.isEmpty() ? "plugins.store.install" : "plugins.store.replace";
-        if (local.isPresent()) {
-            try {
-                if (PluginStoreClient.isNewer(listing.latestVersion(), local.get().version())) key = "plugins.store.update";
-            } catch (IllegalArgumentException ignored) { /* Legacy plugin version, allow explicit replacement. */ }
+    private PluginMetadata local(PluginStoreListing listing) {
+        return installed.stream().map(Entry::metadata).filter(m -> m.id().equals(listing.pluginId())).findFirst().orElse(null);
+    }
+
+    private State stateOf(PluginStoreListing listing) {
+        if (!installedReady) return State.LOADING;
+        var meta = local(listing);
+        if (meta == null) return State.INSTALL;
+        if (meta.scope() != listing.scope()) return State.CONFLICT;
+        return PluginUpdates.compare(meta.version(), listing.latestVersion());
+    }
+
+    private PluginStoreListing updateFor(PluginMetadata meta) {
+        var listing = catalog.get(meta.id());
+        return listing != null && meta.scope() == listing.scope()
+                && PluginUpdates.compare(meta.version(), listing.latestVersion()) == State.UPDATE ? listing : null;
+    }
+
+    private void refreshUpdates() {
+        long count = installed.stream().filter(entry -> updateFor(entry.metadata()) != null).count();
+        String title = i18n.get("plugins.store.installed", installed.size());
+        installedTab.setText(count == 0 ? title : title + "  ·  " + i18n.get("plugins.store.updatesAvailable", count));
+        if (installedReady && catalogReady) {
+            boolean comparable = installed.stream().map(entry -> catalog.get(entry.metadata().id()))
+                    .filter(Objects::nonNull).map(this::stateOf)
+                    .anyMatch(state -> state == State.CURRENT || state == State.LOCAL_NEWER);
+            installedStatus.setText(i18n.get(count > 0 ? "plugins.store.updatesAvailable" :
+                    comparable ? "plugins.store.upToDate" : "plugins.store.noMatch", count));
         }
-        if (local.isPresent() && local.get().version().equals(listing.latestVersion())) key = "plugins.store.reinstall";
-        button.setText(i18n.get(key));
-        boolean primary = key.equals("plugins.store.install") || key.equals("plugins.store.update");
+        refreshUpdateLink();
+        installedList.repaint();
+        marketList.repaint();
+        refreshInstallButton();
+    }
+
+    private void refreshUpdateLink() {
+        if (installedUpdate != null && installedList.getSelectedValue() != null) {
+            var listing = updateFor(installedList.getSelectedValue().metadata());
+            installedUpdate.setVisible(listing != null);
+            if (listing != null) installedUpdate.setText(i18n.get("plugins.store.viewUpdate", listing.latestVersion()));
+        }
+    }
+
+    private void refreshInstallButton() {
+        var listing = marketList.getSelectedValue();
+        JButton button = marketInstall;
+        if (listing == null || button == null) return;
+        State state = stateOf(listing);
+        boolean primary = state.actionable() && approved;
+        button.setText(i18n.get(state.key));
+        button.setEnabled(primary && !operating);
+        button.setToolTipText(state == State.UPDATE ? local(listing).version() + " → " + listing.latestVersion() : null);
         button.putClientProperty("JLShell.primaryAction", primary);
         if (!primary) {
             button.setBackground(UIManager.getColor("Button.background"));
@@ -334,6 +435,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
 
     private void showMarket(PluginStoreListing listing) {
         long revision = ++detailRevision;
+        marketInstall = null;
         if (listing == null) { replace(marketDetail, empty("plugins.store.selectHint")); return; }
         replace(marketDetail, empty("plugins.store.loading"));
         client.detail(listing.pluginId(), i18n.getLocale(), hostVersion).whenComplete((detail, error) -> SwingUtilities.invokeLater(() -> {
@@ -344,8 +446,9 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             JPanel body = new JPanel(new BorderLayout(0, 16));
             JButton install = new JButton();
             marketInstall = install;
-            labelInstall(install, listing);
-            install.setEnabled(version != null && !operating);
+            install.setName("plugins.install");
+            approved = version != null;
+            refreshInstallButton();
             install.addActionListener(event -> install(listing, version, install));
             body.add(heading(marketIcon(listing), listing.displayName(), listing.author() + "   ·   " + scopeName(listing.scope()), install), BorderLayout.NORTH);
             JTabbedPane details = detailTabs();
@@ -368,6 +471,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     }
 
     private void showInstalled(Entry entry) {
+        installedUpdate = null;
         if (entry == null) { replace(installedDetail, empty("plugins.store.selectInstalledHint")); return; }
         JPanel body = new JPanel(new BorderLayout(0, 16));
         JButton toggle = new JButton(i18n.get(entry.enabled() ? "plugins.store.disable" : "plugins.store.enable"));
@@ -380,12 +484,11 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                     runtime.enable(entry, !entry.enabled()).whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
                         operating = false;
                         if (closed) return;
-                        if (error != null) { fail(installedStatus, error); toggle.setEnabled(true); }
+                        if (error != null) { fail(installedStatus, error); toggle.setEnabled(true); refreshInstallButton(); }
                         else {
                             if (entry.metadata().scope() == PluginScope.PROGRAM)
                                 firePropertyChange("program.replaced", null, entry.metadata().id());
-                            refreshInstalled();
-                            installedStatus.setText(i18n.get(entry.enabled() ? "plugins.store.disabledMessage" : "plugins.store.enabledMessage", entry.metadata().displayName()));
+                            refreshInstalled(i18n.get(entry.enabled() ? "plugins.store.disabledMessage" : "plugins.store.enabledMessage", entry.metadata().displayName()));
                         }
                     }));
                 }));
@@ -414,7 +517,17 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             SettingsStyle.controls(footer);
             dialog.add(panel); dialog.setSize(760,420); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
         });
-        body.add(heading(entry.icon(), entry.metadata().displayName(), entry.metadata().author() + "  ·  " + scopeName(entry.metadata().scope()) + "  ·  " + entry.metadata().version(), toggle, uninstall,diagnostics), BorderLayout.NORTH);
+        installedUpdate = new JButton();
+        installedUpdate.setName("plugins.viewUpdate");
+        installedUpdate.putClientProperty("JLShell.primaryAction", true);
+        installedUpdate.addActionListener(event -> {
+            marketSearch.setText("");
+            if (marketScope.getSelectedIndex() != 0) marketScope.setSelectedIndex(0);
+            if (marketModel.indexOf(catalog.get(entry.metadata().id())) < 0) filterMarket(entry.metadata().id());
+            else marketList.setSelectedValue(catalog.get(entry.metadata().id()), true);
+            marketTab.doClick();
+        });
+        body.add(heading(entry.icon(), entry.metadata().displayName(), entry.metadata().author() + "  ·  " + scopeName(entry.metadata().scope()) + "  ·  " + entry.metadata().version(), installedUpdate, toggle, uninstall, diagnostics), BorderLayout.NORTH);
         JTabbedPane detailTabs = detailTabs();
         PluginMetadata metadata = entry.metadata();
         String description = (Objects.toString(metadata.description(), "") + "\n\n"
@@ -438,6 +551,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 "hostRange", range, "status", compatibility));
         body.add(detailTabs);
         replace(installedDetail, body);
+        refreshUpdateLink();
         SettingsStyle.controls(body);
     }
 
@@ -504,7 +618,12 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     }
 
     private JComponent settings(Entry entry) {
-        try { return Objects.requireNonNull(entry.settings().get()); }
+        try {
+            var page = Objects.requireNonNull(entry.settings().get());
+            if (entry.metadata().scope() == PluginScope.PROGRAM)
+                PluginNotifications.attachAgent(page, entry.metadata().id(), null, PluginNotifications.AGENT_SETTINGS);
+            return page;
+        }
         catch (RuntimeException | LinkageError error) {
             org.slf4j.LoggerFactory.getLogger(SwingPluginSettingsPage.class).warn("Cannot create settings for plugin {}", entry.metadata().id(), error);
             return text(i18n.get("plugins.settingsUnavailableMessage", entry.metadata().displayName()));
@@ -512,23 +631,34 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
     }
 
     private void install(PluginStoreListing listing, PluginStoreVersion version, JButton button) {
-        if (operating) return;
+        if (operating || version == null || !stateOf(listing).actionable()) return;
         operating = true;
         button.setEnabled(false);
         CompletableFuture.supplyAsync(() -> installer.findInstalled(listing.pluginId())).whenComplete((existing, error) -> SwingUtilities.invokeLater(() -> {
             if (closed) { operating = false; return; }
-            if (error != null) { operating = false; button.setEnabled(true); fail(marketStatus, error); return; }
+            if (error != null) { operating = false; refreshInstallButton(); fail(marketStatus, error); return; }
             if (installed.stream().anyMatch(entry -> entry.metadata().id().equals(listing.pluginId())) && existing.isEmpty()) {
-                operating = false; button.setEnabled(true); marketStatus.setText(i18n.get("plugins.store.bundledConflict")); return;
+                operating = false; refreshInstallButton(); marketStatus.setText(i18n.get("plugins.store.bundledConflict")); return;
             }
             if (existing.stream().anyMatch(item -> item.scope() != listing.scope())) {
-                operating = false; button.setEnabled(true); marketStatus.setText(i18n.get("plugins.store.scopeConflict")); return;
+                operating = false; refreshInstallButton(); marketStatus.setText(i18n.get("plugins.store.scopeConflict")); return;
+            }
+            for (var artifact : existing) {
+                var state = PluginUpdates.compare(artifact.version(), version.version());
+                if (state != State.UPDATE) {
+                    operating = false;
+                    refreshInstallButton();
+                    button.setEnabled(false);
+                    button.setText(i18n.get(state.key));
+                    marketStatus.setText(i18n.get(state.key));
+                    return;
+                }
             }
             String previous = existing.stream().map(PluginInstaller.InstalledArtifact::version).filter(Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining(", "));
             confirm(!existing.isEmpty(), i18n.get("plugins.store.replaceTitle"),
                     i18n.get(listing.scope() == PluginScope.PROGRAM ? "plugins.store.hotReplace" : "plugins.store.replaceMessage", listing.displayName(), previous, version.version()), i18n.get("plugins.store.replace"),
                     accepted -> {
-                        if (!accepted || closed) { operating = false; button.setEnabled(true); return; }
+                        if (!accepted || closed) { operating = false; refreshInstallButton(); return; }
                         progress.setVisible(true);
                         progress.setValue(0);
                         marketStatus.setText(i18n.get("plugins.store.installing"));
@@ -546,8 +676,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                                     operating = false;
                                     if (closed) return;
                                     progress.setVisible(false);
-                                    button.setEnabled(true);
-                                    if (marketInstall != button) showMarket(marketList.getSelectedValue());
+                                    if (failure != null) refreshInstallButton();
                                     if (switching.get()) firePropertyChange("program.replaced", null, listing.pluginId());
                                     if (failure == null || switching.get()) refreshInstalled();
                                     if (failure != null) fail(marketStatus, failure);
@@ -572,38 +701,20 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 }).whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
                     operating = false;
                     if (closed) return;
+                    refreshInstallButton();
                     if (error != null) { fail(installedStatus, error); return; }
                     if (entry.metadata().scope() == PluginScope.PROGRAM)
                         firePropertyChange("program.replaced", null, entry.metadata().id());
-                    refreshInstalled();
-                    installedStatus.setText(i18n.get(entry.metadata().scope() == PluginScope.SESSION ? "plugins.store.uninstalledSession" : "plugins.store.uninstalledProgram"));
+                    refreshInstalled(i18n.get(entry.metadata().scope() == PluginScope.SESSION ? "plugins.store.uninstalledSession" : "plugins.store.uninstalledProgram"));
                 }));
     }
 
-    private void checkUpdates() {
-        if (installed.isEmpty()) { installedStatus.setText(i18n.get("plugins.store.noInstalled")); return; }
-        updates.setEnabled(false);
-        installedStatus.setText(i18n.get("plugins.store.checkingUpdates"));
-        var checks = installed.stream().map(entry -> client.latestUpdate(entry.metadata().id(), entry.metadata().version(), hostVersion)).toList();
-        CompletableFuture.allOf(checks.toArray(CompletableFuture[]::new)).whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> {
-            if (closed) return;
-            updates.setEnabled(true);
-            if (error != null) { fail(installedStatus, error); return; }
-            long count = checks.stream().map(CompletableFuture::join).filter(PluginStoreUpdate::updateAvailable).count();
-            installedStatus.setText(i18n.get(count == 0 ? "plugins.store.upToDate" : "plugins.store.updatesAvailable", count));
-        }));
-    }
-    private boolean isInstalled(PluginStoreListing listing) {
-        return installed.stream().anyMatch(entry -> entry.metadata().scope() == listing.scope() && entry.metadata().id().equals(listing.pluginId()));
-    }
     private void confirm(boolean needed, String title, String message, String action, Runnable accepted) {
         confirm(needed, title, message, action, value -> { if (value && !closed) accepted.run(); });
     }
     private void confirm(boolean needed, String title, String message, String action, java.util.function.Consumer<Boolean> accepted) {
         if (!needed) { accepted.accept(true); return; }
-        SwingFormDialog.showAsync(title, "jlshell.plugins.confirm", i18n,
-                () -> new SwingFormDialog.Form<>(text(message), () -> Boolean.TRUE, action), 580, 240)
-                .thenAccept(value -> accepted.accept(Boolean.TRUE.equals(value)));
+        SwingMessages.confirmNamed(title, "jlshell.plugins.confirm", message, action, i18n).thenAccept(accepted);
     }
     private static JLabel plain(String value) {
         JLabel label = new JLabel();

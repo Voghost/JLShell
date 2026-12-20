@@ -53,6 +53,75 @@ class SwingSftpBrowserTest {
         } catch (Exception error) { throw new RuntimeException(error); }
     }
 
+    @Test void fileKindsFitBothPanesAcrossThemes() throws Exception {
+        ConnectionSystem.prepareIcons();
+        Path local = Files.createDirectory(temporary.resolve("workspace"));
+        for (String name : List.of("Main.java", "app.tsx", "config.yaml", "Dockerfile", "logo.png", "main.go",
+                "package.json", "README.md", "sample.py", "web.css", "index.html", "test.rs")) {
+            Files.writeString(local.resolve(name), "fixture");
+        }
+        Files.createDirectory(local.resolve("src"));
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        var listing = new java.util.ArrayList<RemoteFileEntry>();
+        listing.add(dir("/home/demo/logs", "logs"));
+        for (String name : List.of("access.log", "archive.tar.gz", "backup.sql", "clip.mp4", "dashboard.vue",
+                "demo.jpg", "deploy.sh", "landing.ts", "notes.pdf", "server.conf", "theme.css", "track.mp3")) {
+            listing.add(file("/home/demo/" + name, name));
+        }
+        when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/home/demo", listing)));
+        var browser = edt(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var view = new SwingSftpBrowser(session, service, new I18nService(Locale.SIMPLIFIED_CHINESE), ".", local);
+            view.setBottomDocked(true);
+            return view;
+        });
+        var owner = edt(() -> {
+            var window = new JFrame("File kinds");
+            window.add(browser.bottomToolbar(), BorderLayout.NORTH);
+            window.add(browser);
+            window.setSize(880, 436);
+            window.setVisible(true);
+            return window;
+        });
+        try {
+            JTable left = edt(() -> (JTable) named(browser, "sftp.local.table"));
+            JTable right = edt(() -> (JTable) named(browser, "sftp.remote.table"));
+            await(() -> left.getRowCount() == 13 && right.getRowCount() == listing.size()
+                    && Math.abs(left.getWidth() - right.getWidth()) < 18);
+            for (var theme : List.of(AppTheme.DARK, AppTheme.LIGHT)) {
+                edt(() -> {
+                    SwingTheme.install(theme, "#3574f0", null, 13);
+                    SwingTheme.update(owner);
+                    owner.validate();
+                    for (var table : List.of(left, right)) {
+                        var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, table);
+                        assertFalse(scroll.getHorizontalScrollBar().isShowing());
+                        assertFalse(scroll.getViewport().isOpaque());
+                        assertFalse(table.isOpaque());
+                        assertFalse(table.getTableHeader().isOpaque());
+                        assertTrue(scroll.getViewport().getViewRect().contains(table.getCellRect(0, table.getColumnCount() - 1, true)));
+                        table.setRowSelectionInterval(3, 3);
+                    }
+                    var label = (JLabel) right.prepareRenderer(right.getCellRenderer(1, 0), 1, 0);
+                    assertEquals(SftpFileIcon.LOG, label.getIcon());
+                    assertEquals("/home/demo/access.log", label.getToolTipText());
+                    var date = (JLabel) right.prepareRenderer(right.getCellRenderer(1, 2), 1, 2);
+                    assertTrue(date.getToolTipText().startsWith("2026-"));
+                    left.getRowSorter().toggleSortOrder(0);
+                    var heading = (JLabel) left.getTableHeader().getDefaultRenderer()
+                            .getTableCellRendererComponent(left, left.getColumnName(0), false, false, -1, 0);
+                    assertNotNull(heading.getIcon());
+                    snapshot(owner, "sftp-types-" + theme.name().toLowerCase(Locale.ROOT) + ".png");
+                    return null;
+                });
+            }
+            verify(service, times(1)).listDirectory(eq(session), anyString());
+        } finally { edt(() -> { browser.close(); owner.dispose(); return null; }); }
+    }
+
     @Test void narrowFileListsScrollIndependentlyAndPropertiesUseListingMetadata() throws Exception {
         Path localFile = Files.writeString(temporary.resolve("local.txt"), "content");
         boolean localHasPosixPermissions = Files.getFileStore(localFile).supportsFileAttributeView("posix");
@@ -85,6 +154,10 @@ class SwingSftpBrowserTest {
             await(() -> remote.getRowCount() == 2 && local.getRowCount() == 1
                     && localScroll.getHorizontalScrollBar().isShowing() && remoteScroll.getHorizontalScrollBar().isShowing());
             edt(() -> {
+                var label = (JLabel) remote.prepareRenderer(remote.getCellRenderer(1, 0), 1, 0);
+                assertTrue(label.getText().endsWith(".txt"));
+                assertTrue(label.getText().length() < name.length());
+                assertEquals(remotePath, label.getToolTipText());
                 var shift = java.awt.event.InputEvent.SHIFT_DOWN_MASK;
                 remoteScroll.dispatchEvent(new java.awt.event.MouseWheelEvent(remoteScroll, java.awt.event.MouseEvent.MOUSE_WHEEL,
                         System.currentTimeMillis(), shift, 20, 20, 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1));

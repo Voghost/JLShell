@@ -50,6 +50,7 @@ public class DefaultPluginContext implements PluginContext {
     }
 
     public interface Callbacks {
+        default String notificationPageId() { return null; }
         void openTab(String title, java.util.function.Supplier<javax.swing.JComponent> content);
         default boolean supportsSwingViews() { return false; }
         default void openSwingTab(String title, java.util.function.Supplier<javax.swing.JComponent> content) {
@@ -219,7 +220,8 @@ public class DefaultPluginContext implements PluginContext {
 
     @Override
     public void showNotification(String message, NotificationLevel level) {
-        // TODO: implement notification UI
+        PluginNotifications.publish(pluginId, message, level, new com.jlshell.core.support.RecentApplicationLogs.Plugin(
+                sessionId, callbacks == null ? null : callbacks.notificationPageId(), null));
     }
 
     @Override

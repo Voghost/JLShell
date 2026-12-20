@@ -12,8 +12,6 @@ import javax.swing.*;
 import javax.swing.event.*;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
-import org.fife.ui.rtextarea.SearchContext;
-import org.fife.ui.rtextarea.SearchEngine;
 import static com.jlshell.preview.PreviewBar.*;
 
 final class TextEditor extends JPanel implements AutoCloseable {
@@ -28,6 +26,8 @@ final class TextEditor extends JPanel implements AutoCloseable {
     private final JTextField query = new JTextField();
     private final JPanel search = strip(true);
     private final JLabel result = muted("");
+    private final javax.swing.Timer debounce = new javax.swing.Timer(120, event -> refreshSearch());
+    private int matches;
     private final JButton save = new JButton("保存…");
     private final JButton compare = new JButton("对比修改");
     private final JButton reload = tool(Glyph.RELOAD, "重新加载");
@@ -100,7 +100,7 @@ final class TextEditor extends JPanel implements AutoCloseable {
             if (!closed) CodeEditors.theme(editor);
         })));
     }
-    JComponent actions() { return actions; }
+    Box actions() { return actions; }
 
     private void updatePosition() {
         if (closed) return;
@@ -116,7 +116,15 @@ final class TextEditor extends JPanel implements AutoCloseable {
     private void installSearch() {
         search.setVisible(false);
         query.putClientProperty("JTextField.placeholderText", "在文件中查找");
+        query.putClientProperty("JTextField.leadingIcon", Glyph.SEARCH);
+        query.putClientProperty("JTextField.showClearButton", true);
         query.getAccessibleContext().setAccessibleName("在文件中查找");
+        debounce.setRepeats(false);
+        query.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent event) { scheduleSearch(); }
+            public void removeUpdate(DocumentEvent event) { scheduleSearch(); }
+            public void changedUpdate(DocumentEvent event) { scheduleSearch(); }
+        });
         query.addActionListener(e -> find(true));
         var previous = tool(Glyph.UP, "上一个 (Shift + Enter)");
         var next = tool(Glyph.DOWN, "下一个 (Enter)");
@@ -126,6 +134,7 @@ final class TextEditor extends JPanel implements AutoCloseable {
         close.addActionListener(e -> closeSearch());
         var tools = Box.createHorizontalBox();
         tools.add(result);
+        tools.add(Box.createHorizontalStrut(6));
         tools.add(previous);
         tools.add(next);
         tools.add(close);
@@ -136,39 +145,56 @@ final class TextEditor extends JPanel implements AutoCloseable {
         editor.registerKeyboardAction(e -> openSearch(), KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F, menu),
                 WHEN_FOCUSED);
         query.registerKeyboardAction(e -> find(false), KeyStroke.getKeyStroke("shift ENTER"), WHEN_FOCUSED);
-
     }
 
     private void openSearch() {
         String selected = editor.getSelectedText();
         if (selected != null && selected.length() <= 256 && !selected.contains("\n")) query.setText(selected);
-        result.setText("");
         search.setVisible(true);
+        refreshSearch();
         registerKeyboardAction(e -> closeSearch(), KeyStroke.getKeyStroke("ESCAPE"), WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        registerKeyboardAction(e -> find(true), KeyStroke.getKeyStroke("F3"), WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        registerKeyboardAction(e -> find(false), KeyStroke.getKeyStroke("shift F3"), WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
         query.requestFocusInWindow();
         query.selectAll();
     }
 
     private void closeSearch() {
         unregisterKeyboardAction(KeyStroke.getKeyStroke("ESCAPE"));
+        unregisterKeyboardAction(KeyStroke.getKeyStroke("F3"));
+        unregisterKeyboardAction(KeyStroke.getKeyStroke("shift F3"));
         search.setVisible(false);
+        debounce.stop();
+        SearchHighlights.mark(editor, "");
         editor.requestFocusInWindow();
     }
 
+    private void scheduleSearch() {
+        if (closed || !search.isVisible()) return;
+        debounce.stop();
+        matches = SearchHighlights.mark(editor, "");
+        result.setText("");
+        if (!query.getText().isEmpty()) debounce.restart();
+    }
+
+    private void refreshSearch() {
+        debounce.stop();
+        if (closed || !search.isVisible()) return;
+        String term = query.getText();
+        matches = SearchHighlights.mark(editor, term);
+        result.setText(term.isEmpty() ? "" : matches == 0 ? "未找到" : matches + " 处");
+    }
+
     private void find(boolean forward) {
-        if (query.getText().isEmpty()) { result.setText(""); return; }
-        var context = new SearchContext(query.getText());
-        context.setSearchForward(forward);
-        context.setSearchWrap(true);
-        context.setMarkAll(false);
-        var hit = SearchEngine.find(editor, context);
-        result.setText(!hit.wasFound() ? "未找到" : hit.isWrapped() ? "已循环" : "");
+        if (debounce.isRunning()) refreshSearch();
+        if (matches > 0) result.setText(SearchHighlights.select(editor, forward) + " / " + matches);
     }
 
     boolean dirty() { return !content.text().equals(editor.getText()); }
     boolean busy() { return busy; }
     private void changed() {
         if (closed || loading) return;
+        scheduleSearch();
         boolean modified = dirty();
         save.setEnabled(!busy && modified);
         compare.setEnabled(!busy && modified);
@@ -189,6 +215,9 @@ final class TextEditor extends JPanel implements AutoCloseable {
         format.setText(switch (language) {
             case "unix" -> "Shell";
             case "plain" -> "纯文本";
+            case "log" -> "日志";
+            case "config" -> "配置";
+            case "vim" -> "Vim";
             default -> language.toUpperCase(Locale.ROOT);
         } + "    " + newlineName());
         updatePosition();
@@ -320,6 +349,8 @@ final class TextEditor extends JPanel implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        debounce.stop();
+        SearchHighlights.mark(editor, "");
         subscriptions.forEach(Registration::close); subscriptions.clear();
         query.setText("");
         editor.clearParsers(); editor.setCodeFoldingEnabled(false); editor.setMarkOccurrences(false);

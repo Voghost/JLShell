@@ -20,7 +20,11 @@ public interface FileExplorer {
     default CompletableFuture<RemoteFile> stat(String path) { return unsupported(); }
     default CompletableFuture<Void> rename(String source, String target) { return unsupported(); }
     default CompletableFuture<Void> createDirectory(String path, boolean recursive) { return unsupported(); }
-    /** Bounded read. Implementations reject a range beyond their supported maximum. */
+    /**
+     * Reads a byte range without loading the whole file. The JLShell desktop host accepts up to
+     * 4 MiB per call and returns fewer bytes at EOF. Implementations may reject unsupported
+     * ranges. See {@link com.jlshell.program.api.ProgramFileService#readRange(String, long, int)}.
+     */
     default CompletableFuture<byte[]> readRange(String path, long offset, int length) { return unsupported(); }
     record Progress(long transferred, long total) {}
     /** Cancellation is cooperative and does not undo transferred bytes. */

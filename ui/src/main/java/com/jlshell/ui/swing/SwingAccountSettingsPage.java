@@ -20,6 +20,12 @@ public final class SwingAccountSettingsPage extends JPanel {
 
     public SwingAccountSettingsPage(Values initial, AccountService accounts, I18nService i18n,
                                     Consumer<Values> changed, BiConsumer<Action, Runnable> open, Consumer<String> message) {
+        this(initial, accounts, i18n, changed, open, (text, type) -> message.accept(text));
+    }
+
+    public SwingAccountSettingsPage(Values initial, AccountService accounts, I18nService i18n,
+                                    Consumer<Values> changed, BiConsumer<Action, Runnable> open,
+                                    BiConsumer<String, SwingMessages.Type> message) {
         super(new BorderLayout());
         this.accounts = accounts;
         this.i18n = i18n;
@@ -34,7 +40,8 @@ public final class SwingAccountSettingsPage extends JPanel {
             logout.setEnabled(false);
             accounts.logout().whenComplete((unused, error) -> SwingUtilities.invokeLater(() -> {
                 refresh();
-                message.accept(error == null ? i18n.get("account.logout.success") : error.getMessage());
+                if (error == null) message.accept(i18n.get("account.logout.success"), SwingMessages.Type.INFO);
+                else message.accept(error.getMessage(), SwingMessages.Type.ERROR);
             }));
         });
         JPanel actions = SettingsStyle.row();

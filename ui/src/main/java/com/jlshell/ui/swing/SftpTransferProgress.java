@@ -5,7 +5,6 @@ import com.jlshell.ui.swing.idea.IdeaComponentPopup;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -185,17 +184,11 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
             if (row >= 0) table.setRowSelectionInterval(row, row);
             return locationAt(row);
         }, openFolderError);
-        table.setRowHeight(Math.max(26, table.getFontMetrics(table.getFont()).getHeight() + 8));
-        table.setFillsViewportHeight(true);
-        table.getTableHeader().setReorderingAllowed(false);
+        table.setRowHeight(Math.max(28, table.getFontMetrics(table.getFont()).getHeight() + 9));
         table.getColumnModel().getColumn(0).setPreferredWidth(190);
         table.getColumnModel().getColumn(1).setPreferredWidth(145);
         table.getColumnModel().getColumn(2).setPreferredWidth(105);
-        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            {
-                putClientProperty("html.disable", true);
-            }
-
+        table.setDefaultRenderer(Object.class, new SftpFileTable.DetailsRenderer() {
             @Override public Component getTableCellRendererComponent(JTable table, Object value,
                     boolean selected, boolean focused, int row, int column) {
                 super.getTableCellRendererComponent(table, value, selected, focused, row, column);
@@ -204,8 +197,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
                 return this;
             }
         });
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
+        JScrollPane scroll = SftpFileTable.scroll(table);
         scroll.setPreferredSize(new Dimension(495, table.getRowHeight() * Math.clamp(details.getRowCount(), 1, 8) + 30));
         popup = new IdeaComponentPopup(scroll, () -> {
             table.setModel(new javax.swing.table.DefaultTableModel());

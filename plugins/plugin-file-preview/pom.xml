@@ -2,14 +2,15 @@
     <modelVersion>4.0.0</modelVersion>
     <parent><groupId>com.jlshell.plugins</groupId><artifactId>jlshell-plugins-parent</artifactId><version>0.1.0.RELEASE</version></parent>
     <artifactId>plugin-file-preview</artifactId>
-    <version>1.0.1</version>
+    <version>1.1.0</version>
     <name>JLShell File Preview</name>
     <properties>
         <plugin-api.version>2.1.0</plugin-api.version>
         <program-api.version>2.1.0</program-api.version>
         <jlshell.plugin.id>com.jlshell.file-preview</jlshell.plugin.id>
-        <jlshell.plugin.version>1.0.1</jlshell.plugin.version>
+        <jlshell.plugin.version>1.1.0</jlshell.plugin.version>
         <jlshell.plugin.scope>PROGRAM</jlshell.plugin.scope>
+        <maven.compiler.debuglevel>lines,source</maven.compiler.debuglevel>
     </properties>
     <dependencies>
         <dependency><groupId>net.oomn.jlshell</groupId><artifactId>plugin-api</artifactId><scope>provided</scope></dependency>
@@ -26,11 +27,56 @@
         <plugin>
             <groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>
             <executions><execution><id>default</id><configuration>
+                <!-- Keep every dynamically loaded lexer and decoder. The preview never encodes images. -->
+                <filters>
+                    <filter>
+                        <artifact>com.twelvemonkeys.imageio:*</artifact>
+                        <excludes>
+                            <exclude>com/twelvemonkeys/imageio/plugins/**/*ImageWriter*.class</exclude>
+                            <exclude>META-INF/services/javax.imageio.spi.ImageWriterSpi</exclude>
+                        </excludes>
+                    </filter>
+                    <filter>
+                        <artifact>io.github.java-diff-utils:java-diff-utils</artifact>
+                        <excludes>
+                            <exclude>com/github/difflib/unifieddiff/**</exclude>
+                            <exclude>com/github/difflib/text/**</exclude>
+                        </excludes>
+                    </filter>
+                </filters>
                 <transformers combine.children="append">
                     <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/LICENSE</resource></transformer>
                     <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer"><resource>META-INF/NOTICE</resource></transformer>
                 </transformers>
             </configuration></execution></executions>
+        </plugin>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
+            <executions><execution>
+                <id>compress-preview</id><phase>package</phase><goals><goal>run</goal></goals>
+                <configuration><target>
+                    <property name="preview.jar" value="${project.build.directory}/${project.build.finalName}-fat.jar"/>
+                    <delete file="${preview.jar}.compact"/>
+                    <zip destfile="${preview.jar}.compact" level="9" encoding="UTF-8" filesonly="true" zip64mode="never">
+                        <zipfileset src="${preview.jar}" includes="META-INF/MANIFEST.MF"/>
+                        <zipfileset src="${preview.jar}" excludes="META-INF/MANIFEST.MF" defaultexcludes="false"/>
+                    </zip>
+                    <move file="${preview.jar}.compact" tofile="${preview.jar}" overwrite="true"/>
+                </target></configuration>
+            </execution>
+            <execution>
+                <id>verify-preview-archive</id><phase>verify</phase><goals><goal>run</goal></goals>
+                <configuration><target>
+                    <!-- No dependency JARs on this classpath: verify the actual shaded payload. -->
+                    <java classname="com.jlshell.preview.PackagedPreviewSmoke" fork="true" failonerror="true">
+                        <jvmarg value="-Djava.awt.headless=true"/>
+                        <classpath>
+                            <pathelement location="${project.build.testOutputDirectory}"/>
+                            <pathelement location="${project.build.directory}/${project.build.finalName}-fat.jar"/>
+                        </classpath>
+                    </java>
+                </target></configuration>
+            </execution></executions>
         </plugin>
         <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><configuration><argLine>-Djava.awt.headless=true</argLine></configuration></plugin>
     </plugins></build>

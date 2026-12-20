@@ -49,7 +49,7 @@ public record TerminalColorScheme(
                 || brightBlue == null || brightPurple == null || brightCyan == null || brightWhite == null) {
             throw new IllegalArgumentException("terminal color scheme colors must not be null");
         }
-        if (opacity < 0.0 || opacity > 1.0) {
+        if (!Double.isFinite(opacity) || opacity < 0.0 || opacity > 1.0) {
             throw new IllegalArgumentException("opacity must be between 0.0 and 1.0");
         }
     }
@@ -75,6 +75,25 @@ public record TerminalColorScheme(
             luminance += weights[i] * (c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4));
         }
         return luminance > .5;
+    }
+
+    /** 终端和各处预览共用的合成色，不改写原始配色和透明度设置。 */
+    public Color glassTint() {
+        if (opacity >= 1) return background;
+        Color base = glassBackground();
+        double transmission = GlassTransparency.effectivePercent((1 - opacity) * 100, GlassTransparency.MAX_TERMINAL);
+        int alpha = (int) Math.round(255 * (1 - transmission / 100));
+        return new Color(base.getRed(), base.getGreen(), base.getBlue(), alpha);
+    }
+
+    /** 仅用于毛玻璃合成的底色。 */
+    public Color glassBackground() {
+        if (opacity >= 1 || isLight()) return background;
+        int r = background.getRed(), g = background.getGreen(), b = background.getBlue();
+        // 只压低三通道共有的灰度，最多取默认深色底的灰度，避免自定义主题过度偏蓝。
+        double neutral = Math.min(25, Math.min(r, Math.min(g, b))) * Math.min(1, (1 - opacity) / .25);
+        return new Color(r - (int) Math.round(neutral * .68),
+                g - (int) Math.round(neutral * .48), b - (int) Math.round(neutral * .24));
     }
 
     public TerminalColorScheme withOpacity(double value) {

@@ -61,6 +61,7 @@ final class MonitorDetailView extends JPanel {
         scroll = new JScrollPane(topAligned);
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
+        scroll.getViewport().setScrollMode(JViewport.SIMPLE_SCROLL_MODE);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.getVerticalScrollBar().setUnitIncrement(20);
@@ -286,22 +287,40 @@ final class MonitorDetailView extends JPanel {
         var table = new JTable(model);
         table.setName(name);
         table.setRowHeight(Math.max(22, table.getFontMetrics(table.getFont()).getHeight() + 5));
+        table.setOpaque(false);
         table.setShowGrid(false);
         table.setIntercellSpacing(new Dimension(0, 0));
-        table.getTableHeader().setReorderingAllowed(false);
+        var header = table.getTableHeader();
+        header.setReorderingAllowed(false);
+        header.setOpaque(false);
+        // A normal opaque table header would leave a bright strip across the glass.
+        var caption = new JLabel();
+        caption.setFont(header.getFont().deriveFont(Font.BOLD));
+        caption.setForeground(header.getForeground());
+        caption.setBorder(BorderFactory.createCompoundBorder(
+                SwingTheme.border(0, 0, 1, 0), BorderFactory.createEmptyBorder(4, 7, 4, 7)));
+        header.setDefaultRenderer((grid, value, selected, focus, row, column) -> {
+            caption.setText(String.valueOf(value));
+            caption.setHorizontalAlignment(column >= 2 && column <= widths.length - 2
+                    ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            return caption;
+        });
         for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         return table;
     }
 
     private static JPanel tablePanel(JTable table) {
         JPanel grid = new JPanel(new BorderLayout());
+        grid.setOpaque(false);
         grid.add(table.getTableHeader(), BorderLayout.NORTH);
         grid.add(table);
         return grid;
     }
 
     private static Color rowBackground(JTable table, boolean selected, int row) {
-        return selected ? table.getSelectionBackground() : SwingTheme.color(row % 2 == 0 ? "canvas" : "popup");
+        if (selected) return table.getSelectionBackground();
+        Color stripe = SwingTheme.color(row % 2 == 0 ? "canvas" : "popup");
+        return MenuGlass.hasBackdrop(table) ? WorkbenchGlass.tint(stripe, 54) : stripe;
     }
 
     private static final class DetailCell extends DefaultTableCellRenderer {

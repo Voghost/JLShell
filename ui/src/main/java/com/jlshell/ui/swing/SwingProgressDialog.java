@@ -35,7 +35,7 @@ public final class SwingProgressDialog implements AutoCloseable {
             SwingTheme.install(theme, accent, family, size);
             dialog = new JDialog(SwingDialogChrome.owner(), title, Dialog.ModalityType.MODELESS);
             dialog.setName(name); dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-            SwingDialogChrome.configure(dialog);
+            var page = SwingDialogChrome.configureForm(dialog);
             JPanel body = new JPanel(new BorderLayout(16, 18));
             body.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
             body.add(new JLabel(new SwingBrandIcon(48)), BorderLayout.WEST);
@@ -49,11 +49,11 @@ public final class SwingProgressDialog implements AutoCloseable {
             percentage.setPreferredSize(new Dimension(42, 22));
             row.add(bar, BorderLayout.CENTER); row.add(percentage, BorderLayout.EAST);
             content.add(row, BorderLayout.CENTER); body.add(content, BorderLayout.CENTER);
-            dialog.add(body, BorderLayout.CENTER);
+            page.add(body, BorderLayout.CENTER);
             JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
             footer.setBorder(BorderFactory.createCompoundBorder(SwingTheme.border(1, 0, 0, 0), BorderFactory.createEmptyBorder(10, 20, 10, 20)));
             JButton hide = new JButton(background); hide.setName("progress.background");
-            hide.addActionListener(event -> close()); footer.add(hide); dialog.add(footer, BorderLayout.SOUTH);
+            hide.addActionListener(event -> close()); footer.add(hide); page.add(footer, BorderLayout.SOUTH);
             dialog.addWindowListener(new WindowAdapter() { @Override public void windowClosing(WindowEvent e) { close(); } });
             dialog.getRootPane().registerKeyboardAction(e -> close(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
             dialog.setSize(480, 190); dialog.setLocationRelativeTo(dialog.getOwner());

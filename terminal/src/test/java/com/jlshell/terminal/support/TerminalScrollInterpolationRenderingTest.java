@@ -57,6 +57,57 @@ class TerminalScrollInterpolationRenderingTest {
         }).get(15, TimeUnit.SECONDS);
     }
 
+    @Test void paintingTheExposedHalfRowDoesNotMoveTheScrollBarModel() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            try (var fixture = new Fixture()) {
+                var model = fixture.panel.getVerticalScrollModel();
+                int halfRow = fixture.panel.heightOfRow() / 2;
+                fixture.wheel(3, -halfRow);
+                assertEquals(-1, model.getValue());
+                var changes = new java.util.ArrayList<Integer>();
+                model.addChangeListener(event -> changes.add(model.getValue()));
+                fixture.paint();
+                fixture.panel.fontRequests = 0;
+                // Moving down exposes the bottom edge while the top row stays the same.
+                fixture.wheel(3, 1);
+                fixture.paint();
+                assertEquals(java.util.List.of(), changes, "Painting extra rows must not move the thumb");
+                assertEquals(0, fixture.panel.fontRequests, "Intra-row motion should only translate the cache");
+                fixture.wheel(3, -fixture.panel.heightOfRow());
+                fixture.paint();
+                assertTrue(fixture.panel.fontRequests > 0, "Crossing a row should render the exposed text");
+                assertEquals(java.util.List.of(-2), changes);
+            }
+        }).get(15, TimeUnit.SECONDS);
+    }
+
+    @Test void momentumAtBoundsAndSubpixelInputDoNotRequestUnchangedFrames() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            try (var fixture = new Fixture()) {
+                var previous = javax.swing.RepaintManager.currentManager(fixture.panel);
+                var tracker = new javax.swing.RepaintManager() {
+                    int requests;
+                    @Override public void addDirtyRegion(javax.swing.JComponent component, int x, int y, int w, int h) {
+                        if (component == fixture.panel) requests++;
+                        else super.addDirtyRegion(component, x, y, w, h);
+                    }
+                };
+                javax.swing.RepaintManager.setCurrentManager(tracker);
+                try {
+                    for (int i = 0; i < 20; i++) fixture.wheel(3, 4);
+                    fixture.wheel(3, -.25);
+                    assertEquals(0, tracker.requests);
+                    fixture.wheel(3, -.5);
+                    assertEquals(1, tracker.requests, "Tiny input must accumulate to a visible pixel");
+                    fixture.wheel(3, -10_000);
+                    assertEquals(2, tracker.requests);
+                    for (int i = 0; i < 20; i++) fixture.wheel(3, -4);
+                    assertEquals(2, tracker.requests);
+                } finally { javax.swing.RepaintManager.setCurrentManager(previous); }
+            }
+        }).get(15, TimeUnit.SECONDS);
+    }
+
     @Test void actualBasicScrollBarMouseDragUsesTheInterpolationPath() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             try (var fixture = new Fixture()) {
@@ -135,6 +186,11 @@ class TerminalScrollInterpolationRenderingTest {
     }
 
     private static final class Probe extends RefreshableTerminalPanel {
+        int fontRequests;
+        @Override protected java.awt.Font getFontToDisplay(char[] text, int start, int end, com.jediterm.terminal.TextStyle style) {
+            fontRequests++;
+            return super.getFontToDisplay(text, start, end, style);
+        }
         Probe(JlshellSettingsProvider settings, TerminalTextBuffer buffer, StyleState style, AtomicLong clock) {
             super(settings, buffer, style, settings, key -> key, new TerminalWheelInput(true), clock::get);
         }

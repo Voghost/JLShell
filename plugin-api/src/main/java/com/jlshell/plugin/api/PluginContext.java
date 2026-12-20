@@ -62,6 +62,11 @@ public interface PluginContext extends com.jlshell.plugin.api.ui.FontAwareContex
     /** Resolve an i18n key from the host application's resource bundle. Returns fallback if key is missing. */
     String resolveI18n(String key, String fallback);
 
+    /**
+     * Publishes a short user-facing summary for this session. The host may retain it in the
+     * notification center or display a system alert. Omit credentials, file contents and command
+     * output. Delivery is optional and does not imply user acknowledgement.
+     */
     void showNotification(String message, NotificationLevel level);
 
     /** 该会话的能力注册表。旧插件不调用此方法；default 返回 no-op 空 registry，调用也安全。 */

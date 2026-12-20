@@ -35,6 +35,7 @@ import com.jlshell.plugin.api.event.ProjectUpdatedEvent;
 import com.jlshell.plugin.loader.PluginRuntimeServices;
 import com.jlshell.ui.model.ConnectionFormData;
 import com.jlshell.ui.model.ConnectionProfile;
+import com.jlshell.ui.model.ConnectionTags;
 import com.jlshell.ui.model.FavoriteConnectionProfile;
 import com.jlshell.ui.model.FolderProfile;
 import com.jlshell.ui.model.ProjectProfile;
@@ -127,7 +128,9 @@ public class ConnectionProfileService {
                     entity.getConnectionType() != null ? entity.getConnectionType() : ConnectionType.SSH,
                     entity.getFolderId(),
                     vaultEntryId,
-                    keyContent
+                    keyContent,
+                    ConnectionTags.decode(entity.getTags()),
+                    entity.getIconKey()
             );
         });
     }
@@ -154,7 +157,7 @@ public class ConnectionProfileService {
                         formData.privateKeyPath(), formData.passphrase(), formData.hostKeyVerificationMode(),
                         formData.description(), formData.defaultRemotePath(), formData.favorite(),
                         formData.projectId(), ConnectionType.SSH, formData.folderId(),
-                        formData.vaultEntryId(), formData.keyContent())
+                        formData.vaultEntryId(), formData.keyContent(), formData.tags(), formData.iconKey())
                 : formData;
         return doSave(sshForm);
     }
@@ -181,6 +184,8 @@ public class ConnectionProfileService {
             entity.setDisplayName(displayName);
             entity.setFavorite(formData.favorite());
             entity.setDescription(blankToNull(formData.description()));
+            entity.setTags(ConnectionTags.encode(formData.tags()));
+            entity.setIconKey(formData.iconKey());
             entity.setProjectId(blankToNull(formData.projectId()));
             entity.setFolderId(blankToNull(formData.folderId()));
 
@@ -589,7 +594,9 @@ public class ConnectionProfileService {
                 entity.getConnectionType() != null ? entity.getConnectionType() : ConnectionType.SSH,
                 entity.getFolderId(),
                 entity.getVaultEntryId(),
-                entity.getUpdatedAt() != null ? entity.getUpdatedAt() : Instant.EPOCH
+                entity.getUpdatedAt() != null ? entity.getUpdatedAt() : Instant.EPOCH,
+                ConnectionTags.decode(entity.getTags()),
+                entity.getIconKey()
         );
     }
 

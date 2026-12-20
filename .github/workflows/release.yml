@@ -292,7 +292,7 @@ jobs:
             echo "::warning::macOS app is ad-hoc signed only. Users may need to remove quarantine or use Open Anyway until Developer ID notarization is configured."
           fi
 
-          ditto -c -k --keepParent "$APP_BUNDLE" dist/JLShell-${VERSION}-mac.zip
+          ditto -c -k --keepParent --zlibCompressionLevel 9 "$APP_BUNDLE" dist/JLShell-${VERSION}-mac.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -789,6 +789,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -810,213 +816,8 @@ jobs:
           JLSHELL_OSS_BUCKET: ${{ vars.JLSHELL_OSS_BUCKET }}
           JLSHELL_OSS_RELEASE_PREFIX: ${{ vars.JLSHELL_OSS_RELEASE_PREFIX }}
           JLSHELL_OSS_PUBLIC_BASE_URL: ${{ vars.JLSHELL_OSS_PUBLIC_BASE_URL }}
-        run: |
-          python <<'PY'
-          import hashlib
-          import json
-          import mimetypes
-          import os
-          import re
-          from pathlib import Path
-          from urllib.parse import urlparse
-
-          import oss2
-
-          version = os.environ["VERSION"]
-          artifacts = Path("artifacts")
-          release_metadata = json.loads((artifacts / "release-metadata.json").read_text(encoding="utf-8"))
-          endpoint = os.environ.get("JLSHELL_OSS_ENDPOINT") or "https://oss-cn-hangzhou.aliyuncs.com"
-          bucket_name = os.environ.get("JLSHELL_OSS_BUCKET")
-          access_key_id = os.environ.get("OSS_ACCESS_KEY_ID")
-          access_key_secret = os.environ.get("OSS_ACCESS_KEY_SECRET")
-          prefix = (os.environ.get("JLSHELL_OSS_RELEASE_PREFIX") or "releases").strip("/")
-          if os.environ.get("RELEASE_CHANNEL") == "beta":
-              prefix += "/beta"
-          public_base_url = (os.environ.get("JLSHELL_OSS_PUBLIC_BASE_URL") or "").rstrip("/")
-
-          required = {
-              "OSS_ACCESS_KEY_ID": access_key_id,
-              "OSS_ACCESS_KEY_SECRET": access_key_secret,
-              "JLSHELL_OSS_BUCKET": bucket_name,
-          }
-          missing = [key for key, value in required.items() if not value]
-          if missing:
-              raise SystemExit("Missing required GitHub Secrets/Variables: " + ", ".join(missing))
-
-          if not public_base_url:
-              parsed = urlparse(endpoint)
-              scheme = parsed.scheme or "https"
-              host = parsed.netloc or parsed.path
-              public_base_url = f"{scheme}://{bucket_name}.{host}"
-
-          auth = oss2.Auth(access_key_id, access_key_secret)
-          bucket = oss2.Bucket(auth, endpoint, bucket_name)
-
-          # Release artifacts are stored as <prefix>/<semantic-version>/<file>.
-          # Limit this namespace to the newest three versions without touching
-          # unrelated objects that may share the bucket or prefix.
-          semver_pattern = re.compile(
-              r"^(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
-              r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-              r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
-          )
-
-          def release_version_key(release_version):
-              match = semver_pattern.fullmatch(release_version)
-              if match is None:
-                  return None
-              prerelease = match.group("prerelease")
-              prerelease_key = (1,) if prerelease is None else (
-                  0,
-                  tuple(
-                      (0, int(part)) if part.isdigit() else (1, part)
-                      for part in prerelease.split(".")
-                  ),
-              )
-              return (
-                  int(match.group("major")),
-                  int(match.group("minor")),
-                  int(match.group("patch")),
-                  prerelease_key,
-              )
-
-          def prune_old_release_assets():
-              release_prefix = f"{prefix}/"
-              objects_by_version = {}
-              for obj in oss2.ObjectIterator(bucket, prefix=release_prefix):
-                  relative_key = obj.key.removeprefix(release_prefix)
-                  release_version, separator, _ = relative_key.partition("/")
-                  if not separator or release_version_key(release_version) is None:
-                      continue
-                  objects_by_version.setdefault(release_version, []).append(obj.key)
-
-              retained_versions = sorted(
-                  objects_by_version,
-                  key=release_version_key,
-                  reverse=True,
-              )[:3]
-              retained_set = set(retained_versions)
-              expired_versions = sorted(
-                  (item for item in objects_by_version if item not in retained_set),
-                  key=release_version_key,
-              )
-
-              deleted_object_count = 0
-              for expired_version in expired_versions:
-                  object_keys = objects_by_version[expired_version]
-                  bucket.batch_delete_objects(object_keys)
-                  deleted_object_count += len(object_keys)
-                  print(f"Deleted {len(object_keys)} OSS objects for expired release {expired_version}.")
-
-              print(
-                  "OSS retention complete: "
-                  f"kept {', '.join(retained_versions) or 'no release versions'}; "
-                  f"deleted {deleted_object_count} objects from {len(expired_versions)} old releases."
-              )
-              return retained_versions, expired_versions, deleted_object_count
-
-          def asset(file_name, os_name, arch, package_type):
-              path = artifacts / file_name
-              if not path.is_file():
-                  raise SystemExit(f"Missing release asset: {path}")
-              return {
-                  "path": path,
-                  "fileName": file_name,
-                  "os": os_name,
-                  "arch": arch,
-                  "packageType": package_type,
-              }
-
-          jar_name = f"jlshell-app-{version}.jar"
-          requested_assets = [
-              asset(jar_name, "windows", "any", "jar"),
-              asset(jar_name, "linux", "any", "jar"),
-              asset(jar_name, "mac", "any", "jar"),
-              asset(f"JLShell-{version}-mac.zip", "mac", json.loads((artifacts / "mac-platform.json").read_text())["arch"], "zip"),
-              asset(f"JLShell-{version}-linux-x64.tar.gz", "linux", "x64", "tar.gz"),
-              asset(f"JLShell-{version}-linux-x64.deb", "linux", "x64", "deb"),
-              asset(f"JLShell-{version}-linux-x86_64.AppImage", "linux", "x64", "appimage"),
-              asset(f"JLShell-{version}-win-x64.zip", "windows", "x64", "zip"),
-              asset(f"JLShell-{version}-win-x64.msi", "windows", "x64", "msi"),
-          ]
-
-          content_types = {
-              ".jar": "application/java-archive",
-              ".zip": "application/zip",
-              ".gz": "application/gzip",
-              ".deb": "application/vnd.debian.binary-package",
-              ".msi": "application/octet-stream",
-              ".appimage": "application/octet-stream",
-          }
-
-          uploaded = {}
-          payload_assets = []
-          for item in requested_assets:
-              file_name = item["fileName"]
-              path = item["path"]
-              object_key = f"{prefix}/{version}/{file_name}"
-              if file_name not in uploaded:
-                  suffix = "".join(path.suffixes).lower()
-                  content_type = content_types.get(suffix) or content_types.get(path.suffix.lower())
-                  if content_type is None:
-                      content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
-                  bucket.put_object_from_file(object_key, str(path), headers={"Content-Type": content_type})
-                  sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
-                  size = path.stat().st_size
-                  url = f"{public_base_url}/{object_key}"
-                  uploaded[file_name] = {"url": url, "size": size, "sha256": sha256}
-
-              metadata = uploaded[file_name]
-              payload_assets.append({
-                  "os": item["os"],
-                  "arch": item["arch"],
-                  "packageType": item["packageType"],
-                  "fileName": file_name,
-                  "downloadUrl": "",
-                  "url": metadata["url"],
-                  "size": metadata["size"],
-                  "sha256": metadata["sha256"],
-                  "visible": os.environ.get("RELEASE_ASSET_VISIBLE", "false").lower() == "true",
-              })
-
-          if os.environ.get("RELEASE_CHANNEL") == "beta":
-              retained_versions, deleted_versions, deleted_object_count = [version], [], 0
-          else:
-              retained_versions, deleted_versions, deleted_object_count = prune_old_release_assets()
-
-          payload = {
-              "version": version,
-              "channel": os.environ.get("RELEASE_CHANNEL") or "stable",
-              "updateType": os.environ.get("RELEASE_UPDATE_TYPE", "full"),
-              "title": release_metadata["title"],
-              "summary": release_metadata["summary"],
-              "releaseNotes": release_metadata["releaseNotes"],
-              "releaseUrl": release_metadata["releaseUrl"],
-              "mandatory": False,
-              "requiresFullInstaller": os.environ.get("RELEASE_UPDATE_TYPE", "full") != "jar",
-              "minLauncherVersion": os.environ.get("RELEASE_MIN_LAUNCHER_VERSION", "0.2.2"),
-              "publish": os.environ.get("RELEASE_PUBLISH", "false").lower() == "true",
-              "assets": payload_assets,
-          }
-          Path("release-action-payload.json").write_text(
-              json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-              encoding="utf-8",
-          )
-          Path("oss-upload-manifest.json").write_text(
-              json.dumps({
-                  "version": version,
-                  "objects": uploaded,
-                  "retention": {
-                      "maxVersions": 3,
-                      "keptVersions": retained_versions,
-                      "deletedVersions": deleted_versions,
-                      "deletedObjectCount": deleted_object_count,
-                  },
-              }, ensure_ascii=False, indent=2),
-              encoding="utf-8",
-          )
-          print(f"Uploaded {len(uploaded)} files to OSS and prepared {len(payload_assets)} website assets.")
-          PY
+          JLSHELL_OSS_UPLOAD_WORKERS: ${{ vars.JLSHELL_OSS_UPLOAD_WORKERS }}
+        run: python .github/scripts/upload_release_oss.py
 
       - name: Notify JLShell website
         id: website_notify

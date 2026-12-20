@@ -74,6 +74,11 @@ public interface ProgramPluginContext extends com.jlshell.plugin.api.ui.FontAwar
 
     String resolveI18n(String key, String fallback);
 
+    /**
+     * Publishes a short user-facing summary for this program plugin. The host may retain it
+     * in the notification center or display a system alert. Omit credentials, file contents
+     * and command output. Delivery is optional and does not imply user acknowledgement.
+     */
     void showNotification(String message, NotificationLevel level);
 
     default void debug(String message) {}

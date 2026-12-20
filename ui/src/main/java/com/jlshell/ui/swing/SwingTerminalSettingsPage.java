@@ -1,13 +1,13 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.core.model.FontProfile;
+import com.jlshell.core.support.MutableValue;
 import com.jlshell.plugin.api.lifecycle.Registration;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalHighlightConfig;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
 import com.jlshell.terminal.service.ColorSchemeRegistry;
 import com.jlshell.ui.dialog.ColorSchemeEditDialog;
-import com.jlshell.ui.dialog.ColorSchemePreview;
 import com.jlshell.ui.dialog.TerminalHighlightEditor;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.theme.ThemeService;
@@ -23,7 +23,7 @@ import java.util.function.Consumer;
 
 /** Native settings controls. Drafts are immutable and applied by the preferences controller. */
 public final class SwingTerminalSettingsPage extends JPanel implements AutoCloseable {
-    public record Values(FontProfile font, TerminalColorScheme scheme, int scrollback, TerminalHighlightConfig highlights) {}
+    public record Values(FontProfile font, int scrollback, TerminalHighlightConfig highlights) {}
     private final Consumer<Values> changed;
     private final I18nService i18n;
     private final ThemeService themes;
@@ -33,16 +33,20 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     private final JList<TerminalColorScheme> schemes = new JList<>(schemeModel);
     private final JTextField search = new JTextField();
     private final JLabel currentLabel = new JLabel(), pendingLabel = new JLabel(), errorLabel = new JLabel(" ");
-    private final ColorSchemePreview preview = new ColorSchemePreview();
-    private final JSlider opacity;
+    private final TerminalFontPreview fontPreview, palettePreview;
+    private final MutableValue<TerminalColorScheme> pendingScheme;
     private final JButton edit, delete;
-    private final Registration schemeSubscription;
+    private final Registration schemeSubscription, appliedSubscription;
     private Values draft;
     private boolean filtering, closed;
 
     public SwingTerminalSettingsPage(Values initial, List<String> monospaceFonts, List<String> chineseFonts,
-                                     List<TerminalColorScheme> colors, I18nService i18n, ThemeService themes, Consumer<Values> changed) {
+                                     List<TerminalColorScheme> colors, I18nService i18n, ThemeService themes,
+                                     MutableValue<TerminalColorScheme> pendingScheme, Consumer<Values> changed) {
         super(new BorderLayout());
+        this.pendingScheme = pendingScheme;
+        fontPreview = new TerminalFontPreview(initial.font(), pendingScheme.get(), false);
+        palettePreview = new TerminalFontPreview(initial.font(), pendingScheme.get(), true);
         this.draft = initial; this.changed = changed; this.i18n = i18n; this.themes = themes;
         this.registry = themes.registry(); this.allSchemes = new ArrayList<>(colors);
         setName("settings.terminalForm");
@@ -50,8 +54,6 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         SettingsStyle.page(body);
         body.add(section("preferences.terminal.typographySection", "preferences.terminal.typographySection.description",
                 typography(initial, monospaceFonts, chineseFonts)));
-        opacity = new JSlider(0, 100, (int) Math.round(initial.scheme().opacity() * 100));
-        opacity.setName("terminal.opacity");
         JPanel palette = new JPanel(new BorderLayout(0, 10)); palette.setOpaque(false);
         JPanel heading = vertical(); currentLabel.setName("terminal.colorScheme.current"); pendingLabel.setName("terminal.colorScheme.preview");
         currentLabel.setAlignmentX(LEFT_ALIGNMENT);
@@ -72,13 +74,9 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
             }
         });
         palette.add(listScroll);
-        JPanel footer = vertical(); footer.add(preview);
-        JLabel percentage = new JLabel(opacity.getValue() + "%");
-        opacity.addChangeListener(event -> {
-            percentage.setText(opacity.getValue() + "%");
-            if (!filtering) setScheme(draft.scheme().withOpacity(opacity.getValue() / 100d));
-        });
-        footer.add(row(new JLabel(i18n.get("preferences.terminal.colorScheme.opacity")), opacity, percentage));
+        JPanel footer = new JPanel(new BorderLayout());
+        footer.setOpaque(false);
+        footer.add(palettePreview, BorderLayout.NORTH);
         JButton create = button("preferences.terminal.colorScheme.new", () -> editScheme(null, true));
         JButton duplicate = button("preferences.terminal.colorScheme.duplicate", () -> {
             TerminalColorScheme selected = schemes.getSelectedValue();
@@ -91,7 +89,9 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         });
         edit = button("preferences.terminal.colorScheme.edit", () -> editScheme(schemes.getSelectedValue(), false));
         delete = button("preferences.terminal.colorScheme.delete", this::deleteScheme);
-        footer.add(row(create, duplicate, edit, delete)); footer.add(errorLabel); palette.add(footer, BorderLayout.SOUTH);
+        footer.add(row(create, duplicate, edit, delete));
+        footer.add(errorLabel, BorderLayout.SOUTH);
+        palette.add(footer, BorderLayout.SOUTH);
         search.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent event) { filter(); }
             public void removeUpdate(DocumentEvent event) { filter(); }
@@ -101,7 +101,6 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
             if (event.getValueIsAdjusting() || filtering) return;
             TerminalColorScheme selected = schemes.getSelectedValue();
             if (selected == null) return;
-            filtering = true; opacity.setValue((int) Math.round(selected.opacity() * 100)); filtering = false;
             edit.setEnabled(!registry.isBuiltIn(selected.name())); delete.setEnabled(edit.isEnabled());
             setScheme(selected);
         });
@@ -109,18 +108,20 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         body.add(section("preferences.terminal.colorsSection", "preferences.terminal.colorsSection.description", palette));
         body.add(Box.createVerticalStrut(24));
         body.add(section("highlight.title", "highlight.description", TerminalHighlightEditor.create(initial.highlights(), i18n, highlights -> {
-            draft = new Values(draft.font(), draft.scheme(), draft.scrollback(), highlights); publish();
+            draft = new Values(draft.font(), draft.scrollback(), highlights); publish();
         })));
         add(SettingsStyle.scroll(body));
         SettingsStyle.controls(body);
-        filter(); preview.update(draft.scheme()); updateSchemeStatus();
-        schemeSubscription = themes.onColorSchemeChanged(scheme -> SwingUtilities.invokeLater(() -> {
-            if (closed) return;
-            if (draft.scheme().equals(scheme)) { updateSchemeStatus(); return; }
-            filtering = true;
-            opacity.setValue((int) Math.round(scheme.opacity() * 100));
-            filtering = false;
-            setScheme(scheme); filter();
+        filter();
+        schemeSubscription = pendingScheme.subscribe(scheme -> {
+            fontPreview.update(scheme);
+            palettePreview.update(scheme);
+            updateSchemeStatus();
+            var selected = schemes.getSelectedValue();
+            if (selected != null && !selected.name().equals(scheme.name())) filter();
+        });
+        appliedSubscription = themes.onColorSchemeChanged(ignored -> SwingUtilities.invokeLater(() -> {
+            if (!closed) updateSchemeStatus();
         }));
     }
 
@@ -138,15 +139,17 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         JSpinner size = new JSpinner(new SpinnerNumberModel(initial.font().size(), 8d, 32d, 1d)); size.setName("settings-terminal-size");
         JSpinner spacing = new JSpinner(new SpinnerNumberModel(initial.font().lineSpacing(), .8d, 2d, .1d)); spacing.setName("settings-terminal-spacing");
         JCheckBox ligatures = new JCheckBox(i18n.get("preferences.terminal.ligatures"), initial.font().ligaturesEnabled());
+        ligatures.setName("settings-terminal-ligatures");
         JSpinner scrollback = new JSpinner(new SpinnerNumberModel(initial.scrollback(), TerminalRuntimeSettings.MIN_SCROLLBACK_LINES, TerminalRuntimeSettings.MAX_SCROLLBACK_LINES, 500));
         scrollback.setName("settings-terminal-scrollback");
-        TerminalFontPreview fontPreview = new TerminalFontPreview(initial.font());
         Runnable sync = () -> {
             String chineseFamily = (String) chinese.getSelectedItem();
             FontProfile profile = new FontProfile((String) family.getSelectedItem(), ((Number) size.getValue()).doubleValue(),
                     ligatures.isSelected(), ((Number) spacing.getValue()).doubleValue(), automatic.equals(chineseFamily) ? "" : chineseFamily);
-            draft = new Values(profile, draft.scheme(), ((Number) scrollback.getValue()).intValue(), draft.highlights());
-            fontPreview.setProfile(profile); publish();
+            draft = new Values(profile, ((Number) scrollback.getValue()).intValue(), draft.highlights());
+            fontPreview.setProfile(profile);
+            palettePreview.setProfile(profile);
+            publish();
         };
         family.addActionListener(event -> sync.run()); chinese.addActionListener(event -> sync.run());
         size.addChangeListener(event -> sync.run()); spacing.addChangeListener(event -> sync.run());
@@ -165,9 +168,31 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
             fields.add(controls[index], c);
         }
         JPanel previewPanel = new JPanel(new BorderLayout(0, 12)); previewPanel.setOpaque(false);
-        previewPanel.setBorder(BorderFactory.createEmptyBorder(4, 20, 4, 0));
-        previewPanel.add(new JLabel(i18n.get("preferences.terminal.preview")), BorderLayout.NORTH); previewPanel.add(fontPreview);
-        JPanel panel = new JPanel(new GridLayout(1, 2, 16, 0)); panel.setOpaque(false); panel.add(fields); panel.add(previewPanel);
+        previewPanel.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+        previewPanel.add(SettingsStyle.section(i18n.get("preferences.terminal.preview")), BorderLayout.NORTH); previewPanel.add(fontPreview);
+        // Stack the sample when the two-column layout would squeeze the spinners or the labels.
+        var columns = new GridLayout(1, 2, 16, 0);
+        var rows = new BorderLayout(0, 10);
+        rows.addLayoutComponent(fields, BorderLayout.NORTH);
+        rows.addLayoutComponent(previewPanel, BorderLayout.CENTER);
+        JPanel panel = new JPanel(columns) {
+            @Override public void doLayout() {
+                int labelWidth = 0;
+                for (Component child : fields.getComponents())
+                    if (child instanceof JLabel) labelWidth = Math.max(labelWidth, child.getPreferredSize().width);
+                int inputWidth = Math.max(ligatures.getPreferredSize().width, scrollback.getPreferredSize().width);
+                int minColumn = Math.max(240, labelWidth + inputWidth + 24);
+                LayoutManager layout = getWidth() < 2 * minColumn + columns.getHgap() ? rows : columns;
+                if (layout != getLayout()) {
+                    setLayout(layout);
+                    revalidate();
+                }
+                super.doLayout();
+            }
+        };
+        panel.setOpaque(false);
+        panel.add(fields);
+        panel.add(previewPanel);
         return panel;
     }
 
@@ -185,19 +210,23 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     }
 
     private void setScheme(TerminalColorScheme scheme) {
-        draft = new Values(draft.font(), scheme, draft.scrollback(), draft.highlights());
-        preview.update(scheme); updateSchemeStatus(); publish();
+        // Older custom palettes carry their own opacity. Glass now belongs to the window, not the palette.
+        pendingScheme.set(scheme.withOpacity(pendingScheme.get().opacity()));
+        publish();
     }
     private void updateSchemeStatus() {
-        TerminalColorScheme active = themes.activeColorScheme(); currentLabel.setText(i18n.get("colorScheme.current", active.name()));
-        pendingLabel.setText(active.equals(draft.scheme()) ? i18n.get("colorScheme.applied") : i18n.get("colorScheme.pending", draft.scheme().name()));
+        var active = themes.activeColorScheme();
+        var pending = pendingScheme.get();
+        currentLabel.setText(i18n.get("colorScheme.current", active.name()));
+        pendingLabel.setText(active.withOpacity(pending.opacity()).equals(pending)
+                ? i18n.get("colorScheme.applied") : i18n.get("colorScheme.pending", pending.name()));
     }
     private void publish() { if (!closed) changed.accept(draft); }
     private void filter() {
         filtering = true;
         String query = search.getText().toLowerCase(Locale.ROOT); schemeModel.clear();
         schemeModel.addAll(allSchemes.stream().filter(scheme -> scheme.name().toLowerCase(Locale.ROOT).contains(query)).toList());
-        for (int index = 0; index < schemeModel.size(); index++) if (schemeModel.get(index).name().equals(draft.scheme().name())) {
+        for (int index = 0; index < schemeModel.size(); index++) if (schemeModel.get(index).name().equals(pendingScheme.get().name())) {
             schemes.setSelectedIndex(index); schemes.ensureIndexIsVisible(index); break;
         }
         TerminalColorScheme selected = schemes.getSelectedValue();
@@ -234,5 +263,5 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     }
     private static JPanel vertical() { JPanel panel = new JPanel(); panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS)); panel.setOpaque(false); return panel; }
     private static JPanel row(JComponent... components) { JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6)); row.setOpaque(false); for (JComponent component : components) row.add(component); return row; }
-    @Override public void close() { closed = true; schemeSubscription.close(); }
+    @Override public void close() { closed = true; schemeSubscription.close(); appliedSubscription.close(); }
 }

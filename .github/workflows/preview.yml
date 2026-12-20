@@ -32,6 +32,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Test distribution filters
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_slim_distribution.py'
       - name: Validate version label
         shell: bash
         run: |
@@ -112,7 +114,7 @@ jobs:
             --module-path $JDK/jmods \
             --add-modules $MODULES \
             --output dist/jre \
-            --strip-debug --no-man-pages --no-header-files --compress zip-6 --include-locales=en,zh
+            --strip-debug --no-man-pages --no-header-files --vm=server --compress zip-9 --include-locales=en,zh
 
           # Build AppIcon.icns (needed by jpackage)
           ICON_PNG=app/src/main/resources/icons/app_icon.png
@@ -132,7 +134,7 @@ jobs:
           mkdir -p dist/input
           mkdir -p dist/input/app
           cp "$LAUNCHER_JAR" dist/input/jlshell-launcher.jar
-          cp "$JAR" dist/input/app/jlshell-app-bundled.jar
+          python3 .github/scripts/slim_distribution.py "$JAR" dist/input/app/jlshell-app-bundled.jar --target native --expect-os mac
 
           $JDK/bin/jpackage \
             --type app-image \
@@ -167,7 +169,7 @@ jobs:
 
           # Verify the Swing-only payload using the linked runtime.
           dist/mac-work/JLShellPreview.app/Contents/runtime/Contents/Home/bin/java \
-            -Djava.awt.headless=true -cp "$JAR" com.jlshell.app.DistributionSmoke
+            -Djava.awt.headless=true -cp dist/mac-work/JLShellPreview.app/Contents/app/app/jlshell-app-bundled.jar com.jlshell.app.DistributionSmoke
 
           # Localize the macOS application menu metadata used by AppKit.
           # These bundle resources allow
@@ -187,7 +189,7 @@ jobs:
           codesign --force --deep --sign - "$APP_BUNDLE"
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
-          ditto -c -k --keepParent "$APP_BUNDLE" dist/JLShell-${VERSION}-mac-${{ matrix.arch }}.zip
+          ditto -c -k --keepParent --zlibCompressionLevel 9 "$APP_BUNDLE" dist/JLShell-${VERSION}-mac-${{ matrix.arch }}.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -238,12 +240,12 @@ jobs:
             --module-path $JDK/jmods \
             --add-modules $MODULES \
             --output dist/runtime \
-            --strip-debug --no-man-pages --no-header-files --compress zip-6 --include-locales=en,zh
+            --strip-debug --no-man-pages --no-header-files --vm=server --compress zip-9 --include-locales=en,zh
 
           cp "$LAUNCHER_JAR" dist/jlshell-launcher.jar
           mkdir -p dist/app
-          cp "$JAR" dist/app/jlshell-app-bundled.jar
-          cp "$JAR" "dist/jlshell-app-${VERSION}.jar"
+          python3 .github/scripts/slim_distribution.py "$JAR" dist/app/jlshell-app-bundled.jar --target native --expect-os linux
+          python3 .github/scripts/slim_distribution.py "$JAR" "dist/jlshell-app-${VERSION}.jar"
 
       # ── tar.gz ──────────────────────────────────────────────────────────────
       - name: Package tar.gz
@@ -301,7 +303,7 @@ jobs:
           EOF
           chmod +x dist/linux-work/JLShellPreview/JLShell.sh
 
-          cd dist/linux-work && tar czf ../JLShell-${VERSION}-linux-x64.tar.gz JLShellPreview
+          cd dist/linux-work && tar cf - JLShellPreview | gzip -9 > ../JLShell-${VERSION}-linux-x64.tar.gz
 
       # ── .deb ────────────────────────────────────────────────────────────────
       - name: Package .deb
@@ -398,7 +400,7 @@ jobs:
           Priority: optional
           EOF
 
-          fakeroot dpkg-deb --build $PKG dist/JLShell-${VERSION}-linux-x64.deb
+          fakeroot dpkg-deb -Zxz -z9 --build $PKG dist/JLShell-${VERSION}-linux-x64.deb
 
       # ── AppImage ─────────────────────────────────────────────────────────────
       - name: Package AppImage
@@ -588,7 +590,7 @@ jobs:
             --module-path "$JDK/jmods" \
             --add-modules $MODULES \
             --output dist/runtime \
-            --strip-debug --no-man-pages --no-header-files --compress zip-6 --include-locales=en,zh
+            --strip-debug --no-man-pages --no-header-files --vm=server --compress zip-9 --include-locales=en,zh
 
       - name: Package Windows app image and installer
         shell: bash
@@ -600,7 +602,7 @@ jobs:
           mkdir -p dist/win-input
           mkdir -p dist/win-input/app
           cp "$LAUNCHER_JAR" dist/win-input/jlshell-launcher.jar
-          cp "$JAR" dist/win-input/app/jlshell-app-bundled.jar
+          python .github/scripts/slim_distribution.py "$JAR" dist/win-input/app/jlshell-app-bundled.jar --target native --expect-os win
 
           "$JDK/bin/jpackage" \
             --type app-image \
@@ -638,7 +640,7 @@ jobs:
           JLShell will automatically discover and load them on startup.
           EOF
 
-          cd dist/win-image && 7z a -tzip "../JLShell-${VERSION}-win-x64.zip" JLShellPreview && cd ../..
+          cd dist/win-image && 7z a -tzip -mx=9 "../JLShell-${VERSION}-win-x64.zip" JLShellPreview && cd ../..
 
           # jpackage 25 always invokes WiX with the en-us culture. The
           # resource directory intentionally provides its Chinese strings

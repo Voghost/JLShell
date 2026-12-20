@@ -39,8 +39,9 @@ gpg --armor --export-secret-keys <KEY_ID>
 - `sourceRef` 默认 `main`。支持已合入 `main` 的提交或标签，也支持明确选择的完整 40 位提交 SHA。
   后者用于独立发布已验证的 SDK 候选代码，工作流核对检出结果与该 SHA 完全一致。
   只上传 SDK，不因此合并或发布同一提交中的桌面改动。分支名仍必须通过 `main` 祖先校验。
-- `sdkVersion` 使用不可覆盖的语义版本，本次纯 Swing 迁移使用 `2.0.0`。已公开的
-  `1.0.0` 至 `1.7.0` 不得覆盖。
+- `sdkVersion` 为两个模块指定同一未发布的语义版本。本次补丁为 `2.2.1`。
+- 发布前构建两个 SDK 的主包、源码包和 Javadoc 包，检查 Java 21 字节码、扁平化 POM 和
+  `plugin-api` 对同版本 `program-api` 的依赖。选择完整 SHA 时请使用包含这些检查脚本的候选提交。
 - `autoPublish`：首次发布保持 `false`。工作流会上传并等待 Central 校验，通过后由维护者
   在 Portal 中检查并手动 Publish。确认流程稳定后才可选择 `true` 自动公开。
 
@@ -59,10 +60,19 @@ mvn -pl plugin-api,program-api -am test
 sources JAR 和 javadoc JAR 的生成流程：
 
 ```bash
-mvn -pl plugin-api,program-api -Pcentral-release \
-  -DskipTests -Dgpg.skip=true package
+mvn -B -ntp -pl plugin-api,program-api -Pcentral-release \
+  -Dgpg.skip=true -Dcentral.skipPublishing=true package
+python3 .github/scripts/verify_sdk.py "$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)"
 ```
 
+## SDK 2.2.1 文件范围读取与通知
+
+两个 SDK 保留 2.2.0 的 Java 方法签名。程序插件的 `file.readRange` 发现信息明确了
+`offset` 和 `length` 是非负整数字节数，默认分别为 0 和 65536。单次最多读取 4 MiB，
+文件末尾允许短读。跟踪日志时请按实际返回的字节数推进偏移，检测到文件缩短后重新定位。
+
+会话插件和程序插件的 `showNotification` 文档明确了消息可能出现在通知中心或系统通知中。
+仅发送适合展示的短摘要，避免包含凭据、文件内容和命令输出。通知是否展示由宿主实现和用户偏好决定。
 
 ## SDK 1.6.0：Swing 插件视图
 

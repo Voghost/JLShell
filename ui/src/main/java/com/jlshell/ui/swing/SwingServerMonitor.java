@@ -24,6 +24,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
     private final MonitorDetailView detailView;
     private final IdeaComponentPopup details;
     private ServerMonitorSnapshot latest;
+    private java.util.function.Consumer<String> systemChanged = os -> {};
     private final Timer detailTimer;
     private String detailType;
     private long sample = -1, request;
@@ -34,12 +35,19 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     /** Immutable samples arrive from the controller and are rendered on EDT. */
     static java.util.function.Supplier<SwingServerMonitor> prepare(com.jlshell.ui.view.TerminalWorkspaceView source, I18nService i18n) {
+        return prepare(source, i18n, os -> {});
+    }
+
+    static java.util.function.Supplier<SwingServerMonitor> prepare(com.jlshell.ui.view.TerminalWorkspaceView source,
+            I18nService i18n, java.util.function.Consumer<String> systemChanged) {
         return () -> {
             SwingServerMonitor panel = new SwingServerMonitor(i18n, source::queryMonitorDetail);
             panel.warningThreshold = source.monitorWarningThreshold();
             panel.dangerThreshold = source.monitorDangerThreshold();
             var subscription = source.monitorSnapshotProperty().subscribe(value -> SwingUtilities.invokeLater(() -> panel.accept(value)));
             panel.unbind = subscription::close;
+            panel.systemChanged = systemChanged;
+            panel.accept(source.monitorSnapshotProperty().get());
             return panel;
         };
     }
@@ -49,6 +57,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         this.i18n = i18n;
         this.query = query;
         setName("monitor.native");
+        setOpaque(false);
         setBorder(BorderFactory.createEmptyBorder(3, 10, 5, 10));
         summary.setOpaque(false);
         host.setName("monitor.host");
@@ -74,6 +83,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         JPanel grid = new MetricGrid();
         grid.setOpaque(false);
         JScrollPane viewport = new JScrollPane(grid);
+        viewport.setOpaque(false);
+        viewport.getViewport().setOpaque(false);
         viewport.setBorder(BorderFactory.createEmptyBorder());
         viewport.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         viewport.getVerticalScrollBar().setUnitIncrement(16);
@@ -98,6 +109,8 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
 
     void accept(ServerMonitorSnapshot value) {
         if (closed || value == null) return;
+        if (value.failure() == null && (latest == null || latest.failure() != null
+                || !java.util.Objects.equals(value.os(), latest.os()))) systemChanged.accept(value.os());
         host.setText(value.host() + "  ·  " + value.os());
         host.setToolTipText(value.address() + " · " + value.networkInterface() + " · " + value.kernel());
         state.setText(disconnected ? i18n.get("monitor.disconnected") : value.failure() == null
@@ -195,6 +208,7 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
         private final ArrayDeque<Double> history = new ArrayDeque<>();
         private int percent = -1;
         private boolean compact;
+        private ServerMonitorSnapshot.Resource lastResource;
 
         void setCompact(boolean compact) {
             Font font = UIManager.getFont("defaultFont");
@@ -261,6 +275,10 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             addActionListener(e -> showDetails(type, title.getText(), this));
         }
         void accept(ServerMonitorSnapshot.Resource resource, boolean next) {
+            // The clock ticks more often than samples arrive. Keep the graph still
+            // until the metric changes or we have another point to plot.
+            if (!next && resource.equals(lastResource)) return;
+            lastResource = resource;
             value.setText(resource.value());
             detail.setText(resource.detail());
             detail.setToolTipText(resource.detail());
@@ -278,11 +296,15 @@ final class SwingServerMonitor extends JPanel implements AutoCloseable {
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 Color base = UIManager.getColor("JLShell.formRaised");
-                g.setColor(base);
-                g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+                boolean glass = WorkbenchGlass.transparency(this) > 0;
+                g.setColor(glass ? WorkbenchGlass.tint(base, 65) : base);
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 if (getModel().isRollover() || hasFocus()) {
                     g.setColor(UIManager.getColor("JLShell.formHoverBorder"));
-                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+                } else if (glass) {
+                    g.setColor(WorkbenchGlass.tint(UIManager.getColor("Label.foreground"), 88));
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
                 }
                 Color accent = percent >= dangerThreshold ? new Color(0xd45d62) : percent >= warningThreshold ? SwingTheme.color("yellow") : UIManager.getColor("Component.focusColor");
                 if (accent == null) accent = UIManager.getColor("Component.focusColor");

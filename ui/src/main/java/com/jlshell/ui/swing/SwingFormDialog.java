@@ -13,6 +13,17 @@ import java.util.function.Supplier;
 
 /** Native form ownership and result delivery. Factories and submissions run on EDT. */
 public final class SwingFormDialog {
+    /** A message panel with its own action row can host the standard close button there. */
+    public interface InlineClose {
+        JButton closeButton();
+    }
+
+    interface MessageActions {
+        void addActions(JPanel footer);
+    }
+
+    enum Purpose { FORM, MESSAGE, CONFIRMATION }
+
     private SwingFormDialog() {}
 
     /** A null submission keeps the form open for validation corrections. */
@@ -25,7 +36,7 @@ public final class SwingFormDialog {
 
     public static <T> CompletableFuture<T> showAsync(String title, String name, I18nService i18n,
                                                     Supplier<Form<T>> factory, int width, int height) {
-        return open(title, name, i18n, factory, width, height, false);
+        return open(title, name, i18n, factory, width, height, Purpose.FORM);
     }
 
     public static <T> CompletableFuture<T> showAsync(String title, String name, I18nService i18n,
@@ -51,17 +62,18 @@ public final class SwingFormDialog {
 
     public static void showMessage(String title, String name, I18nService i18n,
                                    Supplier<JComponent> content, int width, int height) {
-        await(open(title, name, i18n, () -> new Form<>(content.get(), () -> Boolean.TRUE), width, height, true));
+        await(open(title, name, i18n, () -> new Form<>(content.get(), () -> Boolean.TRUE), width, height, Purpose.MESSAGE));
     }
 
     public static CompletableFuture<Void> showMessageAsync(String title, String name, I18nService i18n,
                                                            Supplier<JComponent> content, int width, int height) {
-        return open(title, name, i18n, () -> new Form<>(content.get(), () -> Boolean.TRUE), width, height, true)
+        return open(title, name, i18n, () -> new Form<>(content.get(), () -> Boolean.TRUE), width, height, Purpose.MESSAGE)
                 .thenApply(ignored -> null);
     }
 
-    private static <T> CompletableFuture<T> open(String title, String name, I18nService i18n,
-                                                Supplier<Form<T>> factory, int width, int height, boolean closeOnly) {
+    static <T> CompletableFuture<T> open(String title, String name, I18nService i18n,
+                                        Supplier<Form<T>> factory, int width, int height, Purpose purpose) {
+        boolean closeOnly = purpose == Purpose.MESSAGE;
         CompletableFuture<T> result = new CompletableFuture<>();
         AtomicReference<JDialog> window = new AtomicReference<>();
         result.whenComplete((value, error) -> {
@@ -78,15 +90,17 @@ public final class SwingFormDialog {
                 window.set(dialog);
                 dialog.setName(name);
                 dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-                SwingDialogChrome.configure(dialog);
+                Container body = SwingDialogChrome.configureForm(dialog);
                 IdeaFormStyle.applyTree(form.content());
-                dialog.add(form.content(), BorderLayout.CENTER);
+                body.add(form.content(), BorderLayout.CENTER);
                 JPanel footer = SettingsStyle.footer();
                 JButton cancel = new JButton(i18n.get("dialog.cancel"));
                 cancel.setName("dialog.cancel");
-                JButton ok = new JButton(form.submitText() == null ? i18n.get(closeOnly ? "dialog.close" : "dialog.ok") : form.submitText());
+                JButton inlineClose = closeOnly && form.content() instanceof InlineClose panel ? panel.closeButton() : null;
+                JButton ok = inlineClose != null ? inlineClose : new JButton(form.submitText() == null
+                        ? i18n.get(closeOnly ? "dialog.close" : "dialog.ok") : form.submitText());
                 ok.setName(closeOnly ? "dialog.close" : "dialog.ok");
-                ok.putClientProperty("JLShell.primaryAction", true);
+                if (inlineClose == null) ok.putClientProperty("JLShell.primaryAction", true);
                 if (!form.choices().isEmpty()) {
                     for (int index = 0; index < form.choices().size(); index++) {
                         Choice<T> choice = form.choices().get(index);
@@ -96,9 +110,14 @@ public final class SwingFormDialog {
                     }
                 }
                 if (!closeOnly) footer.add(cancel);
-                if (form.choices().isEmpty()) footer.add(ok);
-                SettingsStyle.controls(footer);
-                dialog.add(footer, BorderLayout.SOUTH);
+                if (inlineClose == null) {
+                    if (closeOnly && form.content() instanceof MessageActions actions) actions.addActions(footer);
+                    if (form.choices().isEmpty()) footer.add(ok);
+                    SettingsStyle.controls(footer);
+                    body.add(footer, BorderLayout.SOUTH);
+                    if (purpose != Purpose.CONFIRMATION)
+                        dialog.getRootPane().setDefaultButton(form.choices().isEmpty() ? ok : (JButton) footer.getComponent(0));
+                }
                 Runnable close = () -> { dialog.dispose(); result.complete(null); };
                 cancel.addActionListener(event -> close.run());
                 ok.addActionListener(event -> {
@@ -106,6 +125,10 @@ public final class SwingFormDialog {
                     if (accepted != null) { dialog.dispose(); result.complete(accepted); }
                 });
                 dialog.addWindowListener(new WindowAdapter() {
+                    @Override public void windowOpened(WindowEvent event) {
+                        if (purpose == Purpose.CONFIRMATION) cancel.requestFocusInWindow();
+                        else if (closeOnly && form.content() instanceof MessageActions) ok.requestFocusInWindow();
+                    }
                     @Override public void windowClosing(WindowEvent event) { close.run(); }
                     @Override public void windowClosed(WindowEvent event) {
                         if (form.content() instanceof AutoCloseable resource) {
@@ -115,10 +138,10 @@ public final class SwingFormDialog {
                         result.complete(null);
                     }
                 });
-                dialog.getRootPane().setDefaultButton(form.choices().isEmpty() ? ok : (JButton) footer.getComponent(0));
                 dialog.getRootPane().registerKeyboardAction(event -> close.run(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
                 Rectangle screen = dialog.getGraphicsConfiguration().getBounds();
-                dialog.setSize(Math.min(width, screen.width - 40), Math.min(height, screen.height - 60));
+                int targetHeight = height > 0 ? height : dialog.getPreferredSize().height;
+                dialog.setSize(Math.min(width, screen.width - 40), Math.min(targetHeight, screen.height - 60));
                 dialog.setLocationRelativeTo(dialog.getOwner());
                 if (result.isDone()) dialog.dispose(); else dialog.setVisible(true);
             } catch (RuntimeException | Error error) { result.completeExceptionally(error); }

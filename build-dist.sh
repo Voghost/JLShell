@@ -86,7 +86,7 @@ current_os() {
 
 # ── Step 1: Maven build ───────────────────────────────────────────────────────
 build_jar() {
-    log "Building launcher and app jar with cross-platform natives (profile: dist)..."
+    log "Building launcher and app jar with cross-platform natives..."
     mvn package -DskipTests -pl launcher,app -am -q
     APP_JAR="$(ls "$SCRIPT_DIR"/app/target/jlshell-app-*.jar | head -1)"
     LAUNCHER_JAR="$(ls "$SCRIPT_DIR"/launcher/target/jlshell-launcher-*.jar | head -1)"
@@ -94,6 +94,13 @@ build_jar() {
     [[ -f "$LAUNCHER_JAR" ]] || err "Launcher jar not found"
     ok "App jar: $APP_JAR ($(du -sh "$APP_JAR" | cut -f1))"
     ok "Launcher jar: $LAUNCHER_JAR ($(du -sh "$LAUNCHER_JAR" | cut -f1))"
+    "$PYTHON" "$SCRIPT_DIR/.github/scripts/slim_distribution.py" "$APP_JAR" "$DIST_DIR/jlshell-app-${APP_VERSION}.jar"
+}
+
+bundle_app() {
+    local jdk="$1" os="$2" destination="$3"
+    "$PYTHON" "$SCRIPT_DIR/.github/scripts/slim_distribution.py" "$APP_JAR" "$destination" \
+        --target native --jdk-release "$jdk/release" --expect-os "$os"
 }
 
 # ── Step 2: Required Java modules (fixed list, covers Swing + SQLite + SSH) ──
@@ -174,7 +181,7 @@ assemble_mac() {
     local input_dir="$work/input"
     mkdir -p "$input_dir/app"
     cp "$LAUNCHER_JAR" "$input_dir/$LAUNCHER_MAIN_JAR"
-    cp "$APP_JAR" "$input_dir/app/$BUNDLED_APP_JAR"
+    bundle_app "$jdk" mac "$input_dir/app/$BUNDLED_APP_JAR"
 
     log "Running jpackage → $APP_NAME.app"
     "$jpackage" \
@@ -225,13 +232,13 @@ EOF
     # Package as .zip (user can drag .app to Applications)
     local out="$DIST_DIR/${APP_NAME}-${APP_VERSION}-mac.zip"
     rm -f "$out"
-    (cd "$work" && ditto -c -k --keepParent "$APP_NAME.app" "$out")
+    (cd "$work" && ditto -c -k --keepParent --zlibCompressionLevel 9 "$APP_NAME.app" "$out")
     ok "macOS package: $out ($(du -sh "$out" | cut -f1))"
     rm -rf "$work"
 }
 
 assemble_linux() {
-    local jdk="${JDK25_LINUX:-$JDK25_MAC}"  # fallback to mac JDK for module detection
+    local jdk="${JDK25_LINUX:-${JAVA_HOME:-}}"
     [[ -d "$jdk" ]] || err "Linux JDK 25 not found — set JDK25_LINUX env var"
 
     local work="$DIST_DIR/linux-work/$APP_NAME"
@@ -244,7 +251,7 @@ assemble_linux() {
 
     mkdir -p "$work/app"
     cp "$LAUNCHER_JAR" "$work/$LAUNCHER_MAIN_JAR"
-    cp "$APP_JAR" "$work/app/$BUNDLED_APP_JAR"
+    bundle_app "$jdk" linux "$work/app/$BUNDLED_APP_JAR"
     write_vmoptions_file "$work/JLShell.vmoptions"
 
     cat > "$work/JLShell.sh" <<LAUNCHER
@@ -293,13 +300,13 @@ DESKTOP
 
     local out="$DIST_DIR/${APP_NAME}-${APP_VERSION}-linux.tar.gz"
     rm -f "$out"
-    (cd "$DIST_DIR/linux-work" && tar czf "$out" "$APP_NAME")
+    (cd "$DIST_DIR/linux-work" && tar cf - "$APP_NAME" | gzip -9 > "$out")
     ok "Linux package: $out ($(du -sh "$out" | cut -f1))"
     rm -rf "$DIST_DIR/linux-work"
 }
 
 assemble_win() {
-    local jdk="${JDK25_WIN:-$JDK25_MAC}"  # fallback for module detection
+    local jdk="${JDK25_WIN:-${JAVA_HOME:-}}"
     [[ -d "$jdk" ]] || err "Windows JDK 25 not found — set JDK25_WIN env var"
 
     local work="$DIST_DIR/win-work/$APP_NAME"
@@ -312,7 +319,7 @@ assemble_win() {
 
     mkdir -p "$work/app"
     cp "$LAUNCHER_JAR" "$work/$LAUNCHER_MAIN_JAR"
-    cp "$APP_JAR" "$work/app/$BUNDLED_APP_JAR"
+    bundle_app "$jdk" win "$work/app/$BUNDLED_APP_JAR"
     write_vmoptions_file "$work/JLShell.vmoptions"
     cat > "$work/JLShell.bat" <<'BAT'
 @echo off
@@ -360,7 +367,7 @@ EOF
 
     local out="$DIST_DIR/${APP_NAME}-${APP_VERSION}-win.zip"
     rm -f "$out"
-    (cd "$DIST_DIR/win-work" && zip -qr "$out" "$APP_NAME")
+    (cd "$DIST_DIR/win-work" && zip -9qr "$out" "$APP_NAME")
     ok "Windows package: $out ($(du -sh "$out" | cut -f1))"
     rm -rf "$DIST_DIR/win-work"
 }
@@ -369,6 +376,7 @@ EOF
 require_cmd mvn
 require_cmd zip
 require_cmd java
+PYTHON="$(command -v python3 || command -v python || err 'Python 3 is required to package JLShell')"
 
 mkdir -p "$DIST_DIR"
 

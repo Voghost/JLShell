@@ -38,7 +38,9 @@ final class WindowHeaderSupport {
         header.putClientProperty(FlatClientProperties.COMPONENT_TITLE_BAR_CAPTION,
                 (Function<Point, Boolean>) point -> null);
         // AppKit moves decorated full-content windows even though Swing also receives drag events.
-        if (usesNativeMacTitleBar(window) || SystemInfo.isWindows && FlatNativeWindowBorder.isSupported()) return;
+        if (usesNativeMacTitleBar(window) || (SystemInfo.isWindows && FlatNativeWindowBorder.isSupported()
+                && !(window instanceof Frame f && f.isUndecorated())
+                && !(window instanceof Dialog d && d.isUndecorated()))) return;
         // Move the window in Swing only when the platform doesn't provide a native caption.
         MouseAdapter movement = new MouseAdapter() {
             private Point screenPoint;

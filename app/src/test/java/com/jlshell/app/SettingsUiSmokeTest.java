@@ -97,6 +97,7 @@ class SettingsUiSmokeTest {
             int index = switch (query) {
                 case "通用" -> 0; case "账号" -> 1; case "终端" -> 2; case "导入" -> 3;
                 case "API" -> 4; case "插件" -> 5; case "快捷键" -> 6; case "关于" -> 7;
+                case "毛玻璃" -> 8;
                 default -> throw new IllegalArgumentException(query);
             };
             for (int attempt = 0; attempt < 200; attempt++) {
@@ -239,7 +240,7 @@ class SettingsUiSmokeTest {
         }
 
         static void verifyCachedPageThemes(JDialog dialog) throws Exception {
-            List<String> queries=List.of("账号","终端","导入","API","插件","快捷键","关于");
+            List<String> queries=List.of("账号","毛玻璃","终端","导入","API","插件","快捷键","关于");
             java.util.Map<String,Component> retained=new java.util.HashMap<>();
             for(String theme:List.of("Dark","Light")) {
                 edt(()->{((JTextField)named(dialog,"settings.search")).setText("通用");return null;});
@@ -256,6 +257,17 @@ class SettingsUiSmokeTest {
                 for(String query:queries) {
                     edt(()->{((JTextField)named(dialog,"settings.search")).setText(query);return null;});
                     awaitPage(dialog, query);
+                    if (query.equals("毛玻璃")) edt(() -> {
+                        assertTrue(((JLabel) named(dialog, "settings.breadcrumb")).getText().contains("外观与行为"));
+                        assertNotNull(named(dialog, "terminal.glass.chrome"));
+                        assertNotNull(named(dialog, "terminal.opacity"));
+                        return null;
+                    });
+                    if (query.equals("终端")) edt(() -> {
+                        assertNull(named(dialog, "terminal.glass.chrome"));
+                        assertNull(named(dialog, "terminal.opacity"));
+                        return null;
+                    });
                     if(query.equals("关于")) edt(()->{
                         DialogUiSmokeTest.Probe.assertAboutComplete(dialog,"settings.nativePage.7");
                         var size=dialog.getSize();dialog.setSize(900,640);dialog.validate();

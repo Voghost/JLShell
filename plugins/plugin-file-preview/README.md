@@ -8,9 +8,9 @@ Java 21 编译，宿主 Java 25 可直接加载。
 安装后重启宿主，在本地或 SFTP 文件列表右键选择 **文件预览与编辑 → 预览 / 编辑…**。
 也通过宿主文件预览扩展入口提供内容。
 
-- 顶栏支持复制路径、查找和自动换行。Cmd/Ctrl+F 打开查找，Enter 和 Shift+Enter 双向查找，Esc 收起。底栏显示光标位置、选区、换行格式及编码。
-- 文本按扩展名高亮，支持 JSON、XML、YAML、Java、Python、Shell、SQL、Markdown、配置文件等。
-  未识别的小文本仍可编辑。文本限制为 1 MiB、20000 行，二进制内容会被拒绝。
+- 顶栏支持复制路径、查找和自动换行。用 Cmd/Ctrl+F 打开查找，Enter 或 F3 找下一处，Shift+Enter 或 Shift+F3 找上一处，Esc 收起。查找按字面匹配，忽略大小写，当前命中和其余匹配分别着色。
+- 通过扩展名及特殊文件名选择高亮规则，支持 Java、Kotlin、Go、Rust、Python、JavaScript、TypeScript、C/C++、Shell、SQL、Markdown、JSON、YAML、XML、Dockerfile、补丁、配置文件、`.viminfo` 等。部分近似语法共用词法规则。
+- 不超过 1 MiB 且不超过 20,000 行的完整文本支持编辑，底栏显示光标位置、选区、换行格式及编码。更大的可识别文本进入分页预览，二进制内容不能作为文本编辑。
 - 自动识别 UTF-8、带 BOM 的 UTF-16、GB18030，可重新加载为指定编码。保存保留编码、BOM、
   原换行符及末尾换行。编码无法表示新内容时保留编辑结果并报错。
 - **对比修改**显示左右高亮对比。**保存…**或 Cmd/Ctrl+S 必须经过对比确认。
@@ -26,17 +26,33 @@ Java 21 编译，宿主 Java 25 可直接加载。
 
 文件读写、差异计算和图片解码在后台执行，编辑器跟随宿主终端字体与浅/深色主题。
 
+## 长日志与实时跟随
+
+- 本地和 SFTP 文本预览上限为 **100 MiB（104,857,600 字节）**。文件超过上限会提示并停止跟随。日志默认打开尾部，其他大文本从首部开始。分页模式只读，不允许把单页写回原文件。
+- `.log`、`.log.1`、`.out`、`.err`、`.trace`、`syslog`、`messages` 等按日志显示。时间戳和 TRACE、DEBUG、INFO、WARN、ERROR、FATAL 等级单独着色。普通文本也可以点击「跟随」进入日志视图。
+- 「实时跟随」每秒检查一次。正常追加时仅读取新增字节和少量旧数据做校验。遇到截断或替换会重新读取尾页，连续读取失败三次会暂停。选择文本、向上滚动、翻页或打开查找都会暂停，点击「跟随尾部」恢复。
+- 底栏提供首部、尾部、前后翻页、按字节位置跳转和编码切换。每页约 64 KiB，密集短行会进一步分段。行号从当前页的 1 开始，底栏给出当前字节范围和全文件大小。
+- 输入时高亮并统计当前页的命中。按 Enter 或 Shift+Enter 可异步跨页搜索全文，到达边界会循环。关键词最多 4096 个字符。修改关键词或关闭查找会取消正在进行的检索。远程全文搜索可能读取整份文件。
+- 小日志可点「编辑…」打开完整内容。先保存或重新加载未保存的修改，再切换到跟随模式。
+
 ## 构建与安装
 
 从桌面工程根目录执行，只构建此插件并从 Maven Central 获取 SDK。
 
 ```bash
-mvn -f plugins/pom.xml -pl plugin-file-preview -am clean package
+mvn -f plugins/pom.xml -pl plugin-file-preview -am clean verify
+python3 .github/scripts/verify_file_preview.py plugins/plugin-file-preview/target/*-fat.jar
 ```
 
-安装文件为 `target/plugin-file-preview-1.0.1-fat.jar`，将它放入
+GitHub Actions 在涉及本插件的 PR 中验证 Java 21 兼容性，归档独立插件和 SHA-256 文件。官网上架使用单独的审核流程。
+
+安装文件为 `plugins/plugin-file-preview/target/plugin-file-preview-1.1.0-fat.jar`，将它放入
 `~/.jlshell/program-plugins/com.jlshell.file-preview/` 后重启宿主。
 不要安装不带 `-fat` 的普通 JAR。依赖均放在插件包内，公共 SDK 使用 provided。
+
+打包时使用 ZIP 9 压缩，保留全部语法分词器、图片读取器和行差异计算，去掉图片写入器以及未使用的
+补丁格式和文本渲染组件。`verify` 会单独启动 JVM，只加载最终插件包和测试类，检查分词器、
+ImageIO 服务发现、WebP 解码和文本对比。
 
 ## 组件
 

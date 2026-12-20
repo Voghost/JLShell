@@ -32,6 +32,7 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     private final DoubleSupplier defaultFontSize;
     private final AtomicReference<TerminalColorScheme> colorScheme;
     private final AtomicReference<ColorPalette> colorPalette;
+    private volatile Color backdropTint;
     private final TerminalColor defaultForeground;
     private final TerminalColor defaultBackground;
     private final AtomicReference<TerminalRuntimeSettings> runtimeSettings;
@@ -74,6 +75,7 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
         this.defaultFontSize = defaultFontSize;
         this.colorScheme = new AtomicReference<>(colorScheme);
         this.colorPalette = new AtomicReference<>(buildPalette(colorScheme));
+        this.backdropTint = backdropTint(colorScheme);
         this.defaultForeground = new ThemeColor(() -> this.colorScheme.get().foreground());
         this.defaultBackground = new ThemeColor(() -> this.colorScheme.get().background());
         this.runtimeSettings = new AtomicReference<>(
@@ -220,6 +222,16 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
     public void updateColorScheme(TerminalColorScheme updatedColorScheme) {
         colorScheme.set(updatedColorScheme);
         colorPalette.set(buildPalette(updatedColorScheme));
+        backdropTint = backdropTint(updatedColorScheme);
+    }
+
+    // 在配色变化时计算一次，避免滚动期间重复做亮度换算及创建颜色对象。
+    private static Color backdropTint(TerminalColorScheme scheme) {
+        return scheme.opacity() >= 1 ? null : scheme.glassTint();
+    }
+
+    Color backdropTint() {
+        return backdropTint;
     }
 
     public Color backgroundColor() {

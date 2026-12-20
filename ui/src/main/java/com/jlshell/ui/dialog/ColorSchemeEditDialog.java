@@ -22,17 +22,13 @@ public final class ColorSchemeEditDialog {
             fields.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
             JTextField name = new JTextField(initial == null ? "" : base.name(), 22);
             name.setName("colors.name"); name.setEditable(isNew);
-            JSlider opacity = new JSlider(0, 100, (int) Math.round(base.opacity() * 100));
-            opacity.setName("colors.opacity");
             List<Color> colors = new ArrayList<>(List.of(base.background(), base.foreground(), base.cursorColor(), base.selectionBackground()));
             colors.addAll(List.of(base.ansiColors()));
             ColorSchemePreview preview = new ColorSchemePreview(); preview.update(base);
-            Runnable refresh = () -> preview.update(build(name.getText().isBlank() ? base.name() : name.getText().strip(), colors, base, opacity.getValue() / 100d));
-            opacity.addChangeListener(event -> refresh.run());
+            Runnable refresh = () -> preview.update(build(name.getText().isBlank() ? base.name() : name.getText().strip(), colors, base));
             String[] names = {"Background", "Foreground", "Cursor", "Selection", "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White",
                     "Bright black", "Bright red", "Bright green", "Bright yellow", "Bright blue", "Bright magenta", "Bright cyan", "Bright white"};
             add(fields, 0, 0, new JLabel(i18n.get("highlight.name"))); add(fields, 1, 0, name);
-            add(fields, 0, 1, new JLabel(i18n.get("preferences.terminal.colorScheme.opacity"))); add(fields, 1, 1, opacity);
             for (int index = 0; index < colors.size(); index++) {
                 int target = index;
                 JButton picker = new JButton(" "); picker.setName("colors.color." + index);
@@ -43,25 +39,25 @@ public final class ColorSchemeEditDialog {
                     if (selected != null) { colors.set(target, selected); picker.setBackground(selected); refresh.run(); }
                 });
                 int column = (index % 2) * 2;
-                add(fields, column, index / 2 + 2, new JLabel(names[index])); add(fields, column + 1, index / 2 + 2, picker);
+                add(fields, column, index / 2 + 1, new JLabel(names[index])); add(fields, column + 1, index / 2 + 1, picker);
             }
             JLabel error = new JLabel(" "); error.setForeground(new Color(200, 70, 70));
-            add(fields, 0, 12, error);
+            add(fields, 0, 11, error);
             JPanel body = new JPanel(new BorderLayout(0, 12)); body.add(fields);
             body.add(preview, BorderLayout.SOUTH);
             return new SwingFormDialog.Form<>(body, () -> {
                 String value = name.getText().strip();
                 if (value.isEmpty()) { error.setText(i18n.get("highlight.invalid")); name.requestFocusInWindow(); return null; }
-                return build(value, colors, base, opacity.getValue() / 100d);
+                return build(value, colors, base);
             });
         }, 720, 680);
     }
 
-    private static TerminalColorScheme build(String name, List<Color> colors, TerminalColorScheme base, double opacity) {
+    private static TerminalColorScheme build(String name, List<Color> colors, TerminalColorScheme base) {
         return new TerminalColorScheme(name, colors.get(0), colors.get(1), colors.get(2), colors.get(3),
                 base.selectionForeground(), base.hyperlinkColor(), base.searchMatchBackground(), base.searchMatchForeground(),
                 colors.get(4), colors.get(5), colors.get(6), colors.get(7), colors.get(8), colors.get(9), colors.get(10), colors.get(11),
-                colors.get(12), colors.get(13), colors.get(14), colors.get(15), colors.get(16), colors.get(17), colors.get(18), colors.get(19), opacity);
+                colors.get(12), colors.get(13), colors.get(14), colors.get(15), colors.get(16), colors.get(17), colors.get(18), colors.get(19), base.opacity());
     }
 
     private static void add(JPanel form, int column, int row, JComponent component) {

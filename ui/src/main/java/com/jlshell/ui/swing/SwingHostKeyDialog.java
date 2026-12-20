@@ -42,7 +42,7 @@ public final class SwingHostKeyDialog {
             dialog = new SwingModalDialog(SwingDialogChrome.owner(), i18n.get(prefix + ".title"));
             dialog.setName(mismatch ? "jlshell.message.warning" : "jlshell.message.confirmation");
             dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-            SwingDialogChrome.configure(dialog);
+            var page = SwingDialogChrome.configureForm(dialog);
 
             JPanel details = new JPanel();
             details.setLayout(new BoxLayout(details, BoxLayout.Y_AXIS));
@@ -59,7 +59,7 @@ public final class SwingHostKeyDialog {
             body.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
             body.add(new JLabel(UIManager.getIcon(mismatch ? "OptionPane.warningIcon" : "OptionPane.questionIcon")), BorderLayout.WEST);
             body.add(details, BorderLayout.CENTER);
-            dialog.add(body, BorderLayout.CENTER);
+            page.add(body, BorderLayout.CENTER);
 
             JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 10));
             footer.setBorder(SwingTheme.border(1, 0, 0, 0));
@@ -69,11 +69,11 @@ public final class SwingHostKeyDialog {
             footer.add(cancel);
             footer.add(save);
             footer.add(once);
-            dialog.add(footer, BorderLayout.SOUTH);
-            dialog.getRootPane().setDefaultButton(once);
+            page.add(footer, BorderLayout.SOUTH);
             dialog.getRootPane().registerKeyboardAction(event -> close(), KeyStroke.getKeyStroke("ESCAPE"),
                     JComponent.WHEN_IN_FOCUSED_WINDOW);
             dialog.addWindowListener(new WindowAdapter() {
+                @Override public void windowOpened(WindowEvent event) { cancel.requestFocusInWindow(); }
                 @Override public void windowClosing(WindowEvent event) { close(); }
                 @Override public void windowClosed(WindowEvent event) { result.complete(TrustDecision.REJECT); }
             });
