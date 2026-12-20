@@ -18,10 +18,10 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
     private volatile boolean active;
     public String id() { return "com.jlshell.file-preview"; }
     public String displayName() { return "文件预览与编辑"; }
-    public String version() { return "1.0.0"; }
+    public String version() { return "1.1.1"; }
     public String author() { return "JLShell"; }
     public String minHostVersionInclusive() { return "0.2.4"; }
-    public String description() { return "本地与 SFTP 文本高亮、保存前对比和常用图片预览。"; }
+    public String description() { return "本地与 SFTP 代码高亮、日志跟随与搜索、保存前对比和图片预览。"; }
 
     public void activate(ProgramPluginContext context) {
         executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -36,48 +36,61 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
                         .exceptionally(error -> { context.showNotification(message(error), NotificationLevel.ERROR); return null; }))));
     }
     private static boolean accepts(FileRef file) {
-        return !file.directory() && (image(file.name()) || file.size() <= FileStore.TEXT_LIMIT || textName(file.name()));
+        return !file.directory() && (image(file.name()) || file.size() <= FileStore.TEXT_LIMIT
+                || CodeEditors.isText(file.name()) || !file.name().contains("."));
     }
     static boolean image(String name) {
         int dot = name.lastIndexOf('.');
         return dot >= 0 && IMAGES.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
-    private static boolean textName(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return lower.matches(".*\\.(txt|log|conf|config|ini|json|xml|yml|yaml|toml|properties|csv|md|java|py|sh|js|ts|html|css|sql|svg)$");
+
+    private record Editable(FileStore.Loaded loaded, TextContent content) {}
+    private enum Paged { LOG, TEXT }
+
+    private Object load(FileRef file, FileStore store) throws Exception {
+        if (image(file.name())) return ImagePreview.decode(store.read(file, FileStore.IMAGE_LIMIT).bytes());
+        if (CodeEditors.isLog(file.name()) || (!file.name().contains(".")
+                && file.path().replace('\\', '/').contains("/var/log/"))) return Paged.LOG;
+        if (file.size() > FileStore.TEXT_LIMIT) return Paged.TEXT;
+        try {
+            var loaded = store.read(file, FileStore.TEXT_LIMIT);
+            return new Editable(loaded, TextContent.decode(loaded.bytes(), null));
+        } catch (FileStore.EditLimit largerThanEditor) {
+            return Paged.TEXT;
+        }
     }
+
     private CompletableFuture<JComponent> create(FileRef file, ProgramPluginContext context, FileStore store) {
         if (!active) return CompletableFuture.failedFuture(new IllegalStateException("插件已停用"));
         var result = new CompletableFuture<JComponent>();
+        var workers = executor;
         CompletableFuture.supplyAsync(() -> {
-            try {
-                boolean picture = image(file.name());
-                var loaded = store.read(file, picture ? FileStore.IMAGE_LIMIT : FileStore.TEXT_LIMIT);
-                Object decoded = picture ? ImagePreview.decode(loaded.bytes()) : TextContent.decode(loaded.bytes(), null);
-                return Map.entry(loaded, decoded);
-            } catch (Exception error) { throw new CompletionException(error); }
-        }, executor).whenComplete((loaded, error) -> SwingUtilities.invokeLater(() -> {
-            if (!active) {
-                if (loaded != null && loaded.getValue() instanceof ImagePreview.Decoded picture) picture.image().flush();
+            try { return load(file, store); }
+            catch (Exception error) { throw new CompletionException(error); }
+        }, workers).whenComplete((loaded, error) -> SwingUtilities.invokeLater(() -> {
+            if (!active || workers != executor || result.isCancelled()) {
+                if (loaded instanceof ImagePreview.Decoded picture) picture.image().flush();
                 result.completeExceptionally(new IllegalStateException("插件已停用"));
                 return;
             }
             try {
-                JComponent body;
+                var pane = new PreviewPane(file, context, store);
                 if (error != null) {
                     var text = new JTextArea("无法打开文件\n\n" + message(error));
+                    text.setBorder(BorderFactory.createEmptyBorder(18, 18, 18, 18));
                     text.setEditable(false); text.setLineWrap(true); text.setWrapStyleWord(true);
-                    body = new JScrollPane(text);
-                } else if (loaded.getValue() instanceof ImagePreview.Decoded picture) body = new ImagePreview(picture);
-                else body = new TextEditor(file, store, loaded.getKey(), (TextContent) loaded.getValue(), context, executor);
-                var pane = new PreviewPane(file, body);
+                    pane.display(new JScrollPane(text));
+                } else if (loaded instanceof ImagePreview.Decoded picture) pane.display(new ImagePreview(picture));
+                else if (loaded instanceof Editable edit)
+                    pane.display(new TextEditor(file, store, edit.loaded(), edit.content(), context, workers));
+                else pane.browse(loaded == Paged.LOG);
                 views.add(pane);
-                result.complete(pane);
+                if (!result.complete(pane)) pane.close();
             } catch (Throwable failedView) { result.completeExceptionally(failedView); }
         }));
         return result;
     }
-    private static String message(Throwable error) {
+    static String message(Throwable error) {
         while ((error instanceof CompletionException || error instanceof ExecutionException) && error.getCause() != null) error = error.getCause();
         return Objects.toString(error.getMessage(), error.getClass().getSimpleName());
     }
@@ -102,7 +115,10 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
         }
     }
     private final class PreviewPane extends JPanel implements AutoCloseable {
-        private final JComponent body;
+        private final FileRef file;
+        private final ProgramPluginContext context;
+        private final FileStore store;
+        private JComponent body;
         private Window window;
         private boolean closed;
         private final WindowAdapter closing = new WindowAdapter() {
@@ -115,15 +131,42 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
                 window.dispose();
             }
         };
-        PreviewPane(FileRef file, JComponent body) {
-            super(new BorderLayout(0, 10));
-            this.body = body;
-            setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-            var path = new JLabel((file.remote() ? "SFTP  ·  " : "本地  ·  ") + file.path());
-            path.putClientProperty("JLShell.secondaryForeground", true);
-            path.putClientProperty("html.disable", true);
-            path.setForeground(CodeEditors.color("secondary", "Label.foreground"));
-            path.setToolTipText(file.path()); add(path, BorderLayout.NORTH); add(body);
+        PreviewPane(FileRef file, ProgramPluginContext context, FileStore store) {
+            super(new BorderLayout());
+            this.file = file;
+            this.context = context;
+            this.store = store;
+        }
+        private void browse(boolean follow) {
+            if (closed || !active) return;
+            if (body instanceof TextEditor editor) {
+                if (editor.busy()) return;
+                if (editor.dirty()) {
+                    PreviewDialog.show(this, "请先保存修改或重新加载文件，再跟随日志。", "仍有未保存的修改",
+                            JOptionPane.INFORMATION_MESSAGE, "继续编辑");
+                    return;
+                }
+            }
+            display(new PagedTextView(file, store, context, executor, follow, this::display));
+        }
+        private void display(JComponent view) {
+            releaseBody();
+            body = view;
+            JComponent actions = view instanceof TextEditor text ? text.actions()
+                    : view instanceof PagedTextView browser ? browser.actions()
+                    : view instanceof ImagePreview picture ? picture.actions() : Box.createHorizontalBox();
+            if (view instanceof TextEditor) {
+                var follow = new JButton("跟随");
+                follow.putClientProperty("jlshell.settingsControl", true);
+                follow.setName("preview.follow");
+                follow.setToolTipText("切换至只读预览并实时跟随文件尾部");
+                follow.addActionListener(e -> browse(true));
+                actions.add(follow, 0);
+            }
+            add(PreviewBar.header(file, actions), BorderLayout.NORTH);
+            add(body);
+            revalidate();
+            repaint();
         }
         @Override public void addNotify() {
             super.addNotify();
@@ -138,6 +181,9 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
             closed = true;
             views.remove(this);
             if (window != null) { window.removeWindowListener(closing); window.dispose(); }
+            releaseBody();
+        }
+        private void releaseBody() {
             if (body instanceof AutoCloseable resource) {
                 try { resource.close(); } catch (Exception ignored) { }
             }

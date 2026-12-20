@@ -14,6 +14,9 @@ import java.util.concurrent.TimeUnit;
 final class FileStore {
     static final int TEXT_LIMIT = 1024 * 1024;
     static final int IMAGE_LIMIT = 32 * 1024 * 1024;
+    static final class EditLimit extends IOException {
+        EditLimit() { super("超过编辑限制（1 MiB 或 20,000 行），请使用只读预览"); }
+    }
     record Loaded(byte[] bytes, String sha256, Path localTarget) {}
     private final ProgramPluginContext context;
 
@@ -24,7 +27,8 @@ final class FileStore {
         if (file.remote()) {
             var files = context.workspace().files(file.sessionId());
             var stat = files.stat(file.path()).get(30, TimeUnit.SECONDS);
-            if (stat.directory() || stat.size() > limit) throw new IOException("文件超过预览限制");
+            if (stat.directory()) throw new IOException("请选择文件");
+            checkSize(stat.size(), limit);
             // Range reads enforce the limit even when the file grows after stat().
             var output = new ByteArrayOutputStream();
             while (output.size() <= limit) {
@@ -39,7 +43,8 @@ final class FileStore {
             return new Loaded(bytes, hash(bytes), null);
         }
         Path target = Path.of(file.path()).toRealPath();
-        if (!Files.isRegularFile(target) || Files.size(target) > limit) throw new IOException("文件超过预览限制或不是普通文件");
+        if (!Files.isRegularFile(target)) throw new IOException("请选择普通文件");
+        checkSize(Files.size(target), limit);
         byte[] bytes;
         try (var input = Files.newInputStream(target)) { bytes = input.readNBytes(limit + 1); }
         checkSize(bytes, limit);
@@ -80,7 +85,12 @@ final class FileStore {
     }
 
     static void checkSize(byte[] bytes, int limit) throws IOException {
-        if (bytes.length > limit) throw new IOException("文件超过限制（文本 1 MiB，图片 32 MiB）");
+        checkSize(bytes.length, limit);
+    }
+    private static void checkSize(long size, int limit) throws IOException {
+        if (size <= limit) return;
+        if (limit == TEXT_LIMIT) throw new EditLimit();
+        throw new IOException("文件超过预览限制（图片 32 MiB）");
     }
     static String hash(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

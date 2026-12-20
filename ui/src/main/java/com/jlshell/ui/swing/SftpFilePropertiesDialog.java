@@ -10,7 +10,7 @@ import javax.swing.text.JTextComponent;
 
 /** Selectable metadata from the directory listing, with no extra SSH request. */
 final class SftpFilePropertiesDialog extends JDialog {
-    SftpFilePropertiesDialog(Component parent, I18nService i18n, boolean remote, Map<String, String> values) {
+    SftpFilePropertiesDialog(Component parent, I18nService i18n, boolean remote, Map<String, String> values, Icon icon) {
         super(SwingUtilities.getWindowAncestor(parent), i18n.get("sftp.properties") + " · "
                 + i18n.get(remote ? "sftp.remote" : "sftp.local"), Dialog.ModalityType.MODELESS);
         setName("sftp.properties.dialog");
@@ -47,6 +47,7 @@ final class SftpFilePropertiesDialog extends JDialog {
                 field = path;
             } else {
                 field = new JTextField(entry.getValue(), 32);
+                if ("name".equals(key)) field.putClientProperty("JTextField.leadingIcon", icon);
                 form.add(field, cell);
             }
             field.setName("sftp.properties." + key);
@@ -68,7 +69,7 @@ final class SftpFilePropertiesDialog extends JDialog {
         buttons.add(close);
         body.add(buttons, BorderLayout.SOUTH);
         add(body);
-        SwingDialogChrome.configure(this);
+        SwingDialogChrome.configureForm(this);
         IdeaFormStyle.applyTree(body);
 
         getRootPane().setDefaultButton(close);

@@ -16,7 +16,7 @@ import com.jlshell.terminal.service.TerminalViewHandle;
 public class LocalShellTerminalViewHandle implements TerminalViewHandle {
 
     private final VisibleTerminalAccess terminalAccess;
-    @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.of(terminalAccess); }
+    @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.ofNullable(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
     private final JlshellJediTermWidget widget;
@@ -33,10 +33,11 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
         this.sessionId = sessionId;
         this.title = title;
         this.widget = widget;
-        this.terminalAccess = new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
+        this.terminalAccess = ttyConnector.privateTerminal() ? null
+                : new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
         this.settingsProvider = settingsProvider;
         this.ttyConnector = ttyConnector;
-        ttyConnector.eventSink(terminalAccess::publish);
+        if (terminalAccess != null) ttyConnector.eventSink(terminalAccess::publish);
     }
 
     @Override public String selectedText() {
@@ -91,7 +92,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
 
     @Override
     public CompletableFuture<Void> closeAsync() {
-        terminalAccess.close();
+        if (terminalAccess != null) terminalAccess.close();
         ttyConnector.close();
         return SwingExecutors.runOnEdtAsync(() -> {
             widget.stop();

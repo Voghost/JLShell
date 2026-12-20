@@ -1,0 +1,43 @@
+name: Verify file preview plugin
+
+on:
+  pull_request:
+    branches: [develop, beta, main]
+    paths:
+      - 'plugins/pom.xml'
+      - 'plugins/plugin-file-preview/**'
+      - '.github/scripts/verify_file_preview.py'
+      - '.github/workflows/file-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Test plugin and its isolated shaded archive
+        # Use the same archive timestamp on Maven versions with different defaults.
+        run: >-
+          mvn -B -ntp -f plugins/pom.xml -pl plugin-file-preview -am
+          -Dproject.build.outputTimestamp=1980-02-01T00:00:00Z clean verify
+      - name: Check distributable identity, contents and checksum
+        run: python3 .github/scripts/verify_file_preview.py plugins/plugin-file-preview/target/*-fat.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jlshell-file-preview
+          path: |
+            plugins/plugin-file-preview/target/*-fat.jar
+            plugins/plugin-file-preview/target/*-fat.jar.sha256
+          if-no-files-found: error
+          compression-level: 0

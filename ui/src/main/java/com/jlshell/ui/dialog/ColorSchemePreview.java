@@ -14,9 +14,8 @@ public final class ColorSchemePreview extends JComponent {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setComposite(AlphaComposite.SrcOver.derive((float) scheme.opacity()));
-            g.setColor(scheme.background()); g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-            g.setComposite(AlphaComposite.SrcOver);
+            g.setColor(scheme.glassTint());
+            g.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
             g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
             int x = fragment(g, "user@host ~ $ ", scheme.foreground(), 12, 22);
             fragment(g, "ls", scheme.green(), x, 22);

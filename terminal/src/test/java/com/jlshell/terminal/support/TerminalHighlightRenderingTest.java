@@ -6,6 +6,7 @@ import com.jediterm.terminal.model.TerminalSelection;
 import com.jlshell.core.model.FontProfile;
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.terminal.model.TerminalColorScheme;
+import com.jlshell.terminal.model.TerminalSelectionStyle;
 import com.jlshell.terminal.model.TerminalHighlightConfig;
 import com.jlshell.terminal.service.TerminalHighlightService;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,15 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerminalHighlightRenderingTest {
+    @Test void legacyRulesKeepTheirSettingsAndDefaultToSoftSelection() {
+        var config = TerminalHighlightConfig.parse("""
+                {"enabled":false,"rules":[]}
+                """);
+        assertFalse(config.enabled());
+        assertTrue(config.rules().isEmpty());
+        assertEquals(TerminalSelectionStyle.SOFT, config.selectionStyle());
+    }
+
     @Test void paintsWithoutChangingBufferAndRefreshesExistingTerminal() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             var values = new HashMap<String,String>();
@@ -60,6 +70,24 @@ class TerminalHighlightRenderingTest {
                 var selection = com.jediterm.terminal.ui.TerminalPanel.class.getDeclaredField("mySelection");
                 selection.setAccessible(true); selection.set(widget.getTerminalPanel(), new TerminalSelection(new Point(0,0), new Point(80,0)));
                 assertEquals(0, count(paint(widget), Color.decode("#F87171")));
+                var soft = TerminalSelectionStyle.SOFT.colors(TerminalColorScheme.dark());
+                var selected = paint(widget);
+                assertTrue(count(selected, soft.background()) > 2000);
+                try { javax.imageio.ImageIO.write(selected, "png", java.nio.file.Path.of("target/terminal-selection.png").toFile()); }
+                catch (java.io.IOException error) { throw new AssertionError(error); }
+                service.update(service.config().withSelectionStyle(TerminalSelectionStyle.INVERSE));
+                assertTrue(settings.useInverseSelectionColor());
+                assertTrue(count(paint(widget), Color.WHITE) > 2000);
+                assertEquals(TerminalSelectionStyle.INVERSE, new TerminalHighlightService(storage).config().selectionStyle());
+                service.update(service.config().withSelectionStyle(TerminalSelectionStyle.SCHEME));
+                assertTrue(count(paint(widget), TerminalColorScheme.dark().selectionBackground()) > 2000);
+                service.update(service.config().withSelectionStyle(TerminalSelectionStyle.SOFT));
+                for (var scheme : java.util.List.of(TerminalColorScheme.light(), TerminalColorScheme.dark().withOpacity(.6))) {
+                    settings.updateColorScheme(scheme);
+                    assertTrue(count(paint(widget), TerminalSelectionStyle.SOFT.colors(scheme).background()) > 2000);
+                }
+                settings.updateColorScheme(TerminalColorScheme.dark());
+                assertEquals(raw, widget.getTerminalTextBuffer().getScreenLines());
                 selection.set(widget.getTerminalPanel(), null);
                 service.update(new TerminalHighlightConfig(false, service.config().rules()));
                 assertEquals(0, count(paint(widget), Color.decode("#F87171")));

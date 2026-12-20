@@ -59,11 +59,32 @@ class NativeDialogsUiSmokeTest {
             Object owner=fx(() -> null);
             for(AppTheme theme:List.of(AppTheme.DARK,AppTheme.LIGHT)) {
                 fx(()->{themes.setTheme(theme);return null;});
-                var shown=SwingMessages.show("连接失败", "连接失败：用于界面验收的测试信息，未访问远程主机。", themes, i18n);
+                String details = "连接失败：用于界面验收的测试信息，未访问远程主机。";
+                var shown=SwingMessages.error("连接失败", details, themes, i18n);
+                var repeated=SwingMessages.error("连接失败", details, themes, i18n);
                 JDialog error=window("jlshell.message");assertFalse(edt(()->hasFxPanel(error)));
+                edt(() -> {
+                    assertEquals(1, Arrays.stream(java.awt.Window.getWindows())
+                            .filter(w -> w.isShowing() && "jlshell.message".equals(w.getName())).count());
+                    assertNotNull(((JLabel) named(error,"dialog.icon.error")).getIcon());
+                    assertTrue(named(error,"dialog.copy").isShowing());
+                    assertEquals(details, ((JTextArea) named(error,"dialog.message")).getText());
+                    assertFalse(repeated.isDone());
+                    return null;
+                });
                 int shortHeight=edt(error::getHeight);
                 assertTrue(shortHeight<240,"Short errors should not retain the old 290px height");
                 capture(error,"native-error-"+theme.name().toLowerCase());click(error,"dialog.close");shown.get(5,TimeUnit.SECONDS);
+                repeated.get(5,TimeUnit.SECONDS);
+                var confirm=SwingMessages.confirm("删除连接", "确认删除演示连接？", "删除", themes, i18n);
+                JDialog question=window("jlshell.confirm");
+                edt(() -> {
+                    assertNull(question.getRootPane().getDefaultButton());
+                    assertEquals("删除", ((JButton) named(question,"dialog.ok")).getText());
+                    question.dispatchEvent(new java.awt.event.WindowEvent(question,java.awt.event.WindowEvent.WINDOW_CLOSING));
+                    return null;
+                });
+                assertFalse(confirm.get(5,TimeUnit.SECONDS));
                 HostKeyConfirmationService service=new HostKeyConfirmationService(i18n);
                 var once=CompletableFuture.supplyAsync(()->service.confirmDecision("fixture.example",2222,"ssh-ed25519","SHA256:fixture-for-ui-only",false));
                 JDialog trust=window("jlshell.message.confirmation");assertFalse(edt(()->hasFxPanel(trust)));
@@ -76,7 +97,7 @@ class NativeDialogsUiSmokeTest {
                 var cancel=CompletableFuture.supplyAsync(()->service.confirmDecision("fixture.example",2222,"ssh-ed25519","SHA256:fixture-for-ui-only",false));
                 JDialog rejected=window("jlshell.message.confirmation");click(rejected,"dialog.cancel");assertEquals(TrustDecision.REJECT,cancel.get(5,TimeUnit.SECONDS));
             }
-            var longMessage=SwingMessages.show("长错误信息", "连接失败：这是需要自动换行的较长错误详情，用于确认正文不会截断。".repeat(8)+"\n"+
+            var longMessage=SwingMessages.error("长错误信息", "连接失败：这是需要自动换行的较长错误详情，用于确认正文不会截断。".repeat(8)+"\n"+
                     "详细诊断信息：测试堆栈行，仅用于界面测试。\n".repeat(100), themes, i18n);
             JDialog longError=window("jlshell.message");
             edt(()->{

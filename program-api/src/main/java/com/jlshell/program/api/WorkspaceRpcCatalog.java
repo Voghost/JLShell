@@ -22,6 +22,7 @@ public final class WorkspaceRpcCatalog {
             method("job.resume","Rebind unfinished steps to currently connected sessions before resuming.",false,"{\"jobId\":\"job-id\",\"targets\":[{\"stepId\":\"step-id\",\"sessionId\":\"new-session\",\"terminalId\":\"new-terminal\"}]}","jobId", "targets"),
             method("connection.list","Search saved connection metadata.",false,"{\"text\":\"web\",\"projectId\":\"optional\",\"folderId\":\"optional\"}"),
             method("connection.get","Read one saved connection without credentials.",false,"{\"connectionId\":\"connection-id\"}","connectionId"),
+            method("connection.rename","Change a saved SSH display name. Requires the current name and leaves the address and credentials intact.",false,"{\"connectionId\":\"connection-id\",\"expectedName\":\"old label\",\"newName\":\"new label\"}","connectionId","expectedName","newName"),
             method("session.open","Open or reuse a connection, optionally creating a visible terminal tab.",false,"{\"connectionId\":\"connection-id\",\"presentation\":\"TAB\",\"reuse\":\"IF_CONNECTED\",\"focus\":false}","connectionId"),
             method("session.get","Get workspace session state and readiness.",true,"{\"sessionId\":\"session-id\"}","sessionId"),
             method("session.awaitReady","Wait for CONNECTED, TERMINAL or SHELL readiness.",true,"{\"sessionId\":\"session-id\",\"ready\":\"TERMINAL\",\"timeoutSeconds\":30}","sessionId"),
@@ -58,7 +59,7 @@ public final class WorkspaceRpcCatalog {
             method("terminal.batch", "Queue commands with an interval.", true, "{\"sessionId\":\"session-id\",\"terminalId\":\"terminal-id\",\"commands\":[\"pwd\"],\"intervalMs\":100}", "sessionId", "commands"),
             method("file.list", "List remote directory entries.", true, "{\"sessionId\":\"session-id\",\"path\":\"/remote\"}", "sessionId", "path"),
             method("file.stat", "Read remote file metadata.", true, "{\"sessionId\":\"session-id\",\"path\":\"/remote/file\"}", "sessionId", "path"),
-            method("file.readRange", "Read a bounded remote byte range as Base64.", true, "{\"sessionId\":\"session-id\",\"path\":\"/remote/file\",\"offset\":0,\"length\":65536}", "sessionId", "path"),
+            method("file.readRange", "Read up to 4 MiB at a byte offset. Returns Base64, possibly shorter at EOF.", true, "{\"sessionId\":\"session-id\",\"path\":\"/remote/file\",\"offset\":0,\"length\":65536}", "sessionId", "path"),
             method("file.rename", "Rename a remote path.", true, "{\"sessionId\":\"session-id\",\"source\":\"/remote/old\",\"target\":\"/remote/new\"}", "sessionId", "source", "target"),
             method("file.mkdir", "Create a remote directory.", true, "{\"sessionId\":\"session-id\",\"path\":\"/remote/new\",\"recursive\":true}", "sessionId", "path"),
             method("file.navigate", "Navigate a session file browser.", true, "{\"sessionId\":\"session-id\",\"remote\":true,\"directory\":\"/remote\",\"selectedPaths\":[\"/remote/file\"]}", "sessionId", "directory"),
@@ -69,6 +70,17 @@ public final class WorkspaceRpcCatalog {
     private static ProgramApiDefinition method(String name,String description,boolean session,String example,String... required) {
         JsonObject properties=new JsonObject();
         JsonParser.parseString(example).getAsJsonObject().entrySet().forEach(entry -> properties.add(entry.getKey(),schema(entry.getValue())));
+        if (name.equals("file.readRange")) {
+            // The JSON example alone cannot express the host's byte limits or optional defaults.
+            for (String field : List.of("offset", "length")) {
+                JsonObject value = properties.getAsJsonObject(field);
+                value.addProperty("type", "integer");
+                value.addProperty("minimum", 0);
+            }
+            properties.getAsJsonObject("offset").addProperty("default", 0);
+            properties.getAsJsonObject("length").addProperty("default", 65536);
+            properties.getAsJsonObject("length").addProperty("maximum", 4 * 1024 * 1024);
+        }
         for(String field:List.of("jobId","stepId")) if(name.equals("terminal.enqueue") || name.equals("file.upload") || name.equals("file.download")) {
             JsonObject value=new JsonObject(); value.addProperty("type","string"); properties.add(field,value);
         }

@@ -44,6 +44,24 @@ class SshjSftpServiceTest {
         assertThrows(ExecutionException.class,() -> service.readRange(session,"/preview.txt",0,5*1024*1024).get());
     }
 
+    @Test void readsLogSearchBlockAndAppendedTailNearHundredMiB() throws Exception {
+        Path path = remote.resolve("gateway.log");
+        long size = 100L * 1024 * 1024;
+        byte[] block = new byte[1024 * 1024 + 8192];
+        new Random(42).nextBytes(block);
+        byte[] update = "INFO 服务恢复\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        long start = size - block.length - update.length;
+        try (var output = new java.io.RandomAccessFile(path.toFile(), "rw")) {
+            output.seek(start);
+            output.write(block);
+        }
+        assertArrayEquals(block, service.readRange(session, "/gateway.log", start, block.length).get(10, TimeUnit.SECONDS));
+        Files.write(path, update, StandardOpenOption.APPEND);
+        assertEquals(size, Files.size(path));
+        assertArrayEquals(update, service.readRange(session, "/gateway.log", size - update.length, update.length)
+                .get(5, TimeUnit.SECONDS));
+    }
+
     @Test void atomicEditsKeepBackupsAndRejectStaleRevisions() throws Exception {
         Files.writeString(remote.resolve("code.txt"), "before");
         var original = service.readVersioned(session,"/code.txt").get(5,TimeUnit.SECONDS);

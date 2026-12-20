@@ -10,7 +10,7 @@ import java.awt.geom.Path2D;
 
 /** 独立的 16px 线条图标，使用逻辑坐标，由 Swing 的 HiDPI 变换缩放。 */
 public record WorkbenchIcon(Kind kind) implements Icon {
-    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, EXPAND_ALL, COLLAPSE_ALL }
+    public enum Kind { SERVER, SSH, FOLDER, PLUGIN, ADD, RUN, REFRESH, SETTINGS, CLOSE, CHECK, TERMINAL, PROJECT, EDIT, DELETE, SEARCH, MORE, HIDE, MAXIMIZE, RESTORE, DOCK, PIN, MENU, MONITOR, COMPUTER, USER, HELP, INFO, GLASS, THEME, KEYBOARD, LAYOUT, SPLIT_RIGHT, SPLIT_DOWN, CHEVRON_DOWN, FOCUS, ENTER_FOCUS, EXIT_FOCUS, EXPAND_ALL, COLLAPSE_ALL, BELL, CHAT, DATABASE }
     public int getIconWidth() { return 16; }
     public int getIconHeight() { return 16; }
 
@@ -31,6 +31,34 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                     ? "secondary" : "icon"));
             if (IdeaIconShapes.paint(kind, g)) return;
             switch (kind) {
+                case BELL -> {
+                    Path2D bell = new Path2D.Double();
+                    bell.moveTo(2, 11.5);
+                    bell.curveTo(4, 9.5, 3.5, 8, 3.5, 6.5);
+                    bell.curveTo(3.5, 0.5, 12.5, 0.5, 12.5, 6.5);
+                    bell.curveTo(12.5, 8, 12, 9.5, 14, 11.5);
+                    bell.closePath();
+                    g.draw(bell);
+                    g.drawArc(6, 11, 4, 3, 200, 140);
+                    g.drawLine(8, 1, 8, 2);
+                }
+                case THEME -> {
+                    g.drawOval(2, 2, 12, 12);
+                    g.fillArc(2, 2, 12, 12, 90, 180);
+                }
+                case KEYBOARD -> {
+                    g.drawRoundRect(1, 3, 14, 10, 3, 3);
+                    for (int i = 4; i <= 12; i += 2) {
+                        g.drawLine(i, 6, i, 6);
+                        g.drawLine(i, 8, i, 8);
+                    }
+                    g.drawLine(5, 10, 11, 10);
+                }
+                case GLASS -> {
+                    g.drawPolygon(new int[]{1, 8, 15, 8}, new int[]{5, 1, 5, 9}, 4);
+                    g.drawPolyline(new int[]{1, 8, 15}, new int[]{8, 12, 8}, 3);
+                    g.drawPolyline(new int[]{1, 8, 15}, new int[]{11, 15, 11}, 3);
+                }
                 case INFO -> {
                     // 复用 resources/icons/info-circle.svg 的圆圈 + i 轮廓。
                     g.drawOval(1, 1, 14, 14);
@@ -46,6 +74,22 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                 case SEARCH -> { g.drawOval(2, 2, 9, 9); g.drawLine(10, 10, 14, 14); }
                 case MORE -> { for (int i = 3; i <= 13; i += 5) g.fillOval(7, i - 1, 2, 2); }
                 case HIDE -> g.drawLine(3, 8, 13, 8);
+                case ENTER_FOCUS, EXIT_FOCUS -> {
+                    // Two diagonal arrows point out to focus, in to restore the workspace.
+                    g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+                    g.setStroke(new BasicStroke(1.35f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    boolean enter = kind == Kind.ENTER_FOCUS;
+                    double tip = enter ? 2 : 6.5, tail = enter ? 6.5 : 2;
+                    var arrow = new Path2D.Double();
+                    arrow.moveTo(16 - tail, tip);
+                    arrow.lineTo(16 - tip, tip);
+                    arrow.lineTo(16 - tip, tail);
+                    arrow.moveTo(16 - tip, tip);
+                    arrow.lineTo(16 - tail, tail);
+                    g.draw(arrow);
+                    g.rotate(Math.PI, 8, 8);
+                    g.draw(arrow);
+                }
                 case MAXIMIZE -> {
                     g.drawLine(2, 12, 2, 3); g.drawLine(2, 3, 3, 2); g.drawLine(3, 2, 13, 2);
                     g.drawLine(13, 2, 14, 3); g.drawLine(14, 3, 14, 5); g.drawLine(2, 12, 4, 12);
@@ -113,6 +157,23 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                     g.drawLine(12, 6, 15, 6); g.drawLine(12, 10, 15, 10);
                 }
                 case TERMINAL -> { g.drawRoundRect(1, 2, 14, 12, 2, 2); g.drawLine(4, 5, 7, 8); g.drawLine(7, 8, 4, 11); g.drawLine(9, 11, 12, 11); }
+                case DATABASE -> {
+                    g.drawOval(2, 1, 12, 4);
+                    g.drawLine(2, 3, 2, 13);
+                    g.drawLine(14, 3, 14, 13);
+                    g.drawArc(2, 6, 12, 4, 180, 180);
+                    g.drawArc(2, 11, 12, 4, 180, 180);
+                }
+                case CHAT -> {
+                    Path2D bubble = new Path2D.Double();
+                    bubble.moveTo(4, 2); bubble.lineTo(12, 2); bubble.quadTo(14, 2, 14, 4);
+                    bubble.lineTo(14, 9); bubble.quadTo(14, 11, 12, 11);
+                    bubble.lineTo(8, 11); bubble.lineTo(4, 14); bubble.lineTo(4, 11);
+                    bubble.quadTo(2, 11, 2, 9); bubble.lineTo(2, 4); bubble.quadTo(2, 2, 4, 2);
+                    g.draw(bubble);
+                    g.drawLine(5, 5, 11, 5);
+                    g.drawLine(5, 8, 9, 8);
+                }
                 case REFRESH -> { g.drawArc(3, 3, 10, 10, 30, 290); g.drawLine(12, 2, 13, 6); g.drawLine(13, 6, 9, 6); }
                 case SETTINGS -> { g.drawOval(3, 3, 10, 10); g.drawOval(6, 6, 4, 4); for (int i = 0; i < 8; i++) { g.drawLine(8, 1, 8, 3); g.rotate(Math.PI / 4, 8, 8); } }
                 case EDIT -> { g.drawLine(3, 12, 12, 3); g.drawLine(5, 14, 14, 5); g.drawLine(3, 12, 2, 15); g.drawLine(2, 15, 5, 14); g.drawLine(12, 3, 14, 5); }

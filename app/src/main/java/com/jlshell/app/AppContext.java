@@ -237,8 +237,9 @@ public class AppContext implements AutoCloseable {
             }
             programApiProviders.forEach(provider -> timing.run("program-api-provider-" + provider.getClass().getName(),
                     () -> provider.activate(programApiContext)));
+            String programPluginsDir = System.getProperty("jlshell.preview.programPlugins", "");
             ProgramPluginManager programPluginManager = new ProgramPluginManager(
-                    userHome + "/.jlshell/program-plugins",
+                    programPluginsDir.isBlank() ? userHome + "/.jlshell/program-plugins" : programPluginsDir,
                     hostVersion,
                     pluginManager,
                     pluginManager.globalRegistry(),
@@ -261,6 +262,7 @@ public class AppContext implements AutoCloseable {
             com.jlshell.plugin.loader.HeadlessSessionPluginActivator sessionPluginActivator =
                     new com.jlshell.plugin.loader.HeadlessSessionPluginActivator(
                             pluginManager, sessionManager, sftpService, capabilityBus, storageFactory);
+            capabilityBus.bindActivator(sessionPluginActivator);
             com.jlshell.api.server.ApiServer apiServer =
                     new com.jlshell.api.server.ApiServer(apiCfg, capabilityBus, programApiRegistry, sessionPluginActivator);
             if (apiEnabled) {
@@ -340,7 +342,7 @@ public class AppContext implements AutoCloseable {
         log.info("AppContext shutting down");
         if (apiServer != null) apiServer.stop();
         programApiProviders.forEach(ProgramApiProvider::deactivate);
-        if (programPluginManager != null) programPluginManager.deactivateAll();
+        if (programPluginManager != null) programPluginManager.shutdown();
         workspaceService.close();
         pluginFonts.close();
         if (accountService != null) accountService.shutdown();

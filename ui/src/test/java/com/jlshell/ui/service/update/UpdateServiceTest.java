@@ -144,6 +144,31 @@ class UpdateServiceTest {
     }
 
     @Test
+    void downloadsFullInstallerWithoutMarkingItForRestart() throws Exception {
+        byte[] installer = "verified installer".getBytes(StandardCharsets.UTF_8);
+        startServer(exchange -> {
+            assertEquals("/installer", exchange.getRequestURI().getPath());
+            respond(exchange, 200, installer);
+        });
+        System.setProperty("jlshell.launcher.version", "0.2.7");
+        var fallback = new UpdateService.UpdateAsset("JLShell-0.2.7-mac.zip", baseUrl() + "/installer",
+                installer.length, sha256(installer));
+        var jar = new UpdateService.UpdateAsset("jlshell-app-0.2.7.jar", baseUrl() + "/jar", 12, "unused");
+        var updates = tempDir.resolve("installation/updates");
+        var downloadDirectory = tempDir.resolve("user/downloads");
+        var service = new UpdateService(settings, executor, HttpClient::newHttpClient, updates, downloadDirectory);
+        var update = new UpdateService.UpdateResponse(true, "0.2.7", "beta", "full", true,
+                "0.2.2", null, jar, fallback);
+
+        UpdateService.DownloadResult result = service.downloadAndStage(update).join();
+
+        assertFalse(result.restartRequired());
+        assertEquals(downloadDirectory.resolve(fallback.fileName()), result.file());
+        assertEquals("verified installer", Files.readString(result.file()));
+        assertFalse(Files.exists(updates));
+    }
+
+    @Test
     void keepsOnlyLatestTwoStagedJarVersions() throws Exception {
         Files.createDirectories(tempDir.resolve("versions/0.1.39"));
         Files.createDirectories(tempDir.resolve("versions/0.1.40"));

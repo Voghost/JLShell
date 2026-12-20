@@ -3,12 +3,11 @@ package com.jlshell.program.plugin.loader;
 import com.jlshell.core.support.MutableValue;
 import com.jlshell.plugin.api.ui.ObservableValue;
 
-import java.net.URL;
-import java.net.URLClassLoader;
+import com.jlshell.plugin.loader.PluginJarLoader;
+import java.io.IOException;
 import com.jlshell.core.support.PerformanceTrace;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -35,7 +34,6 @@ import com.jlshell.plugin.loader.PluginEnablementService;
 import com.jlshell.plugin.loader.PluginManager;
 import com.jlshell.plugin.loader.PluginRuntimeServices;
 import com.jlshell.plugin.loader.RuntimePluginDirectories;
-import com.jlshell.plugin.loader.store.PluginPackageValidator;
 import com.jlshell.program.api.ProgramApiContext;
 import com.jlshell.program.api.ProgramApiProvider;
 import com.jlshell.program.api.AccountSessionService;
@@ -61,7 +59,9 @@ public class ProgramPluginManager {
     private final DefaultProgramPluginContext.Callbacks callbacks;
     private final ProgramApiContext programApiContext;
     private final AccountSessionService accountSessionService;
-    private final List<ProgramPluginDescriptor> plugins = new ArrayList<>();
+    private final List<ProgramPluginDescriptor> plugins = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final Map<String, PluginJarLoader> loaders = new java.util.HashMap<>();
+    private final List<java.util.function.Consumer<String>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final Map<String, JlShellProgramPlugin> active = new ConcurrentHashMap<>();
     private final java.util.Set<JlShellProgramPlugin> trustedPolicyPlugins =
             Collections.newSetFromMap(new IdentityHashMap<>());
@@ -178,16 +178,17 @@ public class ProgramPluginManager {
         var timing = parent == null ? PerformanceTrace.start("plugin-scan", "program")
                 : parent.child("plugin-scan", "program");
         try {
+            closeLoaders();
             plugins.clear();
             trustedPolicyPlugins.clear();
-            loadFromClassLoader(Thread.currentThread().getContextClassLoader(), true, timing);
+            loadFromClassLoader(ProgramPluginManager.class.getClassLoader(), true, timing);
             loadFromExternalDirs(timing);
             log.info("Loaded {} program plugin(s)", plugins.size());
             timing.finish("success");
         } catch (RuntimeException | Error error) { timing.failed(error); throw error; }
     }
 
-    /** 商店安装 PROGRAM 插件后供下次启动前的管理页刷新使用。 */
+    /** Full catalog rescan. Store updates use replaceExternal to preserve unrelated plugins. */
     public synchronized void reloadPlugins() {
         deactivateAll();
         loaded = false;
@@ -217,11 +218,16 @@ public class ProgramPluginManager {
             for (Path jarPath : jars) {
                 var jarTiming = timing.child("program-plugin-jar", jarPath.getFileName().toString());
                 try {
-                    jarTiming.call("validate-package", () -> { PluginPackageValidator.validateForLoading(jarPath, PluginScope.PROGRAM); return null; });
-                    URL[] urls = {jarPath.toUri().toURL()};
-                    URLClassLoader loader = jarTiming.call("classloader", () ->
-                            new URLClassLoader(urls, Thread.currentThread().getContextClassLoader()));
-                    loadFromClassLoader(loader, false, jarTiming);
+                    var loader = PluginJarLoader.open(jarPath, PluginScope.PROGRAM, ProgramPluginManager.class.getClassLoader());
+                    try {
+                        var plugin = externalProvider(loader);
+                        if (plugins.stream().noneMatch(p -> p.id().equals(plugin.id()))) {
+                            plugins.add(toDescriptor(plugin));
+                            loaders.put(plugin.id(), loader);
+                        }
+                    } finally {
+                        if (!loaders.containsValue(loader)) release(loader);
+                    }
                     jarTiming.finish("success");
                 } catch (Exception error) {
                     jarTiming.failed(error);
@@ -231,6 +237,116 @@ public class ProgramPluginManager {
                     log.warn("Cannot load incompatible plugin JAR {}. Rebuild it against the current Swing SDK.", jarPath.getFileName(), error);
                 } catch (Error error) { jarTiming.failed(error); throw error; }
             }
+        }
+    }
+
+    private static JlShellProgramPlugin externalProvider(PluginJarLoader loader) {
+        return ServiceLoader.load(JlShellProgramPlugin.class, loader).stream()
+                .filter(provider -> provider.type().getClassLoader() == loader)
+                .findFirst().orElseThrow(() -> new IllegalStateException("Missing external Program provider")).get();
+    }
+
+    private static void release(PluginJarLoader loader) {
+        if (loader == null) return;
+        try { loader.close(); }
+        catch (IOException ex) { log.warn("Cannot clean up plugin runtime copy", ex); }
+    }
+
+    private void closeLoaders() {
+        loaders.values().forEach(ProgramPluginManager::release);
+        loaders.clear();
+    }
+
+    public synchronized void shutdown() {
+        try { deactivateAll(); }
+        finally { closeLoaders(); }
+    }
+
+    public com.jlshell.plugin.api.lifecycle.Registration onReplacement(java.util.function.Consumer<String> listener) {
+        changes.add(listener);
+        return () -> changes.remove(listener);
+    }
+
+    private final List<Runnable> restartRequests = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public com.jlshell.plugin.api.lifecycle.Registration onRestartRequired(Runnable listener) {
+        restartRequests.add(listener);
+        return () -> restartRequests.remove(listener);
+    }
+
+    /** Called after the installer has removed the external artifact. */
+    public synchronized void removeExternal(String id) {
+        ensureLoaded();
+        var old = plugins.stream().filter(p -> p.id().equals(id)).findFirst().orElse(null);
+        if (old == null) return;
+        if (!loaders.containsKey(id)) throw new IllegalStateException("Cannot remove a built-in plugin");
+        try {
+            if (active.containsKey(id)) deactivatePlugin(id);
+            else disposeDescriptorContext(old);
+        } catch (RuntimeException | LinkageError failure) {
+            log.warn("Incomplete plugin shutdown {}", id, failure);
+            restartRequests.forEach(Runnable::run);
+        } finally {
+            plugins.remove(old);
+            release(loaders.remove(id));
+            notifyReplacement(id);
+        }
+    }
+
+    /** Called off the EDT inside the installer transaction. Only replace the affected external provider. */
+    public synchronized void replaceExternal(String id, String version, Path jar) {
+        ensureLoaded();
+        var old = plugins.stream().filter(p -> p.id().equals(id)).findFirst().orElse(null);
+        if (old != null && !loaders.containsKey(id)) throw new IllegalStateException("Cannot replace a built-in plugin");
+        PluginJarLoader loader = null;
+        try {
+            loader = PluginJarLoader.open(jar, PluginScope.PROGRAM, ProgramPluginManager.class.getClassLoader());
+            var plugin = externalProvider(loader);
+            if (!id.equals(plugin.id()) || !version.equals(plugin.version())
+                    || PluginCompatibility.evaluate(hostVersion, plugin.minHostVersionInclusive(),
+                    plugin.maxHostVersionInclusive()).status() == com.jlshell.plugin.api.PluginCompatibilityStatus.INCOMPATIBLE)
+                throw new IllegalStateException("Incompatible Program plugin: " + id);
+            boolean wasActive = active.containsKey(id);
+            boolean enabled = isPluginEnabled(id);
+            try {
+                if (wasActive) deactivatePlugin(id);
+                else if (old != null) disposeDescriptorContext(old);
+                var next = toDescriptor(plugin);
+                if (enabled) {
+                    activateDescriptor(next, false);
+                    if (!active.containsKey(id)) throw new IllegalStateException("Plugin activation failed: " + id);
+                }
+                if (old == null) plugins.add(next);
+                else plugins.set(plugins.indexOf(old), next);
+                release(loaders.put(id, loader));
+            } catch (RuntimeException | LinkageError | java.util.ServiceConfigurationError failure) {
+                if (old != null) {
+                    var restored = toDescriptor(old.instance());
+                    plugins.set(plugins.indexOf(old), restored);
+                    if (wasActive) {
+                        activateDescriptor(restored, false);
+                        if (!active.containsKey(id)) {
+                            notifyReplacement(id);
+                            restartRequests.forEach(Runnable::run);
+                            throw new IllegalStateException("Cannot reactivate " + id + ". Restart JLShell.", failure);
+                        }
+                    }
+                }
+                notifyReplacement(id);
+                throw failure;
+            }
+        } catch (IOException | LinkageError | java.util.ServiceConfigurationError ex) {
+            throw new IllegalStateException("Cannot load Program plugin: " + id, ex);
+        } finally {
+            if (loader != loaders.get(id)) release(loader);
+        }
+        notifyReplacement(id);
+    }
+
+    private void notifyReplacement(String id) {
+        for (var listener : changes) {
+            try { listener.accept(id); }
+            catch (RuntimeException | LinkageError ex) { log.warn("Cannot refresh workbench {}", id, ex); }
         }
     }
 
@@ -253,13 +369,25 @@ public class ProgramPluginManager {
         if (enabled == isPluginEnabled(pluginId)) return;
         if (enabled) {
             enablementService.setEnabled(pluginId, PluginScope.PROGRAM, true);
-            plugins.stream().filter(descriptor -> descriptor.id().equals(pluginId))
-                    .findFirst().ifPresent(descriptor -> activateDescriptor(
-                            descriptor, trustedPolicyPlugins.contains(descriptor.instance())));
+            plugins.stream().filter(descriptor -> descriptor.id().equals(pluginId)).findFirst().ifPresent(old -> {
+                var descriptor = old;
+                if (loaders.containsKey(pluginId)) {
+                    // A disabled provider's scoped registrations have already been closed.
+                    disposeDescriptorContext(old);
+                    descriptor = toDescriptor(old.instance());
+                    plugins.set(plugins.indexOf(old), descriptor);
+                }
+                activateDescriptor(descriptor, trustedPolicyPlugins.contains(descriptor.instance()));
+                if (!active.containsKey(pluginId)) {
+                    enablementService.setEnabled(pluginId, PluginScope.PROGRAM, false);
+                    throw new IllegalStateException("Plugin activation failed: " + pluginId);
+                }
+            });
         } else {
             deactivatePlugin(pluginId);
             enablementService.setEnabled(pluginId, PluginScope.PROGRAM, false);
         }
+        notifyReplacement(pluginId);
     }
 
     public void activateAll() { activateAll(null); }
@@ -316,7 +444,7 @@ public class ProgramPluginManager {
             }
             active.put(descriptor.id(), descriptor.instance());
             timing.finish("success");
-        } catch (Exception e) {
+        } catch (Exception | LinkageError | java.util.ServiceConfigurationError e) {
             timing.failed(e);
             active.remove(descriptor.id(), descriptor.instance());
             pluginManager.accessController().unregister(descriptor.id());

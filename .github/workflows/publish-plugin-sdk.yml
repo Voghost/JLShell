@@ -1,4 +1,5 @@
 name: Publish JLShell SDK to GitHub Packages
+run-name: GitHub Packages SDK ${{ inputs.sdkVersion }}
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
       sdkVersion:
         description: Immutable Maven SDK version
         required: true
-        default: 2.0.0
+        default: 2.2.1
 
 permissions:
   contents: read
@@ -75,12 +76,12 @@ jobs:
           -q
 
       - name: Test public SDK APIs
-        run: mvn -pl plugin-api,program-api -am test
+        run: mvn -B -ntp -pl plugin-api,program-api -am test
 
       - name: Publish parent and public SDK APIs to GitHub Packages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >-
-          mvn -pl plugin-api,program-api -am deploy
+          mvn -B -ntp -pl plugin-api,program-api -am deploy
           -DskipTests
           -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/voghost/JLShell

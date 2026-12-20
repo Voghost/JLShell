@@ -39,7 +39,7 @@ public final class RestartHelper {
      *                remove tray icon)
      */
     public static void scheduleRestartAndThen(Runnable cleanup) {
-        launchNewProcess();
+        startReplacementProcess();
         try {
             cleanup.run();
         } finally {
@@ -50,7 +50,7 @@ public final class RestartHelper {
     /**
      * Start a new JVM process that re-launches JLShell.
      */
-    private static void launchNewProcess() {
+    public static void startReplacementProcess() {
         try {
             List<String> command = buildRestartCommand();
             if (command == null || command.isEmpty()) {

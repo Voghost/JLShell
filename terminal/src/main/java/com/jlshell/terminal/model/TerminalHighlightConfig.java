@@ -4,7 +4,15 @@ import com.google.gson.Gson;
 import java.util.List;
 
 /** Ordered display-only rules; earlier rules take precedence. */
-public record TerminalHighlightConfig(boolean enabled, List<Rule> rules) {
+public record TerminalHighlightConfig(boolean enabled, List<Rule> rules, TerminalSelectionStyle selectionStyle) {
+    public TerminalHighlightConfig(boolean enabled, List<Rule> rules) {
+        this(enabled, rules, TerminalSelectionStyle.SOFT);
+    }
+
+    public TerminalHighlightConfig withSelectionStyle(TerminalSelectionStyle style) {
+        return new TerminalHighlightConfig(enabled, rules, style);
+    }
+
     public static final String SETTINGS_KEY = "terminal.highlight.rules";
     public static final int MAX_RULES = 32;
     public record Rule(String name, boolean enabled, boolean regex, boolean ignoreCase,
@@ -12,6 +20,8 @@ public record TerminalHighlightConfig(boolean enabled, List<Rule> rules) {
         @Override public String toString() { return name; }
     }
     public TerminalHighlightConfig {
+        // Existing rule sets predate the selection preference.
+        if (selectionStyle == null) selectionStyle = TerminalSelectionStyle.SOFT;
         rules = List.copyOf(rules);
         if (rules.size() > MAX_RULES) throw new IllegalArgumentException("Too many highlight rules");
     }

@@ -5,16 +5,20 @@ import com.jlshell.ui.swing.idea.IdeaComponentPopup;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.LongFunction;
 
 /** The current batch and its per-file progress, updated on the EDT. */
 final class SftpTransferProgress extends JButton implements AutoCloseable {
-    record File(String name, long size) {}
+    record File(String name, long size, Path destination) {
+        File(String name, long size) { this(name, size, null); }
+    }
     enum State {
         QUEUED("sftp.progress.queued"), RUNNING("sftp.progress.running"), DONE("sftp.progress.done"),
         FAILED("sftp.progress.failed"), CANCELLED("sftp.cancelled"), SKIPPED("sftp.progress.skipped");
@@ -24,12 +28,14 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     }
     private static final class Row {
         final String name;
+        final Path destination;
         long size;
         long sent;
         State state = State.QUEUED;
 
         Row(File file) {
             name = file.name();
+            destination = file.destination();
             size = Math.max(0, file.size());
         }
     }
@@ -38,12 +44,16 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     private final LongFunction<String> sizeText;
     private final List<Row> rows = new ArrayList<>();
     private final DetailsModel details = new DetailsModel();
+    private final UUID historyId = UUID.randomUUID();
+    private final Consumer<Throwable> openFolderError;
+    private List<SftpDownloadHistory.Download> previousDownloads = List.of();
     private int completed;
     private double fraction;
     private long speed;
     private IdeaComponentPopup popup;
 
-    SftpTransferProgress(I18nService i18n, LongFunction<String> sizeText) {
+    SftpTransferProgress(I18nService i18n, LongFunction<String> sizeText, Consumer<Throwable> openFolderError) {
+        this.openFolderError = openFolderError;
         this.i18n = i18n;
         this.sizeText = sizeText;
         setName("sftp.transferProgress");
@@ -58,6 +68,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     void begin(List<File> files) {
         close();
         rows.clear();
+        previousDownloads = SftpDownloadHistory.recent().stream().filter(file -> file.browser().equals(historyId)).toList();
         files.forEach(file -> rows.add(new Row(file)));
         completed = 0;
         speed = 0;
@@ -79,6 +90,9 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
         Row row = rows.get(index);
         row.state = State.DONE;
         row.sent = row.size;
+        if (row.destination != null) {
+            SftpDownloadHistory.add(new SftpDownloadHistory.Download(historyId, row.name, row.destination, row.size));
+        }
         completed++;
         changed(index);
     }
@@ -103,6 +117,21 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     String rate() { return sizeText.apply(speed) + "/s"; }
 
     double fraction() { return fraction; }
+
+    SftpDownloadLocation activeDownload() {
+        return rows.stream().filter(row -> row.destination != null && (row.state == State.QUEUED || row.state == State.RUNNING))
+                .findFirst().map(row -> new SftpDownloadLocation(row.destination, false)).orElse(null);
+    }
+
+    private SftpDownloadLocation locationAt(int index) {
+        if (index < 0) return null;
+        if (index >= rows.size()) {
+            var download = previousDownloads.get(index - rows.size());
+            return new SftpDownloadLocation(download.path(), true);
+        }
+        Row row = rows.get(index);
+        return row.destination == null ? null : new SftpDownloadLocation(row.destination, row.state == State.DONE);
+    }
 
     private int percentage() {
         return completed == rows.size() ? 100 : Math.min(99, (int) (fraction * 100));
@@ -150,27 +179,26 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
         }
         JTable table = new JTable(details);
         table.setName("sftp.transferDetails");
-        table.setRowHeight(Math.max(26, table.getFontMetrics(table.getFont()).getHeight() + 8));
-        table.setFillsViewportHeight(true);
-        table.getTableHeader().setReorderingAllowed(false);
+        SftpDownloadLocation.installMenu(table, i18n.get("sftp.openDownloadFolder"), point -> {
+            int row = table.rowAtPoint(point);
+            if (row >= 0) table.setRowSelectionInterval(row, row);
+            return locationAt(row);
+        }, openFolderError);
+        table.setRowHeight(Math.max(28, table.getFontMetrics(table.getFont()).getHeight() + 9));
         table.getColumnModel().getColumn(0).setPreferredWidth(190);
         table.getColumnModel().getColumn(1).setPreferredWidth(145);
         table.getColumnModel().getColumn(2).setPreferredWidth(105);
-        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            {
-                putClientProperty("html.disable", true);
-            }
-
+        table.setDefaultRenderer(Object.class, new SftpFileTable.DetailsRenderer() {
             @Override public Component getTableCellRendererComponent(JTable table, Object value,
                     boolean selected, boolean focused, int row, int column) {
                 super.getTableCellRendererComponent(table, value, selected, focused, row, column);
-                setToolTipText(Objects.toString(value, ""));
+                var location = column == 0 ? locationAt(row) : null;
+                setToolTipText(location == null ? Objects.toString(value, "") : location.file().toString());
                 return this;
             }
         });
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.setPreferredSize(new Dimension(495, table.getRowHeight() * Math.clamp(rows.size(), 1, 8) + 30));
+        JScrollPane scroll = SftpFileTable.scroll(table);
+        scroll.setPreferredSize(new Dimension(495, table.getRowHeight() * Math.clamp(details.getRowCount(), 1, 8) + 30));
         popup = new IdeaComponentPopup(scroll, () -> {
             table.setModel(new javax.swing.table.DefaultTableModel());
             popup = null;
@@ -184,7 +212,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     }
 
     private final class DetailsModel extends AbstractTableModel {
-        @Override public int getRowCount() { return rows.size(); }
+        @Override public int getRowCount() { return rows.size() + previousDownloads.size(); }
         @Override public int getColumnCount() { return 3; }
         @Override public String getColumnName(int column) {
             return i18n.get(switch (column) {
@@ -195,6 +223,14 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
         }
 
         @Override public Object getValueAt(int index, int column) {
+            if (index >= rows.size()) {
+                var download = previousDownloads.get(index - rows.size());
+                return switch (column) {
+                    case 0 -> download.name();
+                    case 1 -> sizeText.apply(download.size()) + " / " + sizeText.apply(download.size());
+                    default -> i18n.get(State.DONE.label);
+                };
+            }
             Row row = rows.get(index);
             return switch (column) {
                 case 0 -> row.name;

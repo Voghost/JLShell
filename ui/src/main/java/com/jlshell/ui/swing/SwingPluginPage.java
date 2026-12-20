@@ -14,7 +14,12 @@ final class SwingPluginPage extends JPanel implements AutoCloseable {
     private com.jlshell.ui.support.PluginOpenTiming timing;
 
     private SwingPluginPage(JComponent content) {
-        super(new BorderLayout()); this.content = content; setName("plugin.nativePage"); add(content);
+        super(new BorderLayout());
+        this.content = content;
+        setName("plugin.nativePage");
+        setOpaque(false);
+        PluginGlass.attach(content);
+        add(content);
     }
 
     static Prepared prepare(WorkspacePage tab) {
@@ -52,6 +57,7 @@ final class SwingPluginPage extends JPanel implements AutoCloseable {
 
     @Override public void close() {
         if (closed) return; closed = true;
+        PluginGlass.detach(content);
         if (timing != null) { timing.finish("closed-before-display"); timing = null; }
         if (content instanceof AutoCloseable resource) {
             try { resource.close(); } catch (Exception error) {

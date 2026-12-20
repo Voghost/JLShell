@@ -21,6 +21,7 @@ for option in "$@"; do
 
 可通过 JLSHELL_PREVIEW_JAVA_HOME 指定 JDK 25，或通过
 JLSHELL_PREVIEW_HOME 指定独立预览数据目录。
+JLSHELL_PREVIEW_PROGRAM_PLUGINS 指定预览使用的 Program 插件目录，可与 --real-data 一起使用。
 EOF
             exit 0 ;;
         *) printf '未知参数：%s\n使用 --help 查看用法。\n' "$option" >&2; exit 2 ;;

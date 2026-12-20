@@ -14,6 +14,36 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CapabilityBusImplTest {
 
+    @Test void discoversWithoutActivationAndWakesOnlyTheRequestedSession() {
+        var active = new java.util.HashSet<String>();
+        var manager = new PluginManager() {
+            @Override public java.util.List<PluginDescriptor> getAvailablePlugins() {
+                return java.util.List.of(new PluginDescriptor("metrics", "Monitor", "1", "test", "", true,
+                        null, null, com.jlshell.plugin.api.PluginCompatibilityStatus.COMPATIBLE, "", null));
+            }
+            @Override public boolean isPluginActive(String sessionId, String pluginId) {
+                return active.contains(sessionId + "/" + pluginId);
+            }
+        };
+        var bus = new CapabilityBusImpl(manager);
+        assertThat(bus.dormantPlugins("a")).isEmpty();
+        bus.bindActivator((sessionId, pluginId) -> {
+            active.add(sessionId + "/" + pluginId);
+            manager.registryForSession(sessionId).register(pluginId, Capability.builder("read")
+                    .handler((args, context) -> CompletableFuture.completedFuture(new JsonPrimitive("ok"))).build());
+            return CompletableFuture.completedFuture(null);
+        });
+        assertThat(bus.dormantPlugins("a")).containsEntry("metrics", "Monitor");
+        assertThat(bus.wakePlugin("a", "disabled").isCompletedExceptionally()).isTrue();
+        assertThat(active).isEmpty();
+        bus.wakePlugin("a", "metrics").join();
+        assertThat(active).containsExactly("a/metrics");
+        assertThat(bus.dormantPlugins("a")).isEmpty();
+        assertThat(bus.listRegisteredCapabilities("a")).hasSize(1);
+        assertThat(bus.listRegisteredCapabilities("b")).isEmpty();
+        assertThat(bus.dormantPlugins("b")).containsKey("metrics");
+    }
+
     private DefaultPluginContext ctxFor(PluginManager mgr, String pluginId, String sessionId) {
         // Fix 1 后 registryFor 对未知 sessionId 返回共享空哨兵、不再自动建桶。
         // 这里需先确保 session 桶存在，再取桶的 registry 构造 ctx，使 ctx 的 registry

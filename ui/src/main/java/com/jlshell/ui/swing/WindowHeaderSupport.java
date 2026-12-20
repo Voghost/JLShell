@@ -25,13 +25,24 @@ final class WindowHeaderSupport {
         return placeholder;
     }
 
+    static boolean usesNativeMacTitleBar(Window window) {
+        return SystemInfo.isMacOS && window instanceof RootPaneContainer root
+                && Boolean.TRUE.equals(root.getRootPane().getClientProperty("apple.awt.fullWindowContent"))
+                && !(window instanceof Frame frame && frame.isUndecorated())
+                && !(window instanceof Dialog dialog && dialog.isUndecorated());
+    }
+
     static void installDragSupport(Window window, JComponent header) {
+        WindowsWindowCorners.install(window);
         // Returning null lets FlatLaf inspect children: toolbar buttons keep their mouse input,
         // while empty header space is a native caption (HTCAPTION on Windows).
         header.putClientProperty(FlatClientProperties.COMPONENT_TITLE_BAR_CAPTION,
                 (Function<Point, Boolean>) point -> null);
-        if (SystemInfo.isWindows && FlatNativeWindowBorder.isSupported()) return;
-        // Keep the existing move fallback on platforms without the Windows native caption path.
+        // AppKit moves decorated full-content windows even though Swing also receives drag events.
+        if (usesNativeMacTitleBar(window) || (SystemInfo.isWindows && FlatNativeWindowBorder.isSupported()
+                && !(window instanceof Frame f && f.isUndecorated())
+                && !(window instanceof Dialog d && d.isUndecorated()))) return;
+        // Move the window in Swing only when the platform doesn't provide a native caption.
         MouseAdapter movement = new MouseAdapter() {
             private Point screenPoint;
             public void mousePressed(MouseEvent event) {

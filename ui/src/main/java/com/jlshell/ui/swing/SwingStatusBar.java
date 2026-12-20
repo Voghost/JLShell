@@ -2,40 +2,75 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.core.support.RecentApplicationLogs;
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicGraphicsUtils;
 import com.jlshell.ui.swing.idea.IdeaContentPopup;
 import java.awt.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.Function;
 
 /** Compact status line. Details are lightweight popups above it, never extra layout rows. EDT only. */
 final class SwingStatusBar extends JPanel implements AutoCloseable {
     record SessionInfo(String name, String address, boolean local, String state, Instant connectedAt, String terminal, String encoding) {}
+    record TransferItem(String title, SftpDownloadLocation location, boolean active) {
+        @Override public String toString() { return title; }
+    }
     private final Function<String,String> text;
     private final RecentApplicationLogs logs;
     private final JButton latest = compact(""), session = compact(""), transfers = compact(""), encoding = compact("UTF-8");
     private Supplier<SessionInfo> sessionSource = () -> null;
-    private Supplier<List<String>> transferSource = List::of;
+    private Supplier<List<TransferItem>> transferSource = List::of;
     private final AtomicBoolean queued = new AtomicBoolean();
     private final AutoCloseable subscription;
     private final Timer timer = new Timer(1000, event -> refresh());
     private List<RecentApplicationLogs.Entry> entries = List.of();
-    private List<String> activeTransfers = List.of();
+    private List<TransferItem> transferItems = List.of();
     private SessionInfo info;
     private IdeaContentPopup popup;
-    private JList<RecentApplicationLogs.Entry> activityList;
-    private JList<String> transferList;
+    private NotificationCenterPanel center;
+    private boolean desktopEnabled = true;
+    private Consumer<Boolean> desktopPreference = enabled -> {};
+    private Consumer<RecentApplicationLogs.Entry> notification = entry -> {};
+
+    void onNotification(Consumer<RecentApplicationLogs.Entry> action) {
+        notification = java.util.Objects.requireNonNull(action);
+    }
+
+    String notificationMessage(RecentApplicationLogs.Entry entry) {
+        return NotificationCenterPanel.message(entry, text);
+    }
+
+    void configureNotifications(boolean enabled, Consumer<Boolean> save) {
+        desktopEnabled = enabled;
+        desktopPreference = save;
+    }
+    private JList<TransferItem> transferList;
     private boolean closed;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
     SwingStatusBar(Function<String,String> text, RecentApplicationLogs logs) {
         super(new BorderLayout(4,0)); this.text = text; this.logs = logs;
         setName("workbench.statusBar"); setBorder(BorderFactory.createEmptyBorder(3,7,3,7)); setOpaque(false);
-        latest.setName("status.logs"); latest.setHorizontalAlignment(SwingConstants.LEFT);
-        latest.setMinimumSize(new Dimension(0,0)); latest.addActionListener(e -> showLogs()); add(latest);
+        latest.setName("status.logs");
+        latest.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.BELL));
+        latest.getAccessibleContext().setAccessibleName(text.apply("statusbar.recentLogs")); latest.setHorizontalAlignment(SwingConstants.LEFT);
+        latest.addActionListener(e -> showLogs());
+        latest.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        // Keep the flexible middle of the status bar inert. Only the bell and visible summary are clickable.
+        JPanel left = new JPanel(null) {
+            @Override public void doLayout() {
+                int limit = Math.max(28, SwingStatusBar.this.getWidth() * 2 / 5);
+                int width = Math.min(latest.getPreferredSize().width, Math.min(limit, getWidth()));
+                latest.setBounds(0, 0, Math.max(0, width), getHeight());
+            }
+        };
+        left.setOpaque(false);
+        left.add(latest);
+        add(left);
         JPanel right = new JPanel(); right.setOpaque(false); right.setLayout(new BoxLayout(right,BoxLayout.X_AXIS));
         session.setName("status.session"); transfers.setName("status.transfers"); encoding.setName("status.encoding");
         right.add(session); right.add(transfers); right.add(encoding); add(right,BorderLayout.EAST);
@@ -57,7 +92,7 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
     @Override public Dimension getPreferredSize() { return new Dimension(0,getFontMetrics(UIManager.getFont("Label.font")).getHeight()+6); }
     @Override public void addNotify() { super.addNotify(); if (!closed) timer.start(); }
     @Override public void removeNotify() { timer.stop(); hidePopup(); super.removeNotify(); }
-    void sources(Supplier<SessionInfo> session, Supplier<List<String>> transfers) {
+    void sources(Supplier<SessionInfo> session, Supplier<List<TransferItem>> transfers) {
         sessionSource=session; transferSource=transfers; refresh();
     }
     void status(String message) {
@@ -69,13 +104,25 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
     }
     void refresh() {
         var previous = entries;
-        var selected = activityList == null ? null : activityList.getSelectedValue();
-        entries = logs.snapshot(); info = sessionSource.get(); activeTransfers = java.util.stream.Stream.concat(transferSource.get().stream(),
-                com.jlshell.plugin.loader.HostExtensionRegistry.tasks().stream().map(task -> task.title()+" · "+Math.round(task.progress()*100)+"%")) .toList();
-        if (entries.isEmpty()) latest.setText(text.apply("statusbar.noLogs"));
+        var previousTransfers = transferItems;
+        entries = logs.snapshot();
+        info = sessionSource.get();
+        var items = new java.util.ArrayList<>(transferSource.get());
+        var pluginTasks = com.jlshell.plugin.loader.HostExtensionRegistry.tasks();
+        pluginTasks.forEach(task -> items.add(new TransferItem(
+                task.title() + " · " + Math.round(task.progress() * 100) + "%", null, true)));
+        int activeCount = items.size();
+        SftpDownloadHistory.recent().forEach(download -> items.add(new TransferItem(
+                download.name() + " · " + text.apply("sftp.progress.done"),
+                new SftpDownloadLocation(download.path(), true), false)));
+        transferItems = List.copyOf(items);
+        long unread = entries.stream().filter(RecentApplicationLogs.Entry::unread).count();
+        String badge = unread == 0 ? "" : unread + "  ·  ";
+        if (entries.isEmpty()) latest.setText(text.apply("statusbar.recentLogs"));
         else {
             var last = entries.getFirst();
-            latest.setText(TIME.format(last.time()) + "  " + last.message().lines().findFirst().orElse(""));
+            String summary = badge + TIME.format(last.time()) + "  " + notificationMessage(last).lines().findFirst().orElse("");
+            latest.setText(BasicGraphicsUtils.getClippedString(latest, latest.getFontMetrics(latest.getFont()), summary, 400));
         }
         latest.setToolTipText(text.apply("statusbar.recentLogs"));
         session.setIcon(info == null ? null : new Icon() {
@@ -92,12 +139,16 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
         session.setToolTipText(info==null?null:info.name()+" · "+info.address());
         session.setEnabled(info!=null); encoding.setText(info == null ? "" : info.encoding());
         encoding.setVisible(info!=null && !info.encoding().isBlank() && getWidth()>760);
-        transfers.setText("⇅ "+text.apply(com.jlshell.plugin.loader.HostExtensionRegistry.tasks().isEmpty() ? "statusbar.transfers" : "statusbar.tasks")+" "+activeTransfers.size()); transfers.setVisible(!activeTransfers.isEmpty());
-        if (activityList != null && popup != null && popup.isShowing() && !entries.equals(previous)) {
-            activityList.setListData(entries.toArray(RecentApplicationLogs.Entry[]::new));
-            if (selected != null) activityList.setSelectedValue(selected, false);
+        transfers.setText("⇅ " + text.apply(activeCount == 0 ? "sftp.downloadHistory"
+                : pluginTasks.isEmpty() ? "statusbar.transfers" : "statusbar.tasks")
+                + (activeCount == 0 ? "" : " " + activeCount));
+        transfers.setVisible(!transferItems.isEmpty());
+        if (center != null && popup.isShowing() && !entries.equals(previous)) center.update(entries);
+        if (transferList != null && !transferItems.equals(previousTransfers)) {
+            int selectedIndex = transferList.getSelectedIndex();
+            transferList.setListData(transferItems.toArray(TransferItem[]::new));
+            if (selectedIndex >= 0 && selectedIndex < transferItems.size()) transferList.setSelectedIndex(selectedIndex);
         }
-        if (transferList != null) transferList.setListData(activeTransfers.toArray(String[]::new));
     }
     private static String elapsed(Instant start) {
         long seconds=Math.max(0,Duration.between(start,Instant.now()).toSeconds());
@@ -116,38 +167,21 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
     }
     private void showLogs() {
         hidePopup();
-        JPanel body = new JPanel(new BorderLayout(0, 12));
-        body.add(heading(text.apply("statusbar.recentLogs")), BorderLayout.NORTH);
-        if (entries.isEmpty()) {
-            JLabel empty = new JLabel(text.apply("statusbar.noLogs"), SwingConstants.CENTER);
-            empty.setForeground(SwingTheme.color("secondary"));
-            empty.setBorder(BorderFactory.createEmptyBorder(32, 0, 32, 0)); body.add(empty);
-        } else {
-            activityList = new JList<>(entries.toArray(RecentApplicationLogs.Entry[]::new));
-            activityList.setName("status.activities"); activityList.setBackground(SwingTheme.color("popup"));
-            activityList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-            activityList.setCellRenderer((list, entry, index, selected, focused) -> {
-                JPanel row = new JPanel(new BorderLayout(12, 5)); row.setOpaque(false);
-                row.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
-                JLabel time = new JLabel(TIME.format(entry.time())); time.setForeground(SwingTheme.color("secondary"));
-                boolean problem = entry.level().equals("ERROR") || entry.level().equals("WARN");
-                JLabel state = new JLabel(text.apply(problem ? "statusbar.needsAttention" : "statusbar.activity"));
-                state.setForeground(problem ? UIManager.getColor("Component.warning.focusedBorderColor") : SwingTheme.color("secondary"));
-                JPanel meta = new JPanel(new BorderLayout()); meta.setOpaque(false); meta.add(state); meta.add(time, BorderLayout.EAST);
-                row.add(meta, BorderLayout.NORTH);
-                JTextArea message = new JTextArea(entry.message()); message.setEditable(false); message.setOpaque(false);
-                message.setLineWrap(true); message.setWrapStyleWord(true); message.setFont(UIManager.getFont("Label.font"));
-                int width = Math.max(200, list.getWidth() > 0 ? list.getWidth() : 440);
-                message.setSize(width, Short.MAX_VALUE); row.add(message);
-                return row;
-            });
-            JScrollPane scroll = new JScrollPane(activityList); scroll.setBorder(BorderFactory.createEmptyBorder());
-            scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-            scroll.getViewport().setBackground(SwingTheme.color("popup"));
-            scroll.setPreferredSize(new Dimension(460, Math.min(290, entries.size() * 76)));
-            body.add(scroll);
-        }
-        showPopup(body, latest, 500);
+        refresh();
+        center = new NotificationCenterPanel(text, logs, desktopEnabled, enabled -> {
+            desktopEnabled = enabled;
+            desktopPreference.accept(enabled);
+        }, this::hidePopup, this::openNotification);
+        showPopup(center, latest, Math.max(510, center.getPreferredSize().width + 42));
+        center.focusEntries();
+    }
+    private void openNotification(RecentApplicationLogs.Entry entry) {
+        if (closed || center == null || !popup.isShowing()) return;
+        hidePopup();
+        // Allow the popup's focus transfer to finish before the destination requests focus.
+        SwingUtilities.invokeLater(() -> {
+            if (!closed) notification.accept(entry);
+        });
     }
     private void showSession() {
         if(info==null)return;
@@ -160,8 +194,36 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
     }
     private void showTransfers() {
         hidePopup();
-        JPanel body=new JPanel(new BorderLayout(0,8));body.add(heading(text.apply(com.jlshell.plugin.loader.HostExtensionRegistry.tasks().isEmpty() ? "statusbar.transfers" : "statusbar.tasks")),BorderLayout.NORTH);
-        transferList=new JList<>(activeTransfers.toArray(String[]::new));body.add(new JScrollPane(transferList));
+        JPanel body = new JPanel(new BorderLayout(0, 8));
+        boolean active = transferItems.stream().anyMatch(TransferItem::active);
+        String title = !active ? "sftp.downloadHistory"
+                : com.jlshell.plugin.loader.HostExtensionRegistry.tasks().isEmpty() ? "statusbar.transfers" : "statusbar.tasks";
+        body.add(heading(text.apply(title)), BorderLayout.NORTH);
+        var list = new JList<>(transferItems.toArray(TransferItem[]::new));
+        list.setName("status.transferList");
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            {
+                putClientProperty("html.disable", true);
+            }
+
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean selected, boolean focused) {
+                super.getListCellRendererComponent(list, value, index, selected, focused);
+                var item = (TransferItem) value;
+                setToolTipText(item != null && item.location() != null ? item.location().file().toString() : null);
+                return this;
+            }
+        });
+        ToolTipManager.sharedInstance().registerComponent(list);
+        SftpDownloadLocation.installMenu(list, text.apply("sftp.openDownloadFolder"), point -> {
+            int index = list.locationToIndex(point);
+            if (index < 0 || !list.getCellBounds(index, index).contains(point)) return null;
+            list.setSelectedIndex(index);
+            return list.getModel().getElementAt(index).location();
+        }, error -> status(text.apply("sftp.error") + " · " + error.getMessage()));
+        transferList = list;
+        body.add(new JScrollPane(list));
         body.setPreferredSize(new Dimension(480,180));showPopup(body,transfers,420);
     }
     private void showPopup(JPanel body, JComponent anchor, int width) {
@@ -173,6 +235,12 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
         popup = new IdeaContentPopup(); popup.showAbove(anchor, body, width);
     }
     void applyTheme() { hidePopup(); latest.setForeground(SwingTheme.color("secondary")); refresh(); }
-    private void hidePopup(){if(popup!=null)popup.close();popup=null;activityList=null;transferList=null;}
+    private void hidePopup() {
+        if (popup != null) popup.close();
+        if (transferList != null) ToolTipManager.sharedInstance().unregisterComponent(transferList);
+        popup = null;
+        center = null;
+        transferList = null;
+    }
     @Override public void close(){closed=true;timer.stop();hidePopup();try{subscription.close();}catch(Exception ignored){}}
 }

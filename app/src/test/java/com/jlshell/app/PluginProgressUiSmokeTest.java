@@ -61,6 +61,29 @@ class PluginProgressUiSmokeTest {
                 edt(()->{var bar=NativeSettingsProbe.all(dialog,JProgressBar.class).getFirst();assertFalse(bar.isIndeterminate());assertEquals(420,bar.getValue());capture(dialog,"updates-download-"+theme);NativeSettingsProbe.button(dialog,i18n.get("updates.background")).doClick();return null;});
                 progress.update(1);progress.close();edt(()->{assertFalse(dialog.isDisplayable());return null;});
             }
+            var update = edt(() -> new SwingProgressDialog(themes, i18n, "fixture.update", "Downloading"));
+            JDialog downloading = window("fixture.update");
+            var result = new CompletableFuture<Boolean>();
+            update.finish(() -> {
+                if (downloading.isDisplayable()) {
+                    result.completeExceptionally(new IllegalStateException("Progress window still owns the update UI"));
+                    return;
+                }
+                SwingMessages.confirm("Update ready", "Restart to apply the verified update.", "Restart Now", themes, i18n)
+                        .whenComplete((accepted, error) -> {
+                            if (error != null) result.completeExceptionally(error);
+                            else result.complete(accepted);
+                        });
+            });
+            JDialog ready = window("jlshell.confirm");
+            edt(() -> {
+                assertTrue(ready.isDisplayable());
+                assertNotSame(downloading, ready.getOwner());
+                NativeSettingsProbe.button(ready, "Restart Now").doClick();
+                return null;
+            });
+            assertTrue(result.get(10, TimeUnit.SECONDS));
+
             UiThread.supplyAsync(()->{var fast=new SwingProgressDialog(themes,i18n,"fixture.fast", "Checking");fast.close();return null;}).get(10,TimeUnit.SECONDS);
             edt(()->{assertTrue(Arrays.stream(Window.getWindows()).noneMatch(w->"fixture.fast".equals(w.getName())&&w.isDisplayable()));return null;});
         }finally{worker.shutdownNow();}

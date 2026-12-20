@@ -1,4 +1,5 @@
 name: Publish JLShell SDK to Maven Central
+run-name: Maven Central SDK ${{ inputs.sdkVersion }} · ${{ inputs.autoPublish && 'publish' || 'validate' }}
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
       sdkVersion:
         description: Immutable Maven Central SDK version
         required: true
-        default: 2.0.0
+        default: 2.2.1
       autoPublish:
         description: Publish immediately after validation (irreversible)
         required: true
@@ -94,8 +95,13 @@ jobs:
           -DgenerateBackupPoms=false
           -q
 
-      - name: Test public SDK APIs
-        run: mvn -B -ntp -pl plugin-api,program-api -am test
+      - name: Test and verify public SDK artifacts before signing
+        env:
+          SDK_VERSION: ${{ inputs.sdkVersion }}
+        run: |
+          mvn -B -ntp -pl plugin-api,program-api -Pcentral-release \
+            -Dgpg.skip=true -Dcentral.skipPublishing=true package
+          python3 .github/scripts/verify_sdk.py "$SDK_VERSION"
 
       - name: Upload public SDK APIs to Maven Central
         env:

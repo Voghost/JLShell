@@ -62,6 +62,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     private boolean closed;
     private String statusName = "", statusAddress = "", connectionState = "connecting";
     private boolean localSession;
+    private com.jlshell.core.support.RecentApplicationLogs.Connection notificationTarget;
     private java.time.Instant connectedAt;
 
     SwingStatusBar.SessionInfo statusInfo() {
@@ -73,9 +74,9 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         }
         return new SwingStatusBar.SessionInfo(statusName, statusAddress, localSession, connectionState, connectedAt, terminal, encoding);
     }
-    String activeTransfer() {
+    SwingStatusBar.TransferItem activeTransfer() {
         String transfer = files == null ? null : files.activeTransferDescription();
-        return transfer == null ? null : statusName + " · " + transfer;
+        return transfer == null ? null : new SwingStatusBar.TransferItem(statusName + " · " + transfer, files.activeDownload(), true);
     }
 
     private volatile int selectedPageIndex;
@@ -86,6 +87,11 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
 
     /** 配置会话后，在 EDT 延迟创建终端与工具窗口。 */
     public static CompletableFuture<SwingSessionView> create(SessionWorkspaceTab source, ThemeService themes, I18nService i18n) {
+        return create(source, themes, i18n, os -> {});
+    }
+
+    public static CompletableFuture<SwingSessionView> create(SessionWorkspaceTab source, ThemeService themes,
+            I18nService i18n, java.util.function.Consumer<String> systemChanged) {
         WorkspaceTabs model = source.getInnerTabPane();
         var initial = source.getTerminalWorkspaceView();
         var future = SwingExecutors.supplyOnEdtAsync(() -> {
@@ -106,8 +112,10 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         java.util.function.Consumer<TerminalWorkspaceView> configure = controller -> {
             controller.setNativeTerminalHost(host);
             var files = source.prepareNativeFiles();
-            var monitor = SwingServerMonitor.prepare(controller, i18n);
+            var monitor = SwingServerMonitor.prepare(controller, i18n, systemChanged);
             future.thenAccept(view -> SwingUtilities.invokeLater(() -> {
+                view.notificationTarget = new com.jlshell.core.support.RecentApplicationLogs.Connection(
+                        source.getConnectionProfile().id(), source.getSessionId());
                 view.terminalView = controller; view.installFiles(files); view.installChrome(monitor);
             }));
         };
@@ -142,6 +150,8 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         add(terminal, BorderLayout.CENTER);
         navigation.setLayout(new javax.swing.BoxLayout(navigation, javax.swing.BoxLayout.Y_AXIS));
         navigation.setOpaque(false);
+        monitoring.setOpaque(false);
+        rightHost.setOpaque(false);
     }
 
     public SwingSftpBrowser ensureFiles() {
@@ -249,6 +259,23 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         return result;
     }
 
+    void refreshToolTheme(java.util.function.Consumer<java.awt.Component> refresh) {
+        refresh.accept(navigation);
+        refresh.accept(rightHost);
+        refresh.accept(monitoring);
+        if (status != null) {
+            refresh.accept(status.summary());
+            refresh.accept(status.detailContent());
+        }
+        if (files != null) {
+            refresh.accept(files);
+            refresh.accept(files.bottomToolbar());
+        } else if (fileComponent != null) {
+            refresh.accept(fileComponent);
+        }
+        pluginPages.values().forEach(refresh);
+    }
+
     /** 底部工具窗只保留会话监控；文件和插件页交由右侧工具窗显示。 */
     public JPanel toolWindow() { return monitoring; }
 
@@ -288,6 +315,13 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     void followToolPage(SwingSessionView previous) {
         int index = findToolPage(previous.selectedToolPage());
         selectToolPage(index >= 0 ? index : 2);
+    }
+
+    boolean prepareNotification(int index, java.util.UUID turn) {
+        if (closed || index < 1 || index >= pageTabs.size()) return false;
+        if (index == 1) return files != null || fileComponent != null;
+        var page = pluginPages.get(pageTabs.get(index));
+        return page != null && com.jlshell.plugin.loader.PluginNotifications.focusTurn(page.viewContent(), turn);
     }
 
     void selectToolPage(int index) {
@@ -453,6 +487,10 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         revalidate();
     }
 
+    void requestTerminalFocus() {
+        if (!closed && handle != null && handle.component().isShowing()) handle.requestFocus();
+    }
+
     public void attach(TerminalViewHandle viewHandle) {
         SwingUtilities.invokeLater(() -> {
             if (closed) return;
@@ -506,7 +544,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             if (closed) return;
             if (connectionState.equals("connected")) {
                 com.jlshell.core.support.RecentApplicationLogs.shared().append(java.time.Instant.now(), "INFO", "Connection",
-                        i18n.get("statusbar.sessionEnded", statusName));
+                        i18n.get("statusbar.sessionEnded", statusName), notificationTarget);
             }
             handle = null; connectionState = "disconnected"; connectedAt = null;
             if (status != null) status.disconnected();

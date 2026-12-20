@@ -1,17 +1,22 @@
 package com.jlshell.ui.swing.idea;
 
+import com.formdev.flatlaf.util.SystemInfo;
 import javax.swing.*;
 import java.awt.*;
 
-/** Tooltip windows share the same transparent, rounded surface as the application's menus. */
+/** Shared host and plugin popup styling, retaining the platform's menu popup lifecycle. */
 public final class IdeaTooltipPopupFactory extends PopupFactory {
     private final PopupFactory delegate;
     public IdeaTooltipPopupFactory(PopupFactory delegate) { this.delegate = delegate instanceof IdeaTooltipPopupFactory previous ? previous.delegate : delegate; }
 
     @Override public Popup getPopup(Component owner, Component contents, int x, int y) {
+        if (contents instanceof JPopupMenu menu && !(menu instanceof javax.swing.plaf.basic.ComboPopup)) {
+            return IdeaMenuPopup.create(delegate, owner, menu, x, y);
+        }
         if (!(contents instanceof JToolTip tip)) return delegate.getPopup(owner, contents, x, y);
         GraphicsConfiguration configuration = owner == null ? null : owner.getGraphicsConfiguration();
-        if (configuration == null || !configuration.getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT))
+        if (configuration == null || !SystemInfo.isWindows
+                && !configuration.getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT))
             return delegate.getPopup(owner, contents, x, y);
         Window parent = SwingUtilities.getWindowAncestor(owner);
         JWindow window = new JWindow(parent, configuration);

@@ -9,11 +9,12 @@ import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class SftpTransferProgressTest {
     @Test void sumsBytesAcrossFilesAndKeepsFinishedFilesInTheTotal() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), bytes -> bytes + " B");
+            var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), bytes -> bytes + " B", error -> fail(error));
             progress.begin(List.of(new SftpTransferProgress.File("first", 100),
                     new SftpTransferProgress.File("second", 300)));
             progress.update(0, 50, 100, 40);
@@ -31,7 +32,7 @@ class SftpTransferProgressTest {
 
     @Test void tracksBatchesOfEmptyFilesByCount() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), String::valueOf);
+            var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), String::valueOf, error -> fail(error));
             progress.begin(List.of(new SftpTransferProgress.File("first", 0),
                     new SftpTransferProgress.File("second", 0)));
             progress.complete(0);

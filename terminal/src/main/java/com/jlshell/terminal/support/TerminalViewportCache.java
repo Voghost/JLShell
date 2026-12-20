@@ -2,6 +2,7 @@ package com.jlshell.terminal.support;
 
 import java.awt.Graphics2D;
 import java.awt.AlphaComposite;
+import java.awt.Color;
 import java.awt.Rectangle;
 import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsDevice;
@@ -10,6 +11,7 @@ import java.awt.Transparency;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.image.VolatileImage;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.Timer;
 
@@ -22,6 +24,7 @@ final class TerminalViewportCache {
     private final Timer release = new Timer(250, event -> clear());
     private Image surface;
     private GraphicsConfiguration configuration;
+    private Color tint;
     private long revision = -1;
     private int position, width, height;
     private double scale;
@@ -31,11 +34,11 @@ final class TerminalViewportCache {
 
     boolean paint(Graphics2D target, int width, int height, int position, long revision,
                   Consumer<Graphics2D> painter) {
-        return paint(target, width, height, position, revision, 0, painter);
+        return paint(target, width, height, position, revision, 0, null, painter);
     }
 
     boolean paint(Graphics2D target, int width, int height, int position, long revision,
-                  int repaintMargin, Consumer<Graphics2D> painter) {
+                  int repaintMargin, Color tint, Consumer<Graphics2D> painter) {
         var transform = target.getTransform();
         double scale = transform.getScaleX();
         // A fractional device phase needs a fresh rasterization, not a resampled bitmap.
@@ -53,15 +56,18 @@ final class TerminalViewportCache {
             else if (status == VolatileImage.IMAGE_RESTORED) this.revision = -1;
         }
         if (surface == null || this.width != width || this.height != height || this.scale != scale
-                || this.configuration != configuration) {
+                || this.configuration != configuration || !Objects.equals(this.tint, tint)) {
             clear();
             // Keep the blit on the screen pipeline (Metal/D3D). Uploading an entire CPU bitmap
             // on every trackpad event is slower than drawing text on a real Retina window.
             surface = configuration != null && configuration.getDevice().getType() == GraphicsDevice.TYPE_RASTER_SCREEN
                     && configuration.getDefaultTransform().getScaleX() == scale
                     && configuration.getDefaultTransform().getScaleY() == scale
-                    ? configuration.createCompatibleVolatileImage(width, height, Transparency.OPAQUE)
-                    : new BufferedImage((int)(width * scale), (int)(height * scale), BufferedImage.TYPE_INT_RGB);
+                    ? configuration.createCompatibleVolatileImage(width, height,
+                            tint == null ? Transparency.OPAQUE : Transparency.TRANSLUCENT)
+                    : new BufferedImage((int)(width * scale), (int)(height * scale),
+                            tint == null ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB_PRE);
+            this.tint = tint;
             this.configuration = configuration;
             this.width = width; this.height = height; this.scale = scale;
         }
@@ -72,8 +78,12 @@ final class TerminalViewportCache {
             if (delta == 0) dirty.height = 0;
             else {
                 Graphics2D pixels = surfaceGraphics();
-                try { pixels.copyArea(0, 0, width, height, 0, -delta); }
-                finally { pixels.dispose(); }
+                // Replace pixels on both copies. SrcOver would accumulate the background
+                // opacity on every scroll and blend old glyphs into their new positions.
+                try {
+                    if (tint != null) pixels.setComposite(AlphaComposite.Src);
+                    pixels.copyArea(0, 0, width, height, 0, -delta);
+                } finally { pixels.dispose(); }
                 dirty = new Rectangle(0, delta > 0 ? height - delta : 0, width, Math.abs(delta));
                 // Repaint the neighbouring rows too. A glyph can straddle the exposed strip;
                 // preserving its other half through multiple GPU copies can leave seams.
@@ -92,8 +102,13 @@ final class TerminalViewportCache {
             } finally { graphics.dispose(); }
         }
         this.position = position; this.revision = revision;
-        target.drawImage(surface, surface instanceof VolatileImage ? new AffineTransform()
-                : AffineTransform.getScaleInstance(1 / scale, 1 / scale), null);
+        try {
+            if (tint != null) target.setComposite(AlphaComposite.Src);
+            target.drawImage(surface, surface instanceof VolatileImage ? new AffineTransform()
+                    : AffineTransform.getScaleInstance(1 / scale, 1 / scale), null);
+        } finally {
+            if (tint != null) target.setComposite(AlphaComposite.SrcOver);
+        }
         if (surface instanceof VolatileImage accelerated && accelerated.contentsLost()) {
             clear();
             return false;

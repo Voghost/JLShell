@@ -39,6 +39,15 @@ final class WorkspaceRpcMethods {
                 case "connection.list" -> json(service.connections(new ConnectionQuery(optional(args,"text"),optional(args,"projectId"),optional(args,"folderId"))));
                 case "connection.get" -> json(service.connections(new ConnectionQuery(null,null,null)).thenApply(values -> values.stream()
                         .filter(value -> value.connectionId().equals(required(args,"connectionId"))).findFirst().orElseThrow(() -> new IllegalArgumentException("Connection not found"))));
+                case "connection.rename" -> {
+                    String id = required(args, "connectionId");
+                    String oldName = required(args, "expectedName");
+                    String newName = required(args, "newName");
+                    yield json(service.connections(new ConnectionQuery(null, null, null)).thenCompose(values ->
+                            values.stream().filter(value -> id.equals(value.connectionId()) && oldName.equals(value.name()))
+                                    .findFirst().map(value -> service.renameConnection(value, newName))
+                                    .orElseGet(() -> CompletableFuture.failedFuture(new IllegalArgumentException("Connection unavailable or name changed")))));
+                }
                 case "session.open" -> json(service.open(new OpenRequest(required(args,"connectionId"),enumeration(args,"presentation",Presentation.TAB,Presentation.class),enumeration(args,"reuse",Reuse.IF_CONNECTED,Reuse.class),bool(args,"focus",false))));
                 case "session.get" -> json(service.get(required(args,"sessionId")));
                 case "session.awaitReady" -> json(service.awaitReady(required(args,"sessionId"),enumeration(args,"ready",Ready.TERMINAL,Ready.class),integer(args,"timeoutSeconds",30)));

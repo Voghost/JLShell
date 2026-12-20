@@ -14,7 +14,12 @@
     <name>JLShell UI</name>
 
     <dependencies>
-        <!-- macOS 原生应用菜单标题；通过公开的 Objective-C/AppKit API 设置。 -->
+        <!-- Native application menu and terminal backdrop integration. -->
+        <dependency>
+            <groupId>net.java.dev.jna</groupId>
+            <artifactId>jna-platform</artifactId>
+            <version>5.17.0</version>
+        </dependency>
         <dependency>
             <groupId>net.java.dev.jna</groupId>
             <artifactId>jna</artifactId>

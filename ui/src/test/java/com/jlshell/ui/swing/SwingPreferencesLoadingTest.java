@@ -51,7 +51,7 @@ class SwingPreferencesLoadingTest {
                     var unused = new SwingPreferencesDialog.Page(0, "Unvisited", null, "unused", () -> {
                         throw new AssertionError("An unvisited page must not be initialized");
                     });
-                    var initial = new SwingPreferencesDialog.Page(1, "Initial", null, "initial-search", () -> {
+                    var initial = new SwingPreferencesDialog.Page(1, "Initial", "Appearance", "initial-search", () -> {
                         initialLoads.incrementAndGet();
                         return CompletableFuture.completedFuture(() -> {
                             JTextField editor = new JTextField("original"); editor.setName("lazy.editor");
@@ -65,7 +65,7 @@ class SwingPreferencesLoadingTest {
                             JPanel content = new JPanel(); content.add(editor); return content;
                         });
                     });
-                    SwingPreferencesDialog.showAsync(java.util.List.of(unused, initial, second), 1,
+                    SwingPreferencesDialog.showAsync(java.util.List.of(initial, unused, second), 1,
                             new I18nService(Locale.ENGLISH), themes, com.jlshell.plugin.api.ui.ObservableValue.constant(false),
                             () -> CompletableFuture.completedFuture(null), () -> CompletableFuture.completedFuture(null))
                             .whenComplete((ignored, error) -> {
@@ -79,6 +79,20 @@ class SwingPreferencesLoadingTest {
             assertEquals(1, initialLoads.get()); assertEquals(0, secondLoads.get());
             JTextField editor = edt(() -> (JTextField) named(dialog, "lazy.editor"));
             edt(() -> { editor.setText("unsaved"); return null; });
+            edt(() -> {
+                JTree tree = (JTree) named(dialog, "settings.tree");
+                var group = tree.getPathForRow(0);
+                assertTrue(tree.isExpanded(group));
+                var row = tree.getRowBounds(0);
+                for (int x : new int[]{row.x - 10, row.x + 36}) {
+                    click(tree, x, row.y + row.height / 2);
+                    assertTrue(tree.isCollapsed(group), "first group must stay collapsed at x=" + x);
+                    click(tree, x, row.y + row.height / 2);
+                    assertTrue(tree.isExpanded(group));
+                    assertSame(editor, named(dialog, "lazy.editor"));
+                }
+                return null;
+            });
             UiThread.supplyAsync(() -> null).get(10, TimeUnit.SECONDS);
             edt(() -> { ((JTextField) named(dialog, "settings.search")).setText("needle"); return null; });
             await(() -> named(dialog, "lazy.second"));
@@ -93,6 +107,14 @@ class SwingPreferencesLoadingTest {
         } finally {
             edt(() -> { for (Window window : Window.getWindows()) if ("jlshell.settings".equals(window.getName())) window.dispose(); return null; });
             executor.shutdownNow();
+        }
+    }
+
+    private static void click(JTree tree, int x, int y) {
+        for (int event : new int[]{java.awt.event.MouseEvent.MOUSE_PRESSED, java.awt.event.MouseEvent.MOUSE_RELEASED,
+                java.awt.event.MouseEvent.MOUSE_CLICKED}) {
+            tree.dispatchEvent(new java.awt.event.MouseEvent(tree, event, System.currentTimeMillis(), 0, x, y,
+                    1, false, java.awt.event.MouseEvent.BUTTON1));
         }
     }
 

@@ -12,6 +12,10 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Font;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+import java.util.Map;
 
 /** 统一 Swing 控件、HiDPI 和 IDEA New UI 的主题配置。仅在 EDT 使用。 */
 public final class SwingTheme {
@@ -19,6 +23,9 @@ public final class SwingTheme {
     private static AppTheme installedTheme;
     private static String installedAccent, installedFamily;
     private static int installedSize;
+    private static long revision;
+
+    static long revision() { return revision; }
 
     public static boolean isCurrent(AppTheme theme, String accent, String family, int size) {
         return registered && theme == installedTheme && java.util.Objects.equals(accent, installedAccent)
@@ -37,12 +44,16 @@ public final class SwingTheme {
         Font previous = UIManager.getFont("defaultFont");
         if (!registered) {
             FlatLaf.registerCustomDefaultsSource("com.jlshell.ui.swing.theme");
+            WindowsWindowCorners.followOwnedDialogs();
             registered = true;
         }
         // Windows/Linux 使用同一套主题化标题栏；macOS 保留系统窗口按钮。
         if (com.formdev.flatlaf.util.SystemInfo.isMacOS) System.setProperty("apple.laf.useScreenMenuBar", "true");
         FlatLaf.setUseNativeWindowDecorations(true);
-        if (!(theme == AppTheme.DARK ? FlatDarkLaf.setup() : FlatLightLaf.setup())) {
+        // Resolve the accent before FlatLaf derives component defaults, including inactive selections.
+        FlatLaf laf = theme == AppTheme.DARK ? new FlatDarkLaf() : new FlatLightLaf();
+        laf.setExtraDefaults(Map.of("@accentColor", accent));
+        if (!FlatLaf.setup(laf)) {
             throw new IllegalStateException("Unable to install Swing look and feel");
         }
         javax.swing.PopupFactory.setSharedInstance(new com.jlshell.ui.swing.idea.IdeaTooltipPopupFactory(
@@ -52,8 +63,6 @@ public final class SwingTheme {
         toolTips.setInitialDelay(1200);
         toolTips.setDismissDelay(4000);
         toolTips.setReshowDelay(500);
-        UIManager.put("Component.focusColor", Color.decode(accent));
-        UIManager.put("TabbedPane.underlineColor", Color.decode(accent));
         Font base = UIManager.getFont("defaultFont");
         // 保留 FlatLaf 的系统字体与 Unicode 复合字体回退；重新按 family 构造物理字体会丢失 CJK 回退。
         Font uiFont = family == null || family.isBlank() || "System".equalsIgnoreCase(family)
@@ -72,10 +81,16 @@ public final class SwingTheme {
         UIManager.put("JLShell.previousFont", previous == null ? base : previous);
         installedTheme = theme; installedAccent = accent;
         installedFamily = java.util.Objects.toString(family, ""); installedSize = size;
+        revision++;
     }
 
     public static Color color(String key) {
         return UIManager.getColor("JLShell." + key);
+    }
+
+    static Color iconColor(Component component) {
+        return component != null && !component.isEnabled() ? UIManager.getColor("Label.disabledForeground")
+                : color("icon");
     }
 
     /** Paint from the current palette instead of freezing the color when a dialog is built. */
@@ -99,8 +114,12 @@ public final class SwingTheme {
     }
 
     public static void update(Component component) {
-        // 保留 JediTerm 的自绘终端面板和滚动条 UI；不能让 LAF 遍历重装它们。
-        if (component instanceof JediTermWidget) return;
+        update(component, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    static void update(Component component, Set<Component> updated) {
+        // 保留 JediTerm 的自绘终端面板和滚动条 UI；终端配色由会话的配色监听器更新。
+        if (component instanceof JediTermWidget || !updated.add(component)) return;
         if (component instanceof JComponent jc) {
             Font original = jc.getFont(), previous = UIManager.getFont("JLShell.previousFont");
             if (jc.getClientProperty("jlshell.fontScale") == null && original != null
@@ -123,11 +142,11 @@ public final class SwingTheme {
         }
         // TreeCellRenderer 不在组件子树中，其缓存颜色也必须随主题更新。
         if (component instanceof javax.swing.JTree tree && tree.getCellRenderer() instanceof Component renderer) {
-            update(renderer);
+            update(renderer, updated);
         }
-        if (component instanceof javax.swing.JMenu menu) update(menu.getPopupMenu());
+        if (component instanceof javax.swing.JMenu menu) update(menu.getPopupMenu(), updated);
         if (component instanceof Container container) {
-            for (Component child : container.getComponents()) update(child);
+            for (Component child : container.getComponents()) update(child, updated);
         }
     }
 }

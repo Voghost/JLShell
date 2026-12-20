@@ -158,9 +158,14 @@ public class JlshellJediTermWidget extends JediTermWidget {
 
         @Override
         protected void paintTrack(Graphics g, JComponent c, Rectangle trackBounds) {
-            // 不透明窄轨道避免 thumb 拖动把脏区域向上扩大到整个终端。
-            g.setColor(activeSettingsProvider().backgroundColor());
-            g.fillRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height);
+            // Replace the track background just like the grid, leaving search markers and thumb opaque.
+            Graphics2D track = (Graphics2D) g.create();
+            try {
+                Color tint = terminalPanel == null ? null : terminalPanel.backdropTint();
+                if (tint != null) track.setComposite(java.awt.AlphaComposite.Src);
+                track.setColor(tint != null ? tint : activeSettingsProvider().backgroundColor());
+                track.fillRect(trackBounds.x, trackBounds.y, trackBounds.width, trackBounds.height);
+            } finally { track.dispose(); }
             if (terminalPanel == null) return;
             com.jediterm.terminal.ui.TerminalPanel panel = getTerminalPanel();
             com.jediterm.terminal.SubstringFinder.FindResult result = panel.getFindResult();
@@ -191,23 +196,13 @@ public class JlshellJediTermWidget extends JediTermWidget {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-            Color bg = settingsProvider.backgroundColor();
+            boolean active = isDragging || isThumbRollover();
+            int width = Math.min(thumbBounds.width, active ? 6 : 4);
+            int x = thumbBounds.x + (thumbBounds.width - width) / 2;
             Color fg = settingsProvider.foregroundColor();
-            float alpha = isThumbRollover() ? 0.38f : 0.22f;
-            Color thumbColor = blend(bg, fg, alpha);
-            g2.setColor(thumbColor);
-            g2.fillRoundRect(thumbBounds.x + 1, thumbBounds.y, 6, thumbBounds.height, 4, 4);
-
+            g2.setColor(new Color(fg.getRed(), fg.getGreen(), fg.getBlue(), isDragging ? 148 : active ? 110 : 66));
+            g2.fillRoundRect(x, thumbBounds.y + 2, width, thumbBounds.height - 4, width, width);
             g2.dispose();
-        }
-
-        private Color blend(Color a, Color b, float ratio) {
-            float r = 1f - ratio;
-            return new Color(
-                    Math.round(a.getRed()   * r + b.getRed()   * ratio),
-                    Math.round(a.getGreen() * r + b.getGreen() * ratio),
-                    Math.round(a.getBlue()  * r + b.getBlue()  * ratio)
-            );
         }
     }
 

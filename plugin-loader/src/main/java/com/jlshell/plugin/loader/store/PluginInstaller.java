@@ -67,6 +67,11 @@ public final class PluginInstaller {
      */
     public InstallResult install(PluginStoreListing plugin, PluginStoreVersion version,
                                  Runnable beforeReplace, DoubleConsumer progressListener) {
+        return install(plugin, version, beforeReplace, progressListener, null);
+    }
+
+    public InstallResult install(PluginStoreListing plugin, PluginStoreVersion version, Runnable beforeReplace,
+                                 DoubleConsumer progressListener, java.util.function.Consumer<Path> activate) {
         Objects.requireNonNull(plugin);
         Objects.requireNonNull(version);
         Objects.requireNonNull(beforeReplace);
@@ -99,37 +104,52 @@ public final class PluginInstaller {
 
             notifyProgress(progressListener, 0.93);
             beforeReplace.run();
-            Path current = findCurrentJar(pluginDir);
-            List<InstalledArtifact> legacyArtifacts = installedArtifacts.stream()
-                    .filter(artifact -> artifact.scope() == plugin.scope())
-                    .filter(artifact -> !artifact.jar().startsWith(pluginDir))
-                    .toList();
-            Path backupSource = current != null ? current
-                    : legacyArtifacts.stream().map(InstalledArtifact::jar).findFirst().orElse(null);
-            Path previousDir = pluginDir.resolve(".previous");
-            Path previous = previousDir.resolve(backupSource == null
-                    ? plugin.pluginId() + "-previous.jar"
-                    : backupFileName(backupSource, plugin.pluginId()));
-            if (backupSource != null) {
-                Files.createDirectories(previousDir);
-                clearJarFiles(previousDir);
-                Path previousTemp = pluginDir.resolve(".previous-" + UUID.randomUUID() + ".part");
-                Files.copy(backupSource, previousTemp, StandardCopyOption.REPLACE_EXISTING);
-                moveAtomically(previousTemp, previous);
-            }
             Path installedJar = pluginDir.resolve(packageFileName(plugin.pluginId(), version.version()));
-            moveAtomically(downloaded, installedJar);
-            if (current != null && !current.equals(installedJar)) {
-                Files.deleteIfExists(current);
+            if (!installedJar.normalize().getParent().equals(pluginDir)
+                    || (Files.exists(installedJar) && installedArtifacts.stream().noneMatch(a -> a.jar().equals(installedJar))))
+                throw new IOException("目标文件已存在且不属于当前插件");
+            // Windows interruption in earlier versions can leave two managed JARs. Prefer the last committed one.
+            Path metadata = pluginDir.resolve("install.json");
+            Path backupSource = backupSource(installedArtifacts, metadata, installedJar);
+            Path previousDir = pluginDir.resolve(".previous");
+            if (Files.isSymbolicLink(previousDir)) throw new IOException("插件备份目录不能是符号链接");
+            Path previous = previousDir.resolve(backupSource == null
+                    ? plugin.pluginId() + "-previous.jar" : backupFileName(backupSource, plugin.pluginId()));
+            var staged = new java.util.LinkedHashMap<Path, Path>();
+            boolean published = false;
+            try {
+                if (backupSource != null) {
+                    Files.createDirectories(previousDir);
+                    try (var files = Files.list(previousDir)) {
+                        for (Path file : files.filter(f -> f.toString().endsWith(".jar")).toList())
+                            stage(file, staged);
+                    }
+                    stage(backupSource, staged);
+                    Files.copy(staged.get(backupSource), previous);
+                }
+                for (var artifact : installedArtifacts)
+                    if (!artifact.jar().equals(backupSource)) stage(artifact.jar(), staged);
+                if (Files.exists(metadata)) stage(metadata, staged);
+                moveAtomically(downloaded, installedJar);
+                published = true;
+                writeMetadata(pluginDir, plugin, version);
+                if (activate != null) activate.accept(installedJar);
+            } catch (Exception | LinkageError | java.util.ServiceConfigurationError failure) {
+                if (published) {
+                    deleteQuietly(installedJar);
+                    deleteQuietly(metadata);
+                }
+                if (backupSource != null && staged.containsKey(backupSource)) deleteQuietly(previous);
+                for (var entry : staged.entrySet()) {
+                    try { moveAtomically(entry.getValue(), entry.getKey()); }
+                    catch (IOException recovery) { failure.addSuppressed(recovery); }
+                }
+                throw new PluginStoreException("安装插件失败：" + failure.getMessage(), failure);
             }
-            for (InstalledArtifact artifact : legacyArtifacts) {
-                Files.deleteIfExists(artifact.jar());
-                cleanupManagedDirectory(artifact.jar().getParent(), rootFor(plugin.scope()), false);
-            }
-            writeMetadata(pluginDir, plugin, version);
+            staged.values().forEach(PluginInstaller::deleteQuietly);
             notifyProgress(progressListener, 1);
             return new InstallResult(plugin.pluginId(), plugin.scope(), version.version(), installedJar,
-                    previous, plugin.scope() == PluginScope.PROGRAM);
+                    previous, plugin.scope() == PluginScope.PROGRAM && activate == null);
         } catch (Exception e) {
             if (downloaded != null) deleteQuietly(downloaded);
             if (e instanceof PluginStoreException pluginStoreException) throw pluginStoreException;
@@ -319,7 +339,7 @@ public final class PluginInstaller {
         try (JarFile jar = new JarFile(current.toFile())) {
             String version = jar.getManifest() == null ? null
                     : jar.getManifest().getMainAttributes().getValue(MANIFEST_PLUGIN_VERSION);
-            if (version != null && !version.isBlank()) {
+            if (version != null && version.matches("[a-zA-Z0-9.+_-]+")) {
                 return packageFileName(pluginId, version.strip());
             }
         } catch (IOException ignored) {
@@ -353,13 +373,23 @@ public final class PluginInstaller {
         }
     }
 
-    private static void clearJarFiles(Path directory) throws IOException {
-        try (var files = Files.list(directory)) {
-            for (Path path : files.filter(Files::isRegularFile)
-                    .filter(file -> file.getFileName().toString().endsWith(".jar")).toList()) {
-                Files.delete(path);
-            }
+    private static void stage(Path source, java.util.Map<Path, Path> staged) throws IOException {
+        Path temp = source.resolveSibling(".replace-" + UUID.randomUUID() + ".part");
+        moveAtomically(source, temp);
+        staged.put(source, temp);
+    }
+
+    private Path backupSource(List<InstalledArtifact> artifacts, Path metadata, Path target) throws IOException {
+        if (artifacts.size() > 1 && Files.isRegularFile(metadata)) {
+            try {
+                var saved = gson.fromJson(Files.readString(metadata), InstallationMetadata.class);
+                for (var item : artifacts)
+                    if (saved != null && item.jar().getParent().equals(target.getParent()) && Objects.equals(item.version(), saved.version()))
+                        return item.jar();
+            } catch (com.google.gson.JsonParseException ignored) { /* fall back to verified package identities */ }
         }
+        return artifacts.stream().map(InstalledArtifact::jar).filter(path -> !path.equals(target))
+                .findFirst().orElse(artifacts.isEmpty() ? null : artifacts.getFirst().jar());
     }
 
     private Path rootFor(PluginScope scope) {

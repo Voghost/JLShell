@@ -194,7 +194,7 @@ class SshWorkspaceUiSmokeTest {
                 assertTrue(Math.abs(hostCenter.y - monitorTitle.getHeight() / 2) <= 3,
                         "The monitor summary should be on the same row as the dock title");
                 var split = (javax.swing.JSplitPane) named(workbench.frame(), "workspace.verticalSplit");
-                assertTrue(split.getBottomComponent().getHeight() <= 180, "Monitor must default to a compact dock");
+                assertTrue(split.getBottomComponent().getHeight() <= 76, "Monitor must default to a compact dock");
                 snapshot(workbench, "../ui/target/review/server-monitor-workspace-default.png");
                 int previous = split.getDividerLocation();
                 split.setDividerLocation(split.getMaximumDividerLocation());
@@ -204,7 +204,7 @@ class SshWorkspaceUiSmokeTest {
             SwingExecutors.runOnEdtAsync(() -> {
                 workbench.frame().validate();
                 var dock = named(workbench.frame(), "monitor.dock");
-                assertTrue(dock.getHeight() >= 96, "Dragging must respect the minimum dock height");
+                assertTrue(dock.getHeight() >= 72, "Dragging must respect the minimum dock height");
                 for (String type : List.of("cpu", "mem", "ip", "disk")) {
                     var tile = (javax.swing.JComponent) named(nativeView.toolWindow(), "monitor." + type);
                     assertEquals(false, tile.getClientProperty("monitor.chartsVisible"));
