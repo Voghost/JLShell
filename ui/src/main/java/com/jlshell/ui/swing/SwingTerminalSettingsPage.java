@@ -59,21 +59,23 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         currentLabel.setAlignmentX(LEFT_ALIGNMENT);
         pendingLabel.setAlignmentX(LEFT_ALIGNMENT);
         search.setAlignmentX(LEFT_ALIGNMENT);
+        currentLabel.setFont(currentLabel.getFont().deriveFont(Font.BOLD));
+        SettingsStyle.secondary(pendingLabel);
         heading.add(currentLabel); heading.add(pendingLabel);
         search.setName("terminal.colorSchemes.filter"); WorkbenchControls.search(search, i18n.get("preferences.terminal.colorScheme.filter"));
         heading.add(Box.createVerticalStrut(8)); heading.add(search); palette.add(heading, BorderLayout.NORTH);
         schemes.setName("terminal.colorSchemes"); schemes.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         schemes.setCellRenderer((list, scheme, index, selected, focus) -> schemeCell(list, scheme, selected));
-        schemes.setFixedCellHeight(Math.max(72, schemes.getFontMetrics(schemes.getFont()).getHeight() + 54));
+        schemes.setFixedCellHeight(Math.max(58, schemes.getFontMetrics(schemes.getFont()).getHeight() * 2 + 16));
         schemes.setFixedCellWidth(420);
-        JScrollPane listScroll = new JScrollPane(schemes); listScroll.setPreferredSize(new Dimension(420, 236));
+        JScrollPane listScroll = SettingsStyle.insetScroll(schemes); listScroll.setPreferredSize(new Dimension(420, schemes.getFixedCellHeight() * 4));
         listScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         listScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent event) {
                 schemes.setFixedCellWidth(Math.max(1, listScroll.getViewport().getWidth()));
             }
         });
-        palette.add(listScroll);
+        palette.add(SettingsStyle.surface(listScroll));
         JPanel footer = new JPanel(new BorderLayout());
         footer.setOpaque(false);
         footer.add(palettePreview, BorderLayout.NORTH);
@@ -197,16 +199,46 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
     }
 
     private JComponent schemeCell(JList<?> list, TerminalColorScheme scheme, boolean selected) {
-        JPanel card = new JPanel(new BorderLayout(0, 6));
-        card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(selected ? UIManager.getColor("Component.focusColor") : list.getBackground(), 2, true),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
-        card.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
-        JLabel name = new JLabel((selected ? "✓  " : "    ") + scheme.name() + " · " + i18n.get(scheme.isLight() ? "colorScheme.light" : "colorScheme.dark")
-                + " " + i18n.get(registry.isBuiltIn(scheme.name()) ? "preferences.terminal.colorScheme.builtin" : "preferences.terminal.colorScheme.custom"));
-        name.setForeground(selected ? list.getSelectionForeground() : list.getForeground()); card.add(name, BorderLayout.NORTH);
-        JLabel sample = new JLabel("  user@server ~ $ ls"); sample.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        sample.setOpaque(true); sample.setBackground(scheme.background()); sample.setForeground(scheme.foreground());
-        sample.setPreferredSize(new Dimension(0, 28)); card.add(sample); return card;
+        JPanel card = new JPanel(new BorderLayout(10, 0));
+        JPanel labels = new JPanel(new GridLayout(2, 1));
+        labels.setOpaque(false);
+        JLabel name = new JLabel(scheme.name());
+        name.putClientProperty("html.disable", true);
+        name.setFont(list.getFont().deriveFont(Font.BOLD));
+        labels.add(name);
+        JLabel kind = SettingsStyle.secondary(new JLabel(i18n.get(scheme.isLight() ? "colorScheme.light" : "colorScheme.dark")
+                + "  " + i18n.get(registry.isBuiltIn(scheme.name())
+                ? "preferences.terminal.colorScheme.builtin" : "preferences.terminal.colorScheme.custom")));
+        kind.setFont(list.getFont().deriveFont(Math.max(11f, list.getFont().getSize2D() - 1)));
+        labels.add(kind);
+        card.add(labels);
+        var marker = new JLabel(selected ? new WorkbenchIcon(WorkbenchIcon.Kind.CHECK) : null);
+        marker.setPreferredSize(new Dimension(16, 16));
+        card.add(marker, BorderLayout.WEST);
+        var sample = new JComponent() {
+            @Override protected void paintComponent(Graphics graphics) {
+                Graphics2D g = (Graphics2D) graphics.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    int y = getHeight() / 2;
+                    g.setColor(scheme.background());
+                    g.fillRoundRect(0, y - 16, getWidth(), 32, 12, 12);
+                    g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+                    g.setColor(scheme.foreground());
+                    g.drawString("$ ls", 12, SettingsPreview.baseline(g.getFontMetrics(), y));
+                    Color[] colors = scheme.ansiColors();
+                    for (int i = 1; i <= 6; i++) {
+                        g.setColor(colors[i]);
+                        g.fillRoundRect(getWidth() - 106 + (i - 1) * 16, y - 6, 12, 12, 5, 5);
+                    }
+                } finally { g.dispose(); }
+            }
+        };
+        sample.setPreferredSize(new Dimension(Math.clamp(list.getWidth() / 3, 160, 196), 32));
+        card.add(sample, BorderLayout.EAST);
+        JPanel row = SettingsStyle.choice(card, selected);
+        row.getAccessibleContext().setAccessibleName(scheme.name() + " " + kind.getText());
+        return row;
     }
 
     private void setScheme(TerminalColorScheme scheme) {
@@ -218,8 +250,9 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         var active = themes.activeColorScheme();
         var pending = pendingScheme.get();
         currentLabel.setText(i18n.get("colorScheme.current", active.name()));
-        pendingLabel.setText(active.withOpacity(pending.opacity()).equals(pending)
-                ? i18n.get("colorScheme.applied") : i18n.get("colorScheme.pending", pending.name()));
+        boolean applied = active.withOpacity(pending.opacity()).equals(pending);
+        pendingLabel.setVisible(!applied);
+        pendingLabel.setText(applied ? "" : i18n.get("colorScheme.pending", pending.name()));
     }
     private void publish() { if (!closed) changed.accept(draft); }
     private void filter() {

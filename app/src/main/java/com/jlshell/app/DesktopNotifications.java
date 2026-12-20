@@ -32,7 +32,12 @@ final class DesktopNotifications implements AutoCloseable {
                 // While older notifications are being delivered the user may already have answered.
                 if (event.approvalPending() && logs.snapshot().stream().noneMatch(e -> e.id() == event.id())) return;
                 String summary = text.apply(key);
-                List<String> command = command(System.getProperty("os.name", ""), summary);
+                String os = System.getProperty("os.name", "");
+                if (os.startsWith("Mac") || os.equalsIgnoreCase("Darwin")) {
+                    MacNotifications.send(summary);
+                    return;
+                }
+                List<String> command = command(os, summary);
                 if (!command.isEmpty() && run(command)) return;
                 if (tray != null && !worker.isShutdown()) {
                     tray.displayMessage("JLShell", summary, problem ? TrayIcon.MessageType.WARNING : TrayIcon.MessageType.INFO);
@@ -56,10 +61,6 @@ final class DesktopNotifications implements AutoCloseable {
     // On Windows the application's registered AWT tray icon uses the shell notification area.
     static List<String> command(String os, String summary) {
         String name = os.toLowerCase(Locale.ROOT);
-        if (name.startsWith("mac") || name.contains("darwin")) {
-            return List.of("/usr/bin/osascript", "-e",
-                    "on run argv\n display notification (item 1 of argv) with title \"JLShell\"\nend run", summary);
-        }
         if (name.contains("linux")) return List.of("notify-send", "--app-name=JLShell", "--", "JLShell", summary);
         return List.of();
     }

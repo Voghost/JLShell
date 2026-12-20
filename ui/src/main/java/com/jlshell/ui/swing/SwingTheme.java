@@ -15,6 +15,7 @@ import java.awt.Font;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.Map;
 
 /** 统一 Swing 控件、HiDPI 和 IDEA New UI 的主题配置。仅在 EDT 使用。 */
 public final class SwingTheme {
@@ -48,7 +49,10 @@ public final class SwingTheme {
         // Windows/Linux 使用同一套主题化标题栏；macOS 保留系统窗口按钮。
         if (com.formdev.flatlaf.util.SystemInfo.isMacOS) System.setProperty("apple.laf.useScreenMenuBar", "true");
         FlatLaf.setUseNativeWindowDecorations(true);
-        if (!(theme == AppTheme.DARK ? FlatDarkLaf.setup() : FlatLightLaf.setup())) {
+        // Resolve the accent before FlatLaf derives component defaults, including inactive selections.
+        FlatLaf laf = theme == AppTheme.DARK ? new FlatDarkLaf() : new FlatLightLaf();
+        laf.setExtraDefaults(Map.of("@accentColor", accent));
+        if (!FlatLaf.setup(laf)) {
             throw new IllegalStateException("Unable to install Swing look and feel");
         }
         javax.swing.PopupFactory.setSharedInstance(new com.jlshell.ui.swing.idea.IdeaTooltipPopupFactory(
@@ -58,9 +62,6 @@ public final class SwingTheme {
         toolTips.setInitialDelay(1200);
         toolTips.setDismissDelay(4000);
         toolTips.setReshowDelay(500);
-        UIManager.put("Component.focusColor", Color.decode(accent));
-        UIManager.put("Component.focusedBorderColor", Color.decode(accent));
-        UIManager.put("TabbedPane.underlineColor", Color.decode(accent));
         Font base = UIManager.getFont("defaultFont");
         // 保留 FlatLaf 的系统字体与 Unicode 复合字体回退；重新按 family 构造物理字体会丢失 CJK 回退。
         Font uiFont = family == null || family.isBlank() || "System".equalsIgnoreCase(family)

@@ -250,7 +250,7 @@ public final class SwingWorkbench implements AutoCloseable {
         protected void paintComponent(Graphics g) {
             Graphics2D copy=(Graphics2D)g.create();
             try { copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                copy.setColor(new Color(73,126,231));copy.fillRoundRect(1,1,getWidth()-2,getHeight()-2,7,7);
+                copy.setColor(SwingTheme.color("railSelection"));copy.fillRoundRect(1,1,getWidth()-2,getHeight()-2,7,7);
             } finally {copy.dispose();}
         }
     };
@@ -269,7 +269,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JComponent dockPreview = new JComponent() {
         protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
-            try { g.setColor(new Color(54,106,207,100)); g.fillRect(0, 0, getWidth(), getHeight());
+            try { g.setComposite(AlphaComposite.SrcOver.derive(.38f)); g.setColor(SwingTheme.color("railSelection")); g.fillRect(0, 0, getWidth(), getHeight());
             } finally { g.dispose(); }
         }
     };

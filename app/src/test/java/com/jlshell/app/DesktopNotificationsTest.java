@@ -19,6 +19,17 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DesktopNotificationsTest {
+    @Test void nativeNotificationsUseOnlyTheLaunchingAppBundle() {
+        assertNull(MacNotifications.library(java.nio.file.Path.of("/usr/bin/java")));
+        assertNull(MacNotifications.library(java.nio.file.Path.of("/Other.app/Contents/MacOS/Other")));
+        assertNotNull(MacNotifications.library(java.nio.file.Path.of("/JLShell 2.app/Contents/MacOS/JLShell")));
+        for (String name : List.of("JLShell", "JLShellPreview")) {
+            var contents = java.nio.file.Path.of("/Applications", name + ".app", "Contents");
+            assertEquals(contents.resolve("Frameworks/libjlshellnotifications.dylib"),
+                    MacNotifications.library(contents.resolve("MacOS").resolve(name)));
+        }
+    }
+
     @Test @SuppressWarnings("unchecked")
     void agentApprovalUsesAFixedSummaryAndExpiresWithoutASecondNotification() throws Exception {
         var logs = RecentApplicationLogs.shared();
@@ -78,7 +89,7 @@ class DesktopNotificationsTest {
                     String body = i18n.get(key);
                     assertNotEquals(key, body);
                     assertFalse(body.contains("private"));
-                    assertEquals(body, DesktopNotifications.command("Mac OS X", body).getLast());
+                    assertTrue(DesktopNotifications.command("Mac OS X", body).isEmpty());
                     assertEquals(List.of("notify-send", "--app-name=JLShell", "--", "JLShell", body),
                             DesktopNotifications.command("Linux", body));
                     assertTrue(DesktopNotifications.command("Windows 11", body).isEmpty());

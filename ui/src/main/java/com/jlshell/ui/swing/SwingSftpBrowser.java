@@ -358,13 +358,13 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         String requestedPath;
         private AWTEventListener pathDismissListener;
         private javax.swing.Timer breadcrumbClick;
-        private final MouseAdapter editPathOnDoubleClick = new MouseAdapter() {
+        private final MouseAdapter pathClicks = new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) {
                 if (isPathDoubleClick(event)) cancelBreadcrumbClick();
             }
 
             @Override public void mouseClicked(MouseEvent event) {
-                if (isPathDoubleClick(event)) showPath(true);
+                if (!(event.getSource() instanceof JButton) && isPathDoubleClick(event)) showPath(true);
             }
         };
 
@@ -426,7 +426,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             tree.setName(isRemote ? "sftp.remote.tree" : "sftp.local.tree");
             pathRow.add(tree, BorderLayout.WEST);
             crumbs.setOpaque(false);
-            crumbs.addMouseListener(editPathOnDoubleClick);
+            crumbs.addMouseListener(pathClicks);
             pathHost.setOpaque(false); pathHost.add(crumbs, "crumbs"); pathHost.add(editor, "edit");
             editor.setName(isRemote ? "sftp.remote.path" : "sftp.local.path"); IdeaFormStyle.apply(editor);
             editor.addActionListener(event -> { navigate(editor.getText()); showPath(false); });
@@ -527,10 +527,14 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             breadcrumbClick = null;
         }
 
-        private void openBreadcrumbTree(JButton segment, String ancestor) {
+        private void activateBreadcrumb(JButton segment, String ancestor) {
             cancelBreadcrumbClick();
             if (!(EventQueue.getCurrentEvent() instanceof MouseEvent mouse) || mouse.getSource() != segment) {
                 showTree(segment, ancestor, ancestor);
+                return;
+            }
+            if (isPathDoubleClick(mouse)) {
+                navigate(ancestor);
                 return;
             }
             if (mouse.getClickCount() != 1) return;
@@ -670,11 +674,12 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 segment.putClientProperty("html.disable", true);
                 segment.setFont(ancestor.equals(path) ? table.getFont().deriveFont(Font.BOLD) : table.getFont());
                 segment.setMargin(new Insets(3, 2, 3, 2)); segment.setFocusable(false); segment.setToolTipText(ancestor);
-                segment.addMouseListener(editPathOnDoubleClick);
-                segment.addActionListener(event -> openBreadcrumbTree(segment, ancestor)); crumbs.add(segment);
+                segment.addMouseListener(pathClicks); // Cancel the pending popup on the second press, before release.
+                segment.addActionListener(event -> activateBreadcrumb(segment, ancestor));
+                crumbs.add(segment);
                 JLabel separator = new JLabel("›", SwingConstants.CENTER);
                 separator.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 2));
-                separator.addMouseListener(editPathOnDoubleClick);
+                separator.addMouseListener(pathClicks);
                 separator.setForeground(SwingTheme.color("secondary")); separator.putClientProperty("JLShell.secondaryForeground", true);
                 // The root already displays '/' and the final directory needs no trailing separator.
                 separator.putClientProperty("sftp.separator", !name.equals("/") && !ancestor.equals(path));
@@ -1459,37 +1464,6 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 if (entry.directory()) destination = entry.path;
             }
             return acceptDrop(browser, files, destination, () -> {});
-        }
-    }
-    private record FileActionIcon(String action) implements Icon {
-        public int getIconWidth() { return 16; } public int getIconHeight() { return 16; }
-        public void paintIcon(Component c, Graphics graphics, int x, int y) {
-            Graphics2D g = (Graphics2D) graphics.create(); g.translate(x, y);
-            g.setColor(SwingTheme.iconColor(c));
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            if (action.equals("tree")) {
-                g.drawRoundRect(2, 1, 4, 3, 1, 1); g.drawLine(4, 4, 4, 13);
-                g.drawLine(4, 7, 9, 7); g.drawLine(4, 13, 9, 13);
-                g.drawRoundRect(9, 5, 5, 4, 1, 1); g.drawRoundRect(9, 11, 5, 4, 1, 1);
-            } else if (action.equals("home")) {
-                g.drawPolyline(new int[]{2, 8, 14}, new int[]{7, 2, 7}, 3); g.drawPolyline(new int[]{4, 4, 12, 12}, new int[]{6, 14, 14, 6}, 4); g.drawRect(7, 9, 3, 5);
-            } else if (action.equals("up")) {
-                // Balanced parent-directory arrow, centred in the same 16px icon box.
-                g.draw(new java.awt.geom.Line2D.Double(8, 13, 8, 3));
-                java.awt.geom.Path2D arrow = new java.awt.geom.Path2D.Double();
-                arrow.moveTo(3.5, 7.5); arrow.lineTo(8, 3); arrow.lineTo(12.5, 7.5);
-                g.draw(arrow);
-            } else if (action.equals("checksum")) {
-                g.drawLine(6, 2, 4, 14); g.drawLine(12, 2, 10, 14);
-                g.drawLine(2, 6, 14, 6); g.drawLine(2, 10, 14, 10);
-            } else {
-                boolean down = action.equals("download");
-                g.drawLine(8, 3, 8, 11);
-                g.drawLine(8, down ? 11 : 3, 4, down ? 7 : 7); g.drawLine(8, down ? 11 : 3, 12, down ? 7 : 7);
-                if (!action.equals("up")) { g.drawPolyline(new int[]{2, 2, 14, 14}, new int[]{11, 14, 14, 11}, 4); }
-            }
-            g.dispose();
         }
     }
     private com.jlshell.plugin.api.host.HostExtensions.FileRef fileRef(Entry entry,boolean isRemote) {

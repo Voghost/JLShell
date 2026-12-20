@@ -242,6 +242,7 @@ jobs:
           EOF
 
           APP_BUNDLE="dist/mac-work/JLShell.app"
+          bash .github/scripts/build_mac_notifications.sh "$APP_BUNDLE" "$JDK"
           SIGN_IDENTITY="-"
           SIGNING_KEYCHAIN=""
 

@@ -352,7 +352,8 @@ class SwingSftpBrowserTest {
         } finally { edt(() -> { browser.close();frame.dispose();return null; }); }
     }
 
-    @Test void doubleClickingThePathBarEditsTheCurrentPathAndJumpsToTheEnteredDirectory() throws Exception {
+    @Test void doubleClickSegmentsNavigateAndEmptyPathBarEditsTheCurrentPath() throws Exception {
+        edt(() -> { SwingTheme.install(AppTheme.DARK, "#8b5cf6", null, 13); return null; });
         Path localDestination = Files.createDirectory(temporary.resolve("local destination"));
         Files.writeString(localDestination.resolve("local.txt"), "fixture");
         var session = mock(SshSession.class);
@@ -385,10 +386,15 @@ class SwingSftpBrowserTest {
                 postPathClicks(segment, 2);
                 return null;
             });
-            await(remote::isShowing);
+            await(() -> "/home".equals(remote.getText()) && !remote.isShowing());
             edt(() -> {
                 assertNull(popupTree());
-                assertEquals("/home/fixture", remote.getSelectedText());
+                postPathClicks(remote.getParent().getComponent(0), 2);
+                return null;
+            });
+            await(remote::isShowing);
+            edt(() -> {
+                assertEquals("/home", remote.getSelectedText());
                 remote.setText("/another");
                 remote.postActionEvent();
                 return null;
@@ -410,6 +416,14 @@ class SwingSftpBrowserTest {
             });
             await(() -> !local.isShowing() && localDestination.toString().equals(local.getText())
                     && "local.txt".equals(((JTable) named(browser, "sftp.local.table")).getValueAt(0, 0)));
+            edt(() -> {
+                JButton parent = all(local.getParent(), JButton.class).stream()
+                        .filter(button -> button.isShowing() && temporary.toString().equals(button.getToolTipText()))
+                        .findFirst().orElseThrow();
+                postPathClicks(parent, 2);
+                return null;
+            });
+            await(() -> temporary.toString().equals(local.getText()) && !local.isShowing());
             edt(() -> {
                 JButton segment = all(remote.getParent(), JButton.class).stream()
                         .filter(button -> button.isShowing() && "/another".equals(button.getToolTipText()))

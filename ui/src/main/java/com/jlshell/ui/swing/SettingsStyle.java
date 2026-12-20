@@ -11,6 +11,46 @@ final class SettingsStyle {
         body.setBorder(BorderFactory.createEmptyBorder(16, 24, 24, 24));
     }
 
+    static JPanel surface(JComponent content) {
+        JPanel panel = new JPanel(new BorderLayout()) {
+            @Override protected void paintComponent(Graphics graphics) {
+                var g = (Graphics2D) graphics.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setColor(SwingTheme.color("headerHover"));
+                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+                    g.setColor(SwingTheme.color("headerPressed"));
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 18, 18);
+                } finally { g.dispose(); }
+            }
+        };
+        panel.setOpaque(false);
+        panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        panel.add(content);
+        return panel;
+    }
+
+    static JScrollPane insetScroll(JComponent view) {
+        var scroll = new JScrollPane(view);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        view.setOpaque(false);
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        return scroll;
+    }
+
+    static JPanel choice(JComponent content, boolean selected) {
+        content.setOpaque(false);
+        var row = com.jlshell.ui.swing.idea.SelectablePanel.wrap(content, SwingTheme.color("panel"));
+        row.setOpaque(false);
+        row.selectionArc = 12;
+        row.selectionInsets = new Insets(2, 0, 2, 0);
+        row.selectionColor = selected ? SwingTheme.color("tabSelection") : null;
+        row.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+        return row;
+    }
+
     static JPanel section(String title) {
         var header = new JPanel(new BorderLayout(12, 0));
         header.setOpaque(false);
