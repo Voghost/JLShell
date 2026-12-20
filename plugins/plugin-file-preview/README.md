@@ -40,12 +40,16 @@ Java 21 编译，宿主 Java 25 可直接加载。
 从桌面工程根目录执行，只构建此插件并从 Maven Central 获取 SDK。
 
 ```bash
-mvn -f plugins/pom.xml -pl plugin-file-preview -am clean package
+mvn -f plugins/pom.xml -pl plugin-file-preview -am clean verify
 ```
 
 安装文件为 `target/plugin-file-preview-1.1.0-fat.jar`，将它放入
 `~/.jlshell/program-plugins/com.jlshell.file-preview/` 后重启宿主。
 不要安装不带 `-fat` 的普通 JAR。依赖均放在插件包内，公共 SDK 使用 provided。
+
+打包时使用 ZIP 9 压缩，保留全部语法分词器、图片读取器和行差异计算，去掉图片写入器以及未使用的
+补丁格式和文本渲染组件。`verify` 会单独启动 JVM，只加载最终插件包和测试类，检查分词器、
+ImageIO 服务发现、WebP 解码和文本对比。
 
 ## 组件
 
