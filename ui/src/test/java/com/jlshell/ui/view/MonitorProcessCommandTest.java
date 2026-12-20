@@ -69,6 +69,19 @@ class MonitorProcessCommandTest {
         assertEquals(expected, collect("cpu"));
     }
 
+    @Test void ranksOverviewAndCountsAllStates() throws Exception {
+        fakePs("""
+                echo '101 worker 4.0 2.5 204800 Sl 01:02 worker one'
+                echo '102 root 12.5 0.8 65536 R 01:03 worker two'
+                echo '105 root 0.0 0.0 0 Z 00:02 zombie'
+                echo '106 root 0.0 0.0 0 D 00:02 blocked'
+                """);
+        var cpu = collect("topCpu");
+        assertEquals("counts 4 1 1 1 1", cpu.getFirst());
+        assertTrue(cpu.get(1).startsWith("102 "));
+        assertTrue(collect("topRss").get(1).startsWith("101 "));
+    }
+
     private void fakePs(String body) throws Exception {
         Path executable = Files.writeString(bin.resolve("ps"), "#!/bin/sh\n" + body);
         assertTrue(executable.toFile().setExecutable(true));
@@ -82,6 +95,7 @@ class MonitorProcessCommandTest {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS));
             assertEquals(0, process.exitValue());
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (metric.startsWith("top")) return output.lines().dropWhile(line -> !line.startsWith("counts ")).toList();
             int marker = output.indexOf("---PROCESSES---\n");
             assertTrue(marker >= 0);
             return output.substring(marker + "---PROCESSES---\n".length()).lines().toList();

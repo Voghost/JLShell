@@ -67,6 +67,10 @@ public record TerminalColorScheme(
 
     /** Classify built-in and custom schemes by their actual background, independent of name. */
     public boolean isLight() {
+        return luminance(background) > .5;
+    }
+
+    static double luminance(Color background) {
         double luminance = 0;
         int[] channels = {background.getRed(), background.getGreen(), background.getBlue()};
         double[] weights = {.2126, .7152, .0722};
@@ -74,7 +78,7 @@ public record TerminalColorScheme(
             double c = channels[i] / 255.0;
             luminance += weights[i] * (c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4));
         }
-        return luminance > .5;
+        return luminance;
     }
 
     /** 终端和各处预览共用的合成色，不改写原始配色和透明度设置。 */

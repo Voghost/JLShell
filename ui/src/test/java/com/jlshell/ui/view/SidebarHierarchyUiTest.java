@@ -15,6 +15,27 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
 class SidebarHierarchyUiTest {
+    @Test void rootCreationAndCopyMenuUseTheClickedProfile() {
+        var view = new SidebarTreeView(new I18nService(Locale.SIMPLIFIED_CHINESE), 4);
+        List<String> actions = new ArrayList<>();
+        view.setOnNewConnectionInEmpty(() -> actions.add("connection"));
+        view.setOnNewFolderInEmpty(() -> actions.add("folder"));
+        view.setOnCopyAddress(actions::add);
+        var empty = view.contextMenuFor(null);
+        assertEquals("新建文件夹", empty.get(1).text());
+        empty.getFirst().action().run();
+        empty.get(1).action().run();
+        var profile = new ConnectionProfile("server", "alias", "2001:db8::1", 2222, "test",
+                null, null, null, null, false, null, ConnectionType.SSH, null, null);
+        view.populate(List.of(), List.of(profile), Set.of());
+        var item = new SidebarItem.ConnectionItem("server", "alias", ConnectionType.SSH, "");
+        var menu = view.contextMenuFor(item).stream().filter(entry -> entry.kind() == 4).findFirst().orElseThrow();
+        menu.children().forEach(row -> row.action().run());
+        assertEquals(List.of("connection", "folder", "2001:db8::1", "[2001:db8::1]:2222", "2222"), actions);
+        var local = new SidebarItem.ConnectionItem("local", "shell", ConnectionType.LOCAL_SHELL, "");
+        assertFalse(view.contextMenuFor(local).stream().anyMatch(entry -> entry.kind() == 4));
+    }
+
     @BeforeAll static void start() throws Exception {
     }
     @Test void loadsCyclesWithoutLosingConnectionsAndSupportsFilteringAndReload() throws Exception {

@@ -20,6 +20,7 @@ import com.jlshell.core.shortcut.ShortcutConverter;
 import com.jlshell.core.shortcut.ShortcutRegistry;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
+import com.jlshell.terminal.model.TerminalSelectionStyle;
 import javax.swing.KeyStroke;
 
 /**
@@ -310,10 +311,34 @@ public class JlshellSettingsProvider extends DefaultSettingsProvider {
         return (float) font.get().effective().lineSpacing();
     }
 
+    private TerminalSelectionStyle selectionStyle() {
+        return highlights == null ? TerminalSelectionStyle.SOFT : highlights.config().selectionStyle();
+    }
+
+    @Override
+    public boolean useInverseSelectionColor() {
+        return selectionStyle() == TerminalSelectionStyle.INVERSE;
+    }
+
+    private record SelectionPalette(TerminalColorScheme scheme, TerminalSelectionStyle style,
+                                    TerminalSelectionStyle.Colors colors) {}
+    private volatile SelectionPalette cachedSelection;
+
+    private TerminalSelectionStyle.Colors selectionColors() {
+        var scheme = colorScheme.get();
+        var style = selectionStyle();
+        var cached = cachedSelection;
+        if (cached == null || cached.scheme() != scheme || cached.style() != style) {
+            cachedSelection = cached = new SelectionPalette(scheme, style, style.colors(scheme));
+        }
+        return cached.colors();
+    }
+
     @Override
     public TextStyle getSelectionColor() {
-        TerminalColorScheme scheme = colorScheme.get();
-        return new TextStyle(toTerminalColor(scheme.selectionForeground()), toTerminalColor(scheme.selectionBackground()));
+        // JediTerm caches the TextStyle, so resolve its colors against the current draft-free settings.
+        return new TextStyle(new ThemeColor(() -> selectionColors().foreground()),
+                new ThemeColor(() -> selectionColors().background()));
     }
 
     @Override

@@ -44,6 +44,7 @@ public final class SwingTheme {
         Font previous = UIManager.getFont("defaultFont");
         if (!registered) {
             FlatLaf.registerCustomDefaultsSource("com.jlshell.ui.swing.theme");
+            WindowsWindowCorners.followOwnedDialogs();
             registered = true;
         }
         // Windows/Linux 使用同一套主题化标题栏；macOS 保留系统窗口按钮。

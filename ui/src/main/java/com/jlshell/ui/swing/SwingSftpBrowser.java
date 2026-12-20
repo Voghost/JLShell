@@ -329,6 +329,9 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
         final SftpFileTable table = new SftpFileTable(model);
         final JPanel crumbs = new JPanel(new BreadcrumbLayout());
         final JPanel pathHost = new JPanel(new CardLayout()) {
+            // The hidden editor must not enlarge the breadcrumb bar.
+            @Override public Dimension getPreferredSize() { return crumbs.getPreferredSize(); }
+
             @Override protected void paintComponent(Graphics graphics) {
                 super.paintComponent(graphics);
                 var g = (Graphics2D) graphics.create();
@@ -421,7 +424,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             actions.add(more);
             titleRow.add(actions, BorderLayout.EAST); header.add(titleRow);
             pathRow.setOpaque(false);
-            pathRow.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 5));
+            pathRow.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 5));
             JButton tree = tool(new FileActionIcon("tree"), t("sftp.directoryTree"), () -> showTree(pathRow));
             tree.setName(isRemote ? "sftp.remote.tree" : "sftp.local.tree");
             pathRow.add(tree, BorderLayout.WEST);
@@ -660,7 +663,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
             crumbs.setToolTipText(path);
             JButton overflow = new JButton("…"); overflow.putClientProperty("JButton.buttonType", "toolBarButton");
             overflow.setToolTipText(t("sftp.ancestors")); overflow.setFocusable(false);
-            overflow.setPreferredSize(new Dimension(28, 28));
+
             overflow.addActionListener(event -> {
                 List<IdeaListPopup.Row> rows = new ArrayList<>();
                 for (String ancestor : ancestors(path, isRemote)) rows.add(menuRow(ancestor, SftpFileIcon.FOLDER, null, true, () -> navigate(ancestor)));
@@ -673,7 +676,7 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
                 JButton segment = new JButton(name); segment.putClientProperty("JButton.buttonType", "toolBarButton");
                 segment.putClientProperty("html.disable", true);
                 segment.setFont(ancestor.equals(path) ? table.getFont().deriveFont(Font.BOLD) : table.getFont());
-                segment.setMargin(new Insets(3, 2, 3, 2)); segment.setFocusable(false); segment.setToolTipText(ancestor);
+                segment.setMargin(new Insets(1, 2, 1, 2)); segment.setFocusable(false); segment.setToolTipText(ancestor);
                 segment.addMouseListener(pathClicks); // Cancel the pending popup on the second press, before release.
                 segment.addActionListener(event -> activateBreadcrumb(segment, ancestor));
                 crumbs.add(segment);
@@ -934,31 +937,35 @@ public final class SwingSftpBrowser extends JPanel implements AutoCloseable {
     private static final class BreadcrumbLayout implements LayoutManager {
         public void addLayoutComponent(String name, Component component) {}
         public void removeLayoutComponent(Component component) {}
-        public Dimension minimumLayoutSize(Container parent) { return new Dimension(40, 27); }
-        public Dimension preferredLayoutSize(Container parent) { return new Dimension(160, 27); }
+        private static final int OVERFLOW_WIDTH = 27;
+        private int height(Container parent) {
+            return Math.max(28, parent.getFontMetrics(parent.getFont()).getHeight() + 8);
+        }
+        public Dimension minimumLayoutSize(Container parent) { return new Dimension(40, height(parent)); }
+        public Dimension preferredLayoutSize(Container parent) { return new Dimension(160, height(parent)); }
         private static int separatorWidth(Component component) {
             return Boolean.TRUE.equals(((JComponent) component).getClientProperty("sftp.separator"))
                     ? component.getPreferredSize().width : 0;
         }
         public void layoutContainer(Container parent) {
             int count = parent.getComponentCount(); if (count == 0) return;
-            int width = parent.getWidth(), used = 0, first = count - 2;
-            int maxSegment = Math.max(40, width - 27);
+            int width = parent.getWidth(), height = parent.getHeight(), used = 0, first = count - 2;
+            int maxSegment = Math.max(40, width - OVERFLOW_WIDTH);
             for (int i = count - 2; i >= 1; i -= 2) {
                 int pair = Math.min(maxSegment, parent.getComponent(i).getPreferredSize().width) + separatorWidth(parent.getComponent(i + 1));
-                if (i < count - 2 && used + pair + (i > 1 ? 27 : 0) > width) break;
+                if (i < count - 2 && used + pair + (i > 1 ? OVERFLOW_WIDTH : 0) > width) break;
                 used += pair; first = i;
             }
-            boolean overflow = first > 1; int x = overflow ? 27 : 0;
-            Component menu = parent.getComponent(0); menu.setVisible(overflow); menu.setBounds(0, 0, 27, 27);
+            boolean overflow = first > 1; int x = overflow ? OVERFLOW_WIDTH : 0;
+            Component menu = parent.getComponent(0); menu.setVisible(overflow); menu.setBounds(0, 0, OVERFLOW_WIDTH, height);
             for (int i = 1; i < count; i += 2) {
                 Component segment = parent.getComponent(i), separator = parent.getComponent(i + 1);
                 boolean visible = i >= first; segment.setVisible(visible); separator.setVisible(visible && separatorWidth(separator) > 0);
                 if (visible) {
                     int separatorWidth = separatorWidth(separator);
                     int segmentWidth = Math.min(Math.min(maxSegment, segment.getPreferredSize().width), Math.max(12, width - x - separatorWidth));
-                    segment.setBounds(x, 0, segmentWidth, 27); x += segmentWidth;
-                    separator.setBounds(x, 0, separatorWidth, 27); x += separatorWidth;
+                    segment.setBounds(x, 0, segmentWidth, height); x += segmentWidth;
+                    separator.setBounds(x, 0, separatorWidth, height); x += separatorWidth;
                 }
             }
         }

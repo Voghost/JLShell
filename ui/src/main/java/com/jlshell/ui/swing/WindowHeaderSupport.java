@@ -33,6 +33,7 @@ final class WindowHeaderSupport {
     }
 
     static void installDragSupport(Window window, JComponent header) {
+        WindowsWindowCorners.install(window);
         // Returning null lets FlatLaf inspect children: toolbar buttons keep their mouse input,
         // while empty header space is a native caption (HTCAPTION on Windows).
         header.putClientProperty(FlatClientProperties.COMPONENT_TITLE_BAR_CAPTION,

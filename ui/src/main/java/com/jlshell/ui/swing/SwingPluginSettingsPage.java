@@ -515,7 +515,10 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
             cancelTasks.addActionListener(e -> { com.jlshell.plugin.loader.HostExtensionRegistry.tasks(entry.metadata().id()).forEach(task -> task.cancel().run()); cancelTasks.setEnabled(false); });
             footer.add(cancelTasks); panel.add(footer,BorderLayout.SOUTH);
             SettingsStyle.controls(footer);
-            dialog.add(panel); dialog.setSize(760,420); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
+            dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            dialog.add(panel);
+            SwingDialogChrome.configureForm(dialog);
+            dialog.setSize(760,420); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
         });
         installedUpdate = new JButton();
         installedUpdate.setName("plugins.viewUpdate");

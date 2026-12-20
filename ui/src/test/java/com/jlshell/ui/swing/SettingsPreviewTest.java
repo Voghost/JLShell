@@ -83,11 +83,20 @@ class SettingsPreviewTest {
                 var draft = new MutableValue<>(applied.withOpacity(.58));
                 var initial = new SwingTerminalSettingsPage.Values(new FontProfile(Font.MONOSPACED, 13, false, 1),
                         5000, TerminalHighlightConfig.defaults());
+                var changed = new java.util.concurrent.atomic.AtomicReference<SwingTerminalSettingsPage.Values>();
                 try (var page = new SwingTerminalSettingsPage(initial, List.of(Font.MONOSPACED), List.of(Font.DIALOG),
-                        registry.allSchemes(), new I18nService(Locale.CHINA), themes, draft, ignored -> {})) {
+                        registry.allSchemes(), new I18nService(Locale.CHINA), themes, draft, changed::set)) {
                     var font = (TerminalFontPreview) find(page, "settings-terminal-preview");
                     var colors = (TerminalFontPreview) find(page, "terminal.palettePreview");
                     int darkFont = render(font), darkColors = render(colors);
+                    var selection = (JComboBox<?>) find(page, "settings-terminal-selection");
+                    assertEquals("柔和高亮", selection.getSelectedItem());
+                    selection.setSelectedItem("经典反色");
+                    assertEquals(com.jlshell.terminal.model.TerminalSelectionStyle.INVERSE, changed.get().highlights().selectionStyle());
+                    assertNotEquals(darkFont, render(font));
+                    assertNotEquals(darkColors, render(colors));
+                    selection.setSelectedIndex(0);
+                    assertEquals(darkFont, render(font));
                     ((JList<?>) find(page, "terminal.colorSchemes")).setSelectedIndex(1);
                     int lightFont = render(font), lightColors = render(colors);
                     assertNotEquals(darkFont, lightFont);

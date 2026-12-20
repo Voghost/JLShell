@@ -6,16 +6,93 @@ import com.jlshell.ui.swing.SwingTheme;
 import com.jlshell.ui.theme.AppTheme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
+import java.awt.geom.AffineTransform;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
-@EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
 class IdeaPopupRenderingTest {
+    @Test void popupOutlineClipsCornersButKeepsStraightEdgesAtFractionalScale() {
+        for (double scale : new double[]{1, 1.25, 1.5, 2}) {
+            Shape shape = AffineTransform.getScaleInstance(scale, scale)
+                    .createTransformedShape(IdeaPopupSurface.outline(0, 220, 64));
+            assertRounded(shape, 220 * scale, 64 * scale);
+        }
+    }
+
+    private static void assertRounded(Shape shape, double width, double height) {
+        assertNotNull(shape);
+        assertEquals(width, shape.getBounds2D().getWidth(), 0.01);
+        assertEquals(height, shape.getBounds2D().getHeight(), 0.01);
+        for (double x : new double[]{0.5, width - 0.5}) {
+            for (double y : new double[]{0.5, height - 0.5}) {
+                assertFalse(shape.contains(x, y));
+                assertTrue(shape.contains(width / 2, y));
+            }
+            assertTrue(shape.contains(x, height / 2));
+        }
+    }
+
+    @EnabledOnOs(OS.WINDOWS)
+    @EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
+    @Test void windowsPopupExposesOwnerAtAllFourCornersAfterResize() throws Exception {
+        var owner = SwingExecutors.supplyOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            JFrame frame = new JFrame();
+            frame.setUndecorated(true);
+            frame.getContentPane().setBackground(Color.GREEN);
+            frame.setSize(400, 300);
+            frame.setLocationRelativeTo(null);
+            frame.setAlwaysOnTop(true);
+            frame.setVisible(true);
+            return frame;
+        }).get(10, TimeUnit.SECONDS);
+        try {
+            var popup = SwingExecutors.supplyOnEdtAsync(() -> {
+                JWindow window = new JWindow(owner);
+                window.setType(Window.Type.POPUP);
+                boolean alpha = IdeaPopupWindow.configure(window, false);
+                JPanel content = new JPanel();
+                content.setBackground(Color.BLACK);
+                content.setPreferredSize(new Dimension(190, 80));
+                window.setContentPane(new IdeaPopupSurface(content, alpha));
+                window.pack();
+                IdeaPopupWindow.decorate(window, false);
+                window.setLocationRelativeTo(owner);
+                window.setVisible(true);
+                return window;
+            }).get(10, TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assumptions.assumeTrue(popup.getGraphicsConfiguration().getDevice()
+                    .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT));
+            Robot robot = new Robot();
+            for (int delta : new int[]{0, 40}) {
+                SwingUtilities.invokeAndWait(() -> popup.setSize(popup.getWidth() + delta, popup.getHeight() + delta));
+                robot.waitForIdle();
+                robot.delay(160);
+                Rectangle area = SwingExecutors.supplyOnEdtAsync(() -> {
+                    assertRounded(popup.getShape(), popup.getWidth(), popup.getHeight());
+                    return popup.getBounds();
+                }).get(5, TimeUnit.SECONDS);
+                // Allow for native drop shadows. Only the owner has a bright green background.
+                for (int x : new int[]{area.x, area.x + area.width - 1}) {
+                    for (int y : new int[]{area.y, area.y + area.height - 1}) {
+                        assertTrue(robot.getPixelColor(x, y).getGreen() > 140, "Popup covered owner corner");
+                    }
+                }
+                assertTrue(robot.getPixelColor((int) area.getCenterX(), (int) area.getCenterY()).getGreen() < 80);
+            }
+        } finally {
+            SwingUtilities.invokeAndWait(owner::dispose);
+        }
+    }
+
+    @EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
     @Test void listRowsRepaintOnASolidBackingAndOnlyOwnerScrollDismissesThePopup() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
@@ -73,6 +150,7 @@ class IdeaPopupRenderingTest {
                 0, 5, 5, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, rotation));
     }
 
+    @EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
     @Test void popupPreservesUiFontAndUsesOpaqueWindowsTextSurface() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.DARK,"#3574f0",null,13);
@@ -86,6 +164,11 @@ class IdeaPopupRenderingTest {
                 if(SystemInfo.isWindows) {
                     assertTrue(window.isOpaque(),"Windows popup must retain an opaque surface for LCD text");
                     assertEquals(255,window.getBackground().getAlpha());
+                    if (window.getGraphicsConfiguration().getDevice()
+                            .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
+                        assertRounded(window.getShape(), window.getWidth(), window.getHeight());
+                        assertEquals(Boolean.TRUE, window.getRootPane().getClientProperty(IdeaPopupWindow.SHAPED));
+                    }
                     boolean cjkInstalled = java.util.Arrays.stream(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames())
                             .anyMatch(name -> name.equalsIgnoreCase("Microsoft YaHei UI") || name.equalsIgnoreCase("Microsoft YaHei") || name.equalsIgnoreCase("SimSun"));
                     if (cjkInstalled) assertEquals(-1,UIManager.getFont("defaultFont").canDisplayUpTo("Find 查找 Paste 复制"));
