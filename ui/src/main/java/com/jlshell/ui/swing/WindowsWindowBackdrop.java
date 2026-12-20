@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing;
 
+import com.jlshell.ui.theme.GlassStyle;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
@@ -7,7 +8,7 @@ import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.WinReg;
 import com.sun.jna.win32.StdCallLibrary;
 import java.awt.Toolkit;
-import javax.swing.JFrame;
+import java.awt.Window;
 
 /** AWT uses a layered HWND for per-pixel windows. Do not set whole-window opacity. */
 final class WindowsWindowBackdrop {
@@ -19,9 +20,9 @@ final class WindowsWindowBackdrop {
         boolean SetWindowCompositionAttribute(Pointer hwnd, Pointer data);
     }
 
-    static boolean apply(JFrame frame, boolean enabled, boolean light) {
-        if (!frame.isUndecorated() || frame.isOpaque()) return false;
-        Pointer hwnd = Native.getWindowPointer(frame);
+    static boolean apply(Window window, boolean enabled, boolean light, int strength) {
+        if (window.isOpaque()) return false;
+        Pointer hwnd = Native.getWindowPointer(window);
         if (hwnd == null || Pointer.nativeValue(hwnd) == 0) return false;
         var api = Native.load("user32", Composition.class);
         if (!enabled || Boolean.TRUE.equals(Toolkit.getDefaultToolkit().getDesktopProperty("win.highContrast.on"))
@@ -30,12 +31,17 @@ final class WindowsWindowBackdrop {
             accent(api, hwnd, DISABLED, 0);
             return false;
         }
-        return enable(api, hwnd, light);
+        return enable(api, hwnd, light, strength);
     }
 
-    static boolean enable(Composition api, Pointer hwnd, boolean light) {
+    static boolean enable(Composition api, Pointer hwnd, boolean light, int strength) {
         // The terminal supplies the main tint. Acrylic requires a non-zero alpha (AABBGGRR).
-        return accent(api, hwnd, ACRYLIC, light ? 0x30FFFFFF : 0x30201815)
+        int tint = light ? 0x00FFFFFF : 0x00201815;
+        if (strength == GlassStyle.SOFT) {
+            return accent(api, hwnd, BLUR, 0) || accent(api, hwnd, ACRYLIC, 0x18000000 | tint);
+        }
+        int alpha = strength == GlassStyle.STRONG ? 0x96000000 : 0x40000000;
+        return accent(api, hwnd, ACRYLIC, alpha | tint)
                 || accent(api, hwnd, BLUR, 0);
     }
 

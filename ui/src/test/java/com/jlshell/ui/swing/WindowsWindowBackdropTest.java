@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing;
 
+import com.jlshell.ui.theme.GlassStyle;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import java.util.ArrayList;
@@ -18,11 +19,31 @@ class WindowsWindowBackdropTest {
             var policy = data.getPointer(Native.POINTER_SIZE);
             int state = policy.getInt(0);
             states.add(state);
-            if (state == 4) assertNotEquals(0, policy.getInt(8) >>> 24);
+            if (state == 4) assertEquals(0x40201815, policy.getInt(8));
             return state == 3;
         };
-        assertTrue(WindowsWindowBackdrop.enable(api, handle, false));
+        assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.STANDARD));
         assertEquals(List.of(4, 3), states);
-        assertFalse(WindowsWindowBackdrop.enable((window, data) -> false, handle, true));
+        assertTrue(WindowsWindowBackdrop.enable((window, data) -> {
+            var policy = data.getPointer(Native.POINTER_SIZE);
+            assertEquals(4, policy.getInt(0));
+            assertEquals(0x40FFFFFF, policy.getInt(8));
+            return true;
+        }, handle, true, GlassStyle.STANDARD));
+        assertFalse(WindowsWindowBackdrop.enable((window, data) -> false, handle, true, GlassStyle.STANDARD));
+    }
+
+    @Test void intensityChangesTheMaterialAndHandlesUnavailableBlur() {
+        var handle = Pointer.createConstant(42);
+        var states = new ArrayList<Integer>();
+        WindowsWindowBackdrop.Composition api = (hwnd, data) -> {
+            var policy = data.getPointer(Native.POINTER_SIZE);
+            states.add(policy.getInt(0));
+            states.add(policy.getInt(8));
+            return policy.getInt(0) == 4;
+        };
+        assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.SOFT));
+        assertTrue(WindowsWindowBackdrop.enable(api, handle, true, GlassStyle.STRONG));
+        assertEquals(List.of(3, 0, 4, 0x18201815, 4, 0x96FFFFFF), states);
     }
 }

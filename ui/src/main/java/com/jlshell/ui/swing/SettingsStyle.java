@@ -41,8 +41,11 @@ final class SettingsStyle {
         if (root instanceof JScrollPane scroll) {
             Component view = scroll.getViewport().getView();
             if (view != null) controls(view);
-            if (scroll.getBorder() instanceof com.formdev.flatlaf.ui.FlatScrollPaneBorder)
-                scroll.putClientProperty("FlatLaf.style", "arc: 10; focusWidth: 0; innerFocusWidth: 0");
+            if (scroll.getBorder() instanceof com.formdev.flatlaf.ui.FlatScrollPaneBorder
+                    && !(view instanceof javax.swing.text.JTextComponent)) {
+                scroll.putClientProperty("FlatLaf.style", java.util.Map.of("arc", UIManager.getInt("Component.arc"),
+                        "focusWidth", 0, "innerFocusWidth", 0f));
+            }
             return;
         }
         if (root instanceof JList<?> || root instanceof JTable || root instanceof JTree) return;
@@ -123,7 +126,7 @@ final class SettingsStyle {
     }
 
     static JPanel footer() {
-        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 10));
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 7));
         footer.setBorder(BorderFactory.createCompoundBorder(SwingTheme.border(1, 0, 0, 0),
                 BorderFactory.createEmptyBorder(2, 8, 2, 16)));
         return footer;

@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.ui.model.ServerMonitorSnapshot;
+import com.jlshell.terminal.support.RefreshableTerminalPanel;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.theme.AppTheme;
 import org.junit.jupiter.api.Test;
@@ -107,6 +108,35 @@ class SwingServerMonitorTest {
         assertEquals("/Volumes/Work Files", mounts.mounts().getLast().path());
         assertEquals(1024L * 1024 * 1024, mounts.mounts().getLast().total());
     }
+    @Test void glassMetricsLeaveTheDockVisibleThroughTheGridAndTiles() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", "SansSerif", 13);
+            try (var monitor = new SwingServerMonitor(new I18nService(Locale.SIMPLIFIED_CHINESE),
+                    ignored -> CompletableFuture.completedFuture(""))) {
+                var root = new JRootPane();
+                root.setContentPane(monitor);
+                WorkbenchGlass.setTransparency(root, 24);
+                root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, true);
+                monitor.accept(sample(1, null));
+                monitor.setSize(1150, 80);
+                layout(monitor);
+                Component cpu = named(monitor, "monitor.cpu");
+                Point corner = SwingUtilities.convertPoint(cpu, 0, 0, monitor);
+                var image = new BufferedImage(1150, 80, BufferedImage.TYPE_INT_ARGB_PRE);
+                var graphics = image.createGraphics();
+                try {
+                    monitor.paint(graphics);
+                    assertEquals(0, image.getRGB(corner.x + cpu.getWidth() + 3, corner.y + cpu.getHeight() / 2) >>> 24);
+                    int tile = image.getRGB(corner.x + 12, corner.y + 3) >>> 24;
+                    assertTrue(tile > 0 && tile < 255);
+                    root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, false);
+                    monitor.paint(graphics);
+                    assertEquals(255, image.getRGB(corner.x + 12, corner.y + 3) >>> 24);
+                } finally { graphics.dispose(); }
+            }
+        });
+    }
+
     @Test void nativeLayoutUpdatesWithoutGrowingAndAdaptsToWidthAndTheme() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             SwingServerMonitor view = null;

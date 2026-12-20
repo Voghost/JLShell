@@ -16,6 +16,7 @@ public final class JlShellDesktopApplication {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(JlShellDesktopApplication.class);
     private AppContext appContext;
     private TrayIcon trayIcon;
+    private volatile DesktopNotifications notifications;
     private final StartupSplash splash = Launcher.startupSplash();
     private final AtomicBoolean shuttingDown = new AtomicBoolean();
     private boolean fatalErrorShown;
@@ -39,7 +40,13 @@ public final class JlShellDesktopApplication {
                 if (error != null) { showFatalError(error); return; }
                 StartupTiming.trace().mark("workbench-shown");
                 UpdateActivationMarker.markStartupConfirmed();
-                javax.swing.SwingUtilities.invokeLater(() -> { registerDesktopHandlers(mainWindow); installSystemTray(); });
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    if (shuttingDown.get()) return;
+                    registerDesktopHandlers(mainWindow);
+                    installSystemTray();
+                    notifications = new DesktopNotifications(com.jlshell.core.support.RecentApplicationLogs.shared(),
+                            mainWindow::desktopNotificationsEnabled, mainWindow::notificationText, trayIcon);
+                });
             });
         } catch (Exception | LinkageError error) {
             log.error("Failed to start JLShell", error); showFatalError(error);
@@ -50,6 +57,7 @@ public final class JlShellDesktopApplication {
         if (!shuttingDown.compareAndSet(false, true)) return;
         Thread shutdown = new Thread(() -> {
             try {
+                if (notifications != null) notifications.close();
                 if (appContext != null) appContext.close();
             } finally {
                 javax.swing.SwingUtilities.invokeLater(() -> {
@@ -63,7 +71,8 @@ public final class JlShellDesktopApplication {
     }
 
     public void scheduleRestart() {
-        com.jlshell.ui.support.RestartHelper.scheduleRestartAndThen(() -> { if (appContext != null) appContext.close(); });
+        com.jlshell.ui.support.RestartHelper.scheduleRestartAndThen(() -> { if (notifications != null) notifications.close();
+                if (appContext != null) appContext.close(); });
     }
 
     private void showFatalError(Throwable error) {
@@ -71,7 +80,8 @@ public final class JlShellDesktopApplication {
         fatalErrorShown = true; StartupTiming.trace().failed(error); splash.hide();
         javax.swing.SwingUtilities.invokeLater(() -> com.jlshell.ui.swing.SwingStartupFailure.create(error, () -> {
             Thread cleanup = new Thread(() -> {
-                try { if (appContext != null) appContext.close(); }
+                try { if (notifications != null) notifications.close();
+                if (appContext != null) appContext.close(); }
                 catch (Exception failure) { log.warn("Failed to clean up after startup failure", failure); }
                 finally { System.exit(1); }
             }, "jlshell-startup-failure-cleanup");

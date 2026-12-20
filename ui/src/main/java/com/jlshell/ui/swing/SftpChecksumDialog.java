@@ -18,7 +18,6 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
 
 /** Owned, non-modal results; computations remain cancellable when this dialog or its browser closes. */
 final class SftpChecksumDialog extends JDialog {
@@ -46,13 +45,12 @@ final class SftpChecksumDialog extends JDialog {
         summary.setName("sftp.md5.summary"); summary.putClientProperty("html.disable", true);
         summary.setText(i18n.get("sftp.md5.running")); body.add(summary, BorderLayout.NORTH);
         JTable table = new JTable(model); table.setName("sftp.md5.results");
-        table.setRowHeight(28); table.setFillsViewportHeight(true);
-        var text = new DefaultTableCellRenderer(); text.putClientProperty("html.disable", true);
-        table.setDefaultRenderer(Object.class, text);
+        table.setRowHeight(Math.max(28, table.getFontMetrics(table.getFont()).getHeight() + 9));
+        table.setDefaultRenderer(Object.class, new SftpFileTable.DetailsRenderer());
         table.getColumnModel().getColumn(0).setPreferredWidth(180);
         table.getColumnModel().getColumn(1).setPreferredWidth(300);
         table.getColumnModel().getColumn(2).setPreferredWidth(100);
-        body.add(new JScrollPane(table));
+        body.add(SftpFileTable.scroll(table));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         copy = new JButton(i18n.get("sftp.md5.copy")); copy.setName("sftp.md5.copy"); copy.setEnabled(false);
         copy.addActionListener(event -> Toolkit.getDefaultToolkit().getSystemClipboard()
@@ -60,7 +58,10 @@ final class SftpChecksumDialog extends JDialog {
         stop = new JButton(i18n.get("sftp.cancel")); stop.setName("sftp.md5.cancel");
         stop.addActionListener(event -> { if (running) cancel(); else dispose(); });
         buttons.add(copy); buttons.add(stop); body.add(buttons, BorderLayout.SOUTH);
-        setContentPane(body); setMinimumSize(new Dimension(560, 250)); setSize(680, 330); setLocationRelativeTo(parent);
+        add(body);
+        SwingDialogChrome.configureForm(this);
+        IdeaFormStyle.applyTree(body);
+        setMinimumSize(new Dimension(560, 250)); setSize(680, 330); setLocationRelativeTo(parent);
         addWindowListener(new WindowAdapter() { @Override public void windowClosed(WindowEvent event) { cancelled.set(true); } });
         setVisible(true);
         CompletableFuture<Void> sequence = CompletableFuture.completedFuture(null);

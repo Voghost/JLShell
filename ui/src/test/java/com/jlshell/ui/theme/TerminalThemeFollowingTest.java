@@ -32,20 +32,38 @@ class TerminalThemeFollowingTest {
         try (var executor = Executors.newSingleThreadExecutor()) {
             var service = UiThread.supplyAsync(() -> {
                 var first = new ThemeService(settings, registry, executor);
-                assertEquals(1, first.activeColorScheme().opacity());
-                first.setActiveColorScheme(TerminalColorScheme.dark().withOpacity(.65));
+                assertEquals(.73, first.activeColorScheme().opacity());
+                var chrome = new ArrayList<Integer>();
+                var subscription = first.onGlassStyleChanged(style -> chrome.add(style.chromeTransparency()));
+                assertEquals(GlassStyle.DEFAULT, first.glassStyle());
+                first.setGlassStyle(new GlassStyle(85, 56, GlassStyle.STRONG));
+                first.setActiveColorScheme(TerminalColorScheme.dark().withOpacity(.05));
                 first.setTheme(AppTheme.LIGHT);
-                assertEquals(.65, first.activeColorScheme().opacity());
+                assertEquals(.05, first.activeColorScheme().opacity());
+                assertEquals(new GlassStyle(85, 56, GlassStyle.STRONG), first.glassStyle());
                 first.setTheme(AppTheme.DARK);
+                first.setGlassStyle(new GlassStyle(0, 0, GlassStyle.STRONG));
+                subscription.close();
+                assertEquals(List.of(24, 85, 0), chrome);
                 var restored = new ThemeService(settings, registry, executor);
-                assertEquals(.65, restored.activeColorScheme().opacity());
+                assertEquals(.05, restored.activeColorScheme().opacity());
+                assertEquals(new GlassStyle(0, 0, GlassStyle.STRONG), restored.glassStyle());
                 return restored;
             }).get(10, TimeUnit.SECONDS);
             executor.submit(() -> {}).get(10, TimeUnit.SECONDS);
             UiThread.supplyAsync(() -> {
-                assertEquals(.65, service.activeColorScheme().opacity());
+                assertEquals(.05, service.activeColorScheme().opacity());
+                assertEquals(new GlassStyle(0, 0, GlassStyle.STRONG), service.glassStyle());
                 values.put("terminal.background.opacity", "NaN");
-                assertEquals(1, new ThemeService(settings, registry, executor).activeColorScheme().opacity());
+                values.put("ui.chrome.transparency", "invalid");
+                values.put("ui.menu.transparency", "-1");
+                values.put("ui.glass.strength", "3");
+                var fallback = new ThemeService(settings, registry, executor);
+                assertEquals(.73, fallback.activeColorScheme().opacity());
+                assertEquals(GlassStyle.DEFAULT, fallback.glassStyle());
+                values.put("terminal.background.opacity", "1");
+                var disabled = new ThemeService(settings, registry, executor);
+                assertEquals(1, disabled.activeColorScheme().opacity());
                 return null;
             }).get(10, TimeUnit.SECONDS);
         }

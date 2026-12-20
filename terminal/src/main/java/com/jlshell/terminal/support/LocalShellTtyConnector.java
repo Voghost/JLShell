@@ -5,6 +5,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -39,8 +40,10 @@ public class LocalShellTtyConnector implements TtyConnector {
     private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
 
     private final Charset writeCharset;
+    private final boolean privateTerminal;
 
     String encodingName() { return writeCharset.name(); }
+    boolean privateTerminal() { return privateTerminal; }
 
     public LocalShellTtyConnector(String name, String[] command, int columns, int rows,
                                    ExecutorService executorService) throws IOException {
@@ -49,14 +52,33 @@ public class LocalShellTtyConnector implements TtyConnector {
 
     public LocalShellTtyConnector(String name, String[] command, int columns, int rows,
                                    ExecutorService executorService, Charset charset) throws IOException {
+        this(name, command, columns, rows, executorService, charset, null);
+    }
+
+    /** A native CLI has a dedicated working directory, PTY and lifetime. No shell or stdin injection. */
+    public LocalShellTtyConnector(String name, String[] command, int columns, int rows,
+                                 ExecutorService executorService, Charset charset, Path workingDirectory) throws IOException {
         this.name = name;
         this.executorService = executorService;
+        this.privateTerminal = workingDirectory != null;
         this.writeCharset = charset != null ? charset : StandardCharsets.UTF_8;
 
         Map<String, String> env = new HashMap<>(System.getenv());
         env.put("TERM", "xterm-256color");
 
-        this.process = new PtyProcessBuilder()
+        var builder = new PtyProcessBuilder();
+        if (privateTerminal) {
+            builder.setDirectory(workingDirectory.toString());
+            env.put("PWD", workingDirectory.toString());
+            env.remove("CLAUDECODE");
+            if (java.io.File.separatorChar == '/') {
+                String path = env.getOrDefault("PATH", "/usr/bin:/bin");
+                env.put("PATH", path + ":/opt/homebrew/bin:/usr/local/bin:" + System.getProperty("user.home") + "/.local/bin");
+            } else {
+                builder.setUseWinConPty(true);
+            }
+        }
+        this.process = builder
                 .setCommand(command)
                 .setEnvironment(env)
                 .setInitialColumns(columns)
@@ -69,7 +91,7 @@ public class LocalShellTtyConnector implements TtyConnector {
         this.outputStream = process.getOutputStream();
 
         // Watch for process exit
-        executorService.submit(() -> {
+        Runnable watch = () -> {
             try {
                 process.waitFor();
             } catch (InterruptedException e) {
@@ -77,7 +99,9 @@ public class LocalShellTtyConnector implements TtyConnector {
             } finally {
                 markDisconnected();
             }
-        });
+        };
+        if (privateTerminal) Thread.startVirtualThread(watch);
+        else executorService.submit(watch);
     }
 
     @Override
@@ -149,10 +173,30 @@ public class LocalShellTtyConnector implements TtyConnector {
     public void close() {
         if (!closeStarted.compareAndSet(false, true)) return;
         connected.set(false);
+        if (privateTerminal) {
+            Thread.startVirtualThread(this::stopCli);
+            return;
+        }
         CompletableFuture.runAsync(() -> {
             process.destroy();
             closeFuture.complete(null);
         }, executorService);
+    }
+
+    private void stopCli() {
+        try {
+            if (process.isAlive()) {
+                process.destroy();
+                if (!process.waitFor(600, java.util.concurrent.TimeUnit.MILLISECONDS)) process.destroyForcibly();
+            }
+        } catch (InterruptedException ex) {
+            if (process.isAlive()) process.destroyForcibly();
+            Thread.currentThread().interrupt();
+        } finally {
+            try { outputStream.close(); } catch (IOException ignored) { }
+            try { reader.close(); } catch (IOException ignored) { }
+            closeFuture.complete(null);
+        }
     }
 
     @Override
@@ -166,6 +210,10 @@ public class LocalShellTtyConnector implements TtyConnector {
 
     private void markDisconnected() {
         connected.set(false);
+        if (privateTerminal) {
+            close();
+            return;
+        }
         if (!closeStarted.get()) {
             closeFuture.complete(null);
         }

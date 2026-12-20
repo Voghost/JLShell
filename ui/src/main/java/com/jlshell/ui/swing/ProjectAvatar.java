@@ -12,8 +12,9 @@ public record ProjectAvatar(String name, String id, int size) implements Icon {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int[] colors = {0x5966e8, 0x438ec5, 0x519d7e, 0xab78c7, 0xc59525, 0xc77556};
-            g.setColor(new Color(colors[Math.floorMod(java.util.Objects.toString(id == null ? name : id, "JL").hashCode(), colors.length)]));
-            g.fillRoundRect(x, y, size, size, 5, 5);
+            var color = new Color(colors[Math.floorMod(java.util.Objects.toString(id == null ? name : id, "JL").hashCode(), colors.length)]);
+            g.setPaint(new GradientPaint(x, y, color, x + size, y + size, color.darker()));
+            g.fillRoundRect(x, y, size, size, size / 2, size / 2);
             String initials = name == null || name.isBlank() ? "JL" : name.codePoints().limit(name.charAt(0) > 127 ? 1 : 2)
                     .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString().toUpperCase(java.util.Locale.ROOT);
             g.setFont(new Font("SansSerif", Font.BOLD, size / 2));

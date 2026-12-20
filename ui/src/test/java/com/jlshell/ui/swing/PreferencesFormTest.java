@@ -4,6 +4,9 @@ import com.jlshell.ui.theme.AppTheme;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.*;
+import java.awt.Color;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -11,6 +14,32 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PreferencesFormTest {
+    @Test void inputsShareCornersAndFocusWithTheThemeBeforeAndAfterSwitching() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#8b5cf6", null, 13);
+            var controls = List.<JComponent>of(new JTextField(), new JPasswordField(), new JFormattedTextField(),
+                    new JComboBox<>(new String[]{"SSH"}), new JSpinner());
+            JPanel form = new JPanel();
+            controls.forEach(form::add);
+            IdeaFormStyle.applyTree(form);
+            for (var theme : List.of(AppTheme.DARK, AppTheme.LIGHT)) {
+                Color accent = theme == AppTheme.LIGHT ? Color.decode("#3574f0") : Color.decode("#8b5cf6");
+                SwingTheme.install(theme, theme == AppTheme.LIGHT ? "#3574f0" : "#8b5cf6", null, 13);
+                SwingTheme.update(form);
+                assertEquals(12, UIManager.getInt("TextComponent.arc"));
+                assertEquals(12, UIManager.getInt("ScrollPane.TextComponent.arc"));
+                assertEquals(accent, UIManager.getColor("Component.focusedBorderColor"));
+                for (var control : controls) {
+                    Map<?, ?> style = (Map<?, ?>) control.getClientProperty("FlatLaf.style");
+                    assertEquals(12, style.get("arc"));
+                    assertEquals(1, style.get("focusWidth"));
+                    assertEquals(accent, style.get("focusedBorderColor"));
+                    assertEquals(accent, style.get("focusColor"));
+                }
+            }
+        });
+    }
+
     @Test void optInBindsOnceAndDoesNotTakeOverLegacyViews() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             SwingTheme.install(AppTheme.DARK, "#8b5cf6", null, 13);

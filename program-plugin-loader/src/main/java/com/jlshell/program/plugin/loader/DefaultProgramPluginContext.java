@@ -145,7 +145,9 @@ public class DefaultProgramPluginContext implements ProgramPluginContext, Plugin
         return callbacks == null ? fallback : callbacks.resolveI18n(key, fallback);
     }
 
-    @Override public void showNotification(String message, NotificationLevel level) {}
+    @Override public void showNotification(String message, NotificationLevel level) {
+        com.jlshell.plugin.loader.PluginNotifications.publish(pluginId, message, level);
+    }
 
     @Override public void debug(String message) { hostLog.debug("[{}] {}", pluginId, message); }
 

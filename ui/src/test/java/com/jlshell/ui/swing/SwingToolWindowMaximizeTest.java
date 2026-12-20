@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.support.SwingExecutors;
+import com.jlshell.core.support.RecentApplicationLogs;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.theme.AppTheme;
@@ -25,6 +26,89 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
 class SwingToolWindowMaximizeTest {
     @BeforeAll static void toolkit() throws Exception {
+    }
+
+    @org.junit.jupiter.api.Test
+    void terminalFocusPreservesWorkspacesAndRestoresOnClose() throws Exception {
+        Fixture ssh = fixture(false);
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            Runnable noop = () -> {};
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
+                    connection -> {}, items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {},
+                    (item, reply) -> reply.accept(List.of()), (tab, reply) -> reply.accept(List.of()));
+            try (var workbench = new SwingWorkbench(actions, Map.of())) {
+                workbench.show();
+                var frame = workbench.frame();
+                var button = named(frame, "workspace.terminalFocus", JButton.class);
+                var rail = named(frame, "workspace.leftStripe", JPanel.class);
+                var connections = named(frame, "workspace.connectionTree", JScrollPane.class);
+                assertFalse(button.isShowing());
+                workbench.setTerminalFocusMode(true);
+                assertFalse(workbench.isTerminalFocusMode());
+
+                var local = new JTextArea("local");
+                workbench.addTab("ssh", "SSH", ssh.view, noop);
+                workbench.addTab("local", "Local", local, noop);
+                workbench.splitTab("local", JSplitPane.HORIZONTAL_SPLIT);
+                workbench.selectTab("ssh");
+                ssh.view.selectPage(1, true);
+                frame.validate();
+                var sshHost = ssh.view.getParent();
+                var localHost = local.getParent();
+                var tabs = SwingUtilities.getAncestorOfClass(JTabbedPane.class, sshHost);
+                assertTrue(ssh.files.isShowing());
+                assertTrue(local.isShowing());
+                assertTrue(button.isShowing());
+
+                workbench.setTerminalFocusShortcut("Test shortcut");
+                button.doClick();
+                frame.validate();
+                assertTrue(workbench.isTerminalFocusMode());
+                assertTrue(button.getToolTipText().contains("Test shortcut"));
+                assertTrue(button.isShowing());
+                assertFalse(tabs.isShowing());
+                assertFalse(rail.isShowing());
+                assertFalse(ssh.files.isShowing());
+                assertFalse(local.isShowing());
+                assertTrue(ssh.view.isShowing());
+                assertEquals(frame.getContentPane().getWidth(), ssh.view.getWidth());
+                assertEquals(frame.getContentPane().getHeight() - 34, ssh.view.getHeight());
+
+                button.doClick();
+                frame.validate();
+                assertFalse(workbench.isTerminalFocusMode());
+                assertSame(sshHost, ssh.view.getParent());
+                assertTrue(tabs.isShowing());
+                assertTrue(rail.isShowing());
+                assertTrue(ssh.files.isShowing());
+
+                workbench.setSidebarVisible(false);
+                workbench.setTerminalFocusMode(true);
+                workbench.selectTab("local");
+                frame.validate();
+                assertTrue(workbench.isTerminalFocusMode());
+                assertTrue(local.isShowing());
+                assertEquals(frame.getContentPane().getWidth(), local.getWidth());
+                assertSame(sshHost, ssh.view.getParent());
+                workbench.addProgramWorkspace("agent", "Agent", new JPanel(), new JPanel());
+                frame.validate();
+                assertFalse(button.isShowing());
+                assertFalse(workbench.isTerminalFocusMode());
+                assertSame(localHost, local.getParent());
+                workbench.selectTab("local");
+                workbench.setTerminalFocusMode(true);
+                workbench.removeTab("local");
+                frame.validate();
+                assertFalse(workbench.isTerminalFocusMode());
+                assertTrue(ssh.view.isShowing());
+                // A hidden connection section can be detached from the sidebar entirely.
+                assertFalse(connections.isShowing());
+                workbench.removeTab("ssh");
+                assertFalse(button.isShowing());
+            }
+        }).get(15, TimeUnit.SECONDS);
     }
 
     @org.junit.jupiter.api.Test
@@ -730,6 +814,46 @@ class SwingToolWindowMaximizeTest {
                 }catch(java.io.IOException ex){throw new java.io.UncheckedIOException(ex);}
             }).get(15,TimeUnit.SECONDS);
         } finally { SwingExecutors.runOnEdtAsync(workbench::close).get(10,TimeUnit.SECONDS); }
+    }
+
+    @org.junit.jupiter.api.Test
+    void noticesRestoreTheCorrectSessionAndRevealItsPluginFilesOrTerminal() throws Exception {
+        Fixture first = fixture(false);
+        Fixture second = fixture(true);
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            Runnable noop = () -> {};
+            var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
+                    connection -> fail("never connect"), items -> {}, project -> {}, folders -> {}, tab -> {},
+                    (tab, position) -> {}, (items, folder) -> {}, (item, reply) -> {}, (tab, reply) -> {});
+            try (var workbench = new SwingWorkbench(actions, Map.of())) {
+                workbench.addTab("one", "same", first.view, noop);
+                workbench.addTab("two", "same", second.view, noop);
+                workbench.selectTab("one");
+                workbench.show();
+                first.view.selectPage(3, true);
+                var turn = java.util.UUID.randomUUID();
+                first.editor.putClientProperty("jlshell.focusNotification", (java.util.function.Predicate<java.util.UUID>) turn::equals);
+                workbench.selectTab("two");
+                second.view.selectPage(4, true);
+                workbench.frame().validate();
+                assertTrue(second.editor.isShowing());
+                assertFalse(workbench.focusNotification(new RecentApplicationLogs.Plugin("two", "test.editor", turn), id -> id));
+                assertTrue(workbench.focusNotification(new RecentApplicationLogs.Plugin("one", "test.editor", turn), id -> id));
+                workbench.frame().validate();
+                assertTrue(first.editor.isShowing());
+                assertFalse(second.editor.isShowing());
+                named(workbench.frame(), "workspace.maximizeTool", JButton.class).doClick();
+                assertFalse(first.view.isShowing());
+                assertTrue(workbench.focusNotification(new RecentApplicationLogs.Connection("p", "one"), id -> id));
+                workbench.frame().validate();
+                assertTrue(first.view.isShowing());
+                second.view.toolComponent("files");
+                assertTrue(workbench.focusNotification(new RecentApplicationLogs.Transfer("two"), id -> id));
+                workbench.frame().validate();
+                assertTrue(second.files.isShowing());
+            }
+        }).get(15, TimeUnit.SECONDS);
     }
 
     private static void captureDrag(JFrame frame,String name) {

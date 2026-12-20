@@ -2,6 +2,7 @@
 // Border path adapted from RectanglePainter2D.java / PaintUtil.java.
 package com.jlshell.ui.swing.idea;
 
+import com.jlshell.ui.swing.MenuGlass;
 import com.jlshell.ui.swing.SwingTheme;
 import javax.swing.*;
 import java.awt.*;
@@ -17,6 +18,7 @@ final class IdeaPopupSurface extends JPanel {
     private static final int RADIUS = 8;
     private final boolean translucent;
     private final String backgroundKey, borderKey;
+    private TexturePaint backdrop;
 
     IdeaPopupSurface(JComponent content, boolean translucent) {
         this(content, translucent, false);
@@ -32,8 +34,66 @@ final class IdeaPopupSurface extends JPanel {
         setBackground(SwingTheme.color(backgroundKey));
         int margin = translucent ? SHADOW : 0;
         setBorder(BorderFactory.createEmptyBorder(margin + 1, margin + 1, margin + 1, margin + 1));
-        add(content);
+        if (tooltip) {
+            add(content);
+        } else {
+            var body = new MenuBody();
+            body.add(content);
+            add(body);
+        }
     }
+
+    // Keep row and caret repaints inside Swing. If a non-opaque list repaints all the
+    // way up to Window.paint(), AWT clears that strip of the translucent window first.
+    // On Metal the clear can reach the screen separately from the new list contents.
+    private final class MenuBody extends JPanel {
+        MenuBody() {
+            super(new BorderLayout());
+            setOpaque(true);
+            setBackground(IdeaPopupSurface.this.getBackground());
+        }
+
+        @Override protected boolean isPaintingOrigin() { return true; }
+
+        @Override public void paint(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                if (!opaqueWindowsSurface()) {
+                    int arc = (RADIUS - 1) * 2;
+                    g.clip(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), arc, arc));
+                }
+                super.paint(g);
+            } finally {
+                g.dispose();
+            }
+        }
+
+        @Override protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            if (backdrop == null) return;
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                var bounds = backdrop.getAnchorRect().getBounds();
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(backdrop.getImage(), bounds.x - getX(), bounds.y - getY(),
+                        bounds.width, bounds.height, null);
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
+    void prepareMenu(Component invoker, Rectangle screenBounds) {
+        backdrop = MenuGlass.backdrop(invoker, screenBounds, translucent ? SHADOW : 0, getBackground());
+        MenuGlass.inheritStyle(getRootPane(), backdrop == null ? null : invoker);
+    }
+
+    @Override public void removeNotify() {
+        MenuGlass.inheritStyle(getRootPane(), null);
+        backdrop = null;
+        super.removeNotify();
+    }
+
     @Override protected void paintComponent(Graphics graphics) {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
@@ -47,8 +107,9 @@ final class IdeaPopupSurface extends JPanel {
             int width = getWidth() - inset * 2, height = getHeight() - inset * 2;
             if (translucent) {
                 // 软件阴影只画在圆角轮廓之外，避免背景角落出现方形色块。
+                int baseAlpha = getBackground().getGreen() < 128 ? 3 : 1;
                 for (int spread = SHADOW; spread > 0; spread--) {
-                    g.setColor(new Color(0, 0, 0, 3 + (SHADOW - spread) / 2));
+                    g.setColor(new Color(0, 0, 0, baseAlpha + (SHADOW - spread) / 2));
                     g.fill(new RoundRectangle2D.Double(inset - spread, inset - spread + 2,
                             width + spread * 2, height + spread * 2, (RADIUS + spread) * 2, (RADIUS + spread) * 2));
                 }

@@ -71,6 +71,26 @@ final class IslandTabbedPane extends JTabbedPane {
     public void updateUI() {
         if (overflowPopup != null) overflowPopup.setVisible(false);
         setUI(new FlatTabbedPaneUI() {
+            @Override protected void installTrailingComponent() {
+                super.installTrailingComponent();
+                // FlatLaf wraps the overflow actions in an opaque panel spanning the
+                // unused tab strip. Let the workspace paint that area instead.
+                if (tabPane.getClientProperty("JTabbedPane.trailingComponent") instanceof Component actions
+                        && actions.getParent() instanceof javax.swing.JComponent wrapper
+                        && wrapper.getParent() == tabPane) wrapper.setOpaque(false);
+            }
+
+            @Override public void paint(Graphics g, javax.swing.JComponent c) {
+                // FlatLaf fills the entire strip even on a non-opaque tab pane. In scroll
+                // mode the viewport paints the individual tabs separately, after this pass.
+                boolean original = tabsOpaque;
+                if (getTabLayoutPolicy() == SCROLL_TAB_LAYOUT && WorkbenchGlass.transparency(c) > 0) {
+                    tabsOpaque = false;
+                }
+                try { super.paint(g, c); }
+                finally { tabsOpaque = original; }
+            }
+
             @Override protected JButton createMoreTabsButton() {
                 return new FlatMoreTabsButton() {
                     { setName("tabs.overflowButton"); }

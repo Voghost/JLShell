@@ -59,8 +59,13 @@ final class TerminalGlyphGraphics extends HighlightGraphics {
         var metrics=graphics.getFontMetrics();ascent=metrics.getMaxAscent();descent=metrics.getMaxDescent();
     }
 
+    boolean clipsGlyph(int y) {
+        return clipEmpty || clipBounds.height > 0
+                && (y + descent + 2 < clipBounds.y || y - ascent - 2 > clipBounds.y + clipBounds.height);
+    }
+
     @Override public void drawChars(char[] data, int offset, int count, int x, int y) {
-        if (clipEmpty || clipBounds.height>0 && (y+descent+2<clipBounds.y || y-ascent-2>clipBounds.y+clipBounds.height)) return;
+        if (clipsGlyph(y)) return;
         if (count != 1 || data[offset] < 32 || data[offset] >= 127 || delegate.getFont().isItalic() || !safeToBatch(data[offset])) {
             flush(); delegate.drawChars(data,offset,count,x,y); return;
         }
@@ -142,7 +147,7 @@ final class TerminalGlyphGraphics extends HighlightGraphics {
     @Override public void draw(Shape shape) { flush();delegate.draw(shape); }
     @Override public void drawString(String text,int x,int y) { flush();delegate.drawString(text,x,y); }
     @Override public void drawString(String text,float x,float y) { flush();delegate.drawString(text,x,y); }
-    @Override public Graphics create() {
+    @Override public TerminalGlyphGraphics create() {
         flush();
         return new TerminalGlyphGraphics((Graphics2D) delegate.create(), cache, background, tint);
     }

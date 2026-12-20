@@ -36,6 +36,9 @@ public class LocalShellLauncher {
     private final Function<String, String> i18n;
     private final Runnable awtFontReadyHook;
     private final ShortcutRegistry shortcutRegistry;
+    private final java.util.Set<CompletableFuture<LocalShellTtyConnector>> nativeTerminals =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private boolean stopping;
     private com.jlshell.terminal.service.TerminalHighlightService highlights;
     public void setHighlights(com.jlshell.terminal.service.TerminalHighlightService highlights) { this.highlights = highlights; }
 
@@ -76,7 +79,37 @@ public class LocalShellLauncher {
         String[] command = detectShell();
         Charset charset = isWindows() ? StandardCharsets.UTF_8 : null;
         log.info("Launching local shell for '{}': {} with charset={}", displayName, java.util.Arrays.toString(command), charset);
-        return createOnEdt(displayName, resolved, command, charset);
+        return createOnEdt(displayName, resolved, () -> new LocalShellTtyConnector(displayName, command,
+                resolved.shellRequest().terminalSize().columns(), resolved.shellRequest().terminalSize().rows(),
+                executorService, charset));
+    }
+
+    /** Host-confirmed native CLI. Resolve the PTY off the EDT and track pending launches during shutdown. */
+    public synchronized CompletableFuture<TerminalViewHandle> launchNativeCli(NativeCli cli, TerminalViewRequest request) {
+        if (stopping) return CompletableFuture.failedFuture(new IllegalStateException("Shutdown"));
+        var resolved = resolveRequest(request);
+        var size = resolved.shellRequest().terminalSize();
+        var opening = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new LocalShellTtyConnector(cli.title(), cli.command().toArray(String[]::new),
+                        size.columns(), size.rows(), executorService, StandardCharsets.UTF_8, cli.directory());
+            } catch (java.io.IOException ex) {
+                throw new CompletionException(ex);
+            }
+        }, executorService);
+        nativeTerminals.add(opening);
+        opening.thenCompose(LocalShellTtyConnector::closeFuture)
+                .whenComplete((unused, error) -> nativeTerminals.remove(opening));
+        return opening.thenCompose(connector -> createOnEdt(cli.title(), resolved, () -> connector)
+                .whenComplete((handle, error) -> { if (error != null) connector.close(); }));
+    }
+
+    public synchronized CompletableFuture<Void> closeNativeClis() {
+        stopping = true;
+        return CompletableFuture.allOf(nativeTerminals.stream().map(opening -> opening.thenCompose(connector -> {
+            connector.close();
+            return connector.closeFuture();
+        })).toArray(CompletableFuture<?>[]::new));
     }
 
     private String[] detectShell() {
@@ -100,7 +133,7 @@ public class LocalShellLauncher {
     }
 
     private CompletableFuture<TerminalViewHandle> createOnEdt(
-            String displayName, TerminalViewRequest request, String[] command, Charset charset) {
+            String displayName, TerminalViewRequest request, java.util.concurrent.Callable<LocalShellTtyConnector> connector) {
         return SwingExecutors.supplyOnEdtAsync(() -> {
             try {
                 awtFontReadyHook.run();
@@ -111,8 +144,7 @@ public class LocalShellLauncher {
                                 request.fontProfile(), request.colorScheme(), request.runtimeSettings(), shortcutRegistry,
                                 () -> fontProfileService.activeProfile().size());
                 settingsProvider.setHighlights(highlights);
-                LocalShellTtyConnector ttyConnector =
-                        new LocalShellTtyConnector(displayName, command, cols, rows, executorService, charset);
+                LocalShellTtyConnector ttyConnector = connector.call();
                 JlshellJediTermWidget widget = JlshellJediTermWidget.create(
                         cols, rows, settingsProvider, i18n);
                 widget.setTtyConnector(ttyConnector);

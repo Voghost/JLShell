@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 
 import com.jlshell.core.service.AppSettingsService;
+import com.jlshell.terminal.model.GlassTransparency;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.service.ColorSchemeRegistry;
 import com.jlshell.core.support.MutableValue;
@@ -27,11 +28,15 @@ public class ThemeService {
     private final MutableValue<AppTheme> currentTheme = new MutableValue<>(AppTheme.DARK);
     private final MutableValue<AccentColor> accentColor = new MutableValue<>(AccentColor.SKY);
     private final MutableValue<TerminalColorScheme> activeColorScheme;
+    private final MutableValue<GlassStyle> glassStyle;
     private final AppSettingsService appSettings;
     private final com.jlshell.terminal.service.TerminalHighlightService terminalHighlights;
     public com.jlshell.terminal.service.TerminalHighlightService terminalHighlights() { return terminalHighlights; }
 
     private final ColorSchemeRegistry registry;
+    public static final int MIN_TERMINAL_OPACITY_PERCENT = 100 - GlassTransparency.MAX_TERMINAL;
+    public static final int DEFAULT_TERMINAL_TRANSPARENCY = 27;
+    public static final double DEFAULT_TERMINAL_OPACITY = (100 - DEFAULT_TERMINAL_TRANSPARENCY) / 100d;
     private static final String BACKGROUND_OPACITY = "terminal.background.opacity";
     private long schemeRevision;
 
@@ -43,9 +48,10 @@ public class ThemeService {
         String savedTheme = appSettings.get("ui.theme", "DARK");
         currentTheme.set("LIGHT".equals(savedTheme) ? AppTheme.LIGHT : AppTheme.DARK);
         accentColor.set(AccentColor.fromId(appSettings.get("ui.accentColor", AccentColor.SKY.id())));
+        this.glassStyle = new MutableValue<>(GlassStyle.load(appSettings));
 
         // 占位：立即可用，避免启动时阻塞解析 305 主题 JSON
-        double opacity = savedOpacity(appSettings.get(BACKGROUND_OPACITY, "1"));
+        double opacity = savedOpacity(appSettings.get(BACKGROUND_OPACITY, ""));
         var fallback = currentTheme() == AppTheme.LIGHT ? TerminalColorScheme.light() : TerminalColorScheme.dark();
         this.activeColorScheme = new MutableValue<>(fallback.withOpacity(opacity));
 
@@ -123,14 +129,31 @@ public class ThemeService {
         return activeColorScheme.get();
     }
 
+    /** 关闭毛玻璃时仅暂停显示，保留上次设置。 */
+    public GlassStyle glassStyle() {
+        return glassStyle.get();
+    }
+
+    public com.jlshell.plugin.api.lifecycle.Registration onGlassStyleChanged(java.util.function.Consumer<GlassStyle> listener) {
+        return glassStyle.subscribe(listener);
+    }
+
+    public void setGlassStyle(GlassStyle style) {
+        style.saveChanges(appSettings, glassStyle());
+        glassStyle.set(style);
+    }
+
     private static double savedOpacity(String raw) {
         try {
             double value = Double.parseDouble(raw);
-            return value >= .5 && value <= 1 ? value : 1;
-        } catch (NumberFormatException invalid) { return 1; }
+            return value >= MIN_TERMINAL_OPACITY_PERCENT / 100d && value <= 1 ? value : DEFAULT_TERMINAL_OPACITY;
+        } catch (NumberFormatException invalid) { return DEFAULT_TERMINAL_OPACITY; }
     }
 
     public void setActiveColorScheme(TerminalColorScheme scheme) {
+        if (scheme.opacity() < MIN_TERMINAL_OPACITY_PERCENT / 100d) {
+            scheme = scheme.withOpacity(MIN_TERMINAL_OPACITY_PERCENT / 100d);
+        }
         schemeRevision++;
         activeColorScheme.set(scheme);
         appSettings.set(BACKGROUND_OPACITY, Double.toString(scheme.opacity()));

@@ -2,8 +2,12 @@ package com.jlshell.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.SystemInfo;
+import com.jlshell.terminal.support.RefreshableTerminalPanel;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.beans.PropertyChangeListener;
 import java.util.function.Consumer;
 
 /** 参考 IDEA DialogHeader：主题化标题区域，保留系统窗口操作与拖动。 */
@@ -11,11 +15,59 @@ final class SwingDialogChrome {
     private static final String PREVIEW_STYLE = "jlshell.filePreview.dialogStyle";
     private SwingDialogChrome() {}
 
+    static JPanel glassContent() {
+        return new JPanel(new BorderLayout()) {
+            @Override protected void paintComponent(Graphics g) {
+                WorkbenchGlass.paintFrame(this, g, false);
+            }
+        };
+    }
+
     static void configurePreview(JDialog dialog) {
         // Preview providers can pass their own child dialogs through the same host chrome.
         dialog.getRootPane().putClientProperty(PREVIEW_STYLE, (Consumer<JDialog>) SwingDialogChrome::configurePreview);
-        configure(dialog);
+        configureForm(dialog);
         IdeaFormStyle.applyTree(dialog.getContentPane());
+    }
+
+    /** Keep the header on the frame material and adapt the whole form, including its footer. */
+    static Container configureForm(JDialog dialog) {
+        Container body = dialog.getContentPane();
+        if (dialog.getOwner() instanceof RootPaneContainer host && !dialog.isDisplayable()
+                && host.getRootPane().getClientProperty(WorkbenchGlass.STYLE) != null
+                && body instanceof JComponent page) {
+            followOwner(dialog, host.getRootPane(), page);
+        }
+        configure(dialog);
+        return body;
+    }
+
+    private static void followOwner(JDialog dialog, JRootPane owner, JComponent page) {
+        var backdrop = new TerminalBackdrop(dialog);
+        backdrop.prepare(Boolean.TRUE.equals(owner.getClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE)));
+        WorkbenchGlass.setStyle(dialog.getRootPane(), WorkbenchGlass.style(owner));
+        dialog.setContentPane(glassContent());
+        dialog.add(page, BorderLayout.CENTER);
+        PluginGlass.attach(page);
+        Runnable refresh = () -> {
+            WorkbenchGlass.setStyle(dialog.getRootPane(), WorkbenchGlass.style(owner));
+            backdrop.update(WorkbenchGlass.active(owner), !com.formdev.flatlaf.FlatLaf.isLafDark());
+        };
+        PropertyChangeListener changed = event -> refresh.run();
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override public void windowOpened(WindowEvent e) {
+                owner.addPropertyChangeListener(WorkbenchGlass.STYLE, changed);
+                owner.addPropertyChangeListener(RefreshableTerminalPanel.BACKDROP_ACTIVE, changed);
+                owner.addPropertyChangeListener("UI", changed);
+                refresh.run();
+            }
+            @Override public void windowClosed(WindowEvent e) {
+                owner.removePropertyChangeListener(WorkbenchGlass.STYLE, changed);
+                owner.removePropertyChangeListener(RefreshableTerminalPanel.BACKDROP_ACTIVE, changed);
+                owner.removePropertyChangeListener("UI", changed);
+                PluginGlass.detach(page);
+            }
+        });
     }
 
     static void refreshPreviews() {
@@ -42,8 +94,12 @@ final class SwingDialogChrome {
         }
         JPanel header = new JPanel(new BorderLayout(8, 0)) {
             protected void paintComponent(Graphics g) {
-                setBackground(SwingTheme.color("frame"));
-                super.paintComponent(g);
+                if (pane.getClientProperty(WorkbenchGlass.STYLE) != null) {
+                    WorkbenchGlass.paintFrame(this, g, true);
+                } else {
+                    g.setColor(SwingTheme.color("frame"));
+                    g.fillRect(0, 0, getWidth(), getHeight());
+                }
             }
         };
         header.setName("dialog.header");

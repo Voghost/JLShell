@@ -6,6 +6,7 @@ import com.jlshell.core.shortcut.ShortcutConverter;
 import com.jlshell.core.shortcut.ShortcutDefinition;
 import com.jlshell.core.shortcut.ShortcutRegistry;
 import com.jlshell.core.model.FontProfile;
+import com.jlshell.core.support.MutableValue;
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.core.service.FontProfileService;
 import com.jlshell.plugin.api.rpc.Capability;
@@ -24,6 +25,8 @@ import com.jlshell.program.api.ProgramApiDefinition;
 import com.jlshell.program.plugin.loader.ProgramPluginManager;
 import com.jlshell.program.plugin.loader.ProgramPluginDescriptor;
 import com.jlshell.ui.swing.SwingPreferencesDialog;
+import com.jlshell.ui.swing.SwingMessages;
+import com.jlshell.ui.swing.TerminalGlassSettings;
 import java.util.concurrent.CompletableFuture;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
@@ -35,6 +38,7 @@ import com.jlshell.ui.service.update.UpdateService;
 import com.jlshell.ui.theme.AccentColor;
 import com.jlshell.ui.theme.AppTheme;
 import com.jlshell.ui.theme.ThemeService;
+import com.jlshell.ui.theme.GlassStyle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,6 +77,7 @@ public class PreferencesDialog {
     public static final int TAB_PLUGINS = 5;
     public static final int TAB_SHORTCUTS = 6;
     public static final int TAB_ABOUT = 7;
+    public static final int TAB_GLASS = 8;
 
     private static final List<String> PREFERRED_MONO = List.of(
             "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Fira Code",
@@ -206,7 +211,8 @@ public class PreferencesDialog {
         AccentColor[] pendingAccent = { themeService.accentColor() };
         String[] pendingConnTimeout = { appSettings.get("connection.timeout", "10") };
         String[] pendingKeepAlive = { appSettings.get("connection.keepAliveInterval", "60") };
-        TerminalColorScheme[] pendingScheme = { themeService.activeColorScheme() };
+        var pendingScheme = new MutableValue<>(themeService.activeColorScheme());
+        GlassStyle[] pendingGlass = { themeService.glassStyle() };
         String[] pendingApiEnabled = { appSettings.get("api.enabled", "false") };
         String[] pendingApiPort = { appSettings.get("api.port", "0") };
         String[] pendingUiFontFamily = { appSettings.get("ui.font.family", null) };
@@ -225,14 +231,14 @@ public class PreferencesDialog {
         };
 
         PreferencesSnapshot[] lastApplied = { snapshotOf(pending, pendingLang, pendingTheme, pendingAccent,
-                pendingConnTimeout, pendingKeepAlive, pendingScheme, pendingApiEnabled, pendingApiPort,
+                pendingConnTimeout, pendingKeepAlive, pendingScheme, pendingGlass, pendingApiEnabled, pendingApiPort,
                 pendingUiFontFamily, pendingUiFontSize, pendingScrollbackLines, pendingHighlights,
                 pendingUpdateAutoCheck, pendingUpdateChannel, pendingUpdateBaseUrl,
                 pendingAccountSyncEnabled, pendingAccountBaseUrl, shortcutRegistry) };
-        var canApply = new com.jlshell.core.support.MutableValue<>(false);
+        var canApply = new MutableValue<>(false);
         updateApplyState[0] = () -> canApply.set(hasPendingSettingsChanges(lastApplied[0],
                 snapshotOf(pending, pendingLang, pendingTheme, pendingAccent, pendingConnTimeout, pendingKeepAlive,
-                         pendingScheme, pendingApiEnabled, pendingApiPort,
+                        pendingScheme, pendingGlass, pendingApiEnabled, pendingApiPort,
                         pendingUiFontFamily, pendingUiFontSize, pendingScrollbackLines, pendingHighlights,
                         pendingUpdateAutoCheck, pendingUpdateChannel, pendingUpdateBaseUrl,
                         pendingAccountSyncEnabled, pendingAccountBaseUrl, shortcutRegistry)));
@@ -240,11 +246,11 @@ public class PreferencesDialog {
         Runnable apply = () -> {
             boolean needRestart = applyPendingSettings(fontProfileService, appSettings, themeService, pending,
                     pendingLang, pendingTheme, pendingAccent, pendingConnTimeout, pendingKeepAlive,
-                     pendingScheme, pendingApiEnabled, pendingApiPort, pendingUiFontFamily,
+                    pendingScheme, pendingGlass, pendingApiEnabled, pendingApiPort, pendingUiFontFamily,
                     pendingUiFontSize, pendingScrollbackLines, pendingHighlights, pendingUpdateAutoCheck, pendingUpdateChannel,
                     pendingUpdateBaseUrl, pendingAccountSyncEnabled, pendingAccountBaseUrl);
             lastApplied[0] = snapshotOf(pending, pendingLang, pendingTheme, pendingAccent,
-                    pendingConnTimeout, pendingKeepAlive, pendingScheme, pendingApiEnabled, pendingApiPort,
+                    pendingConnTimeout, pendingKeepAlive, pendingScheme, pendingGlass, pendingApiEnabled, pendingApiPort,
                     pendingUiFontFamily, pendingUiFontSize, pendingScrollbackLines, pendingHighlights,
                     pendingUpdateAutoCheck, pendingUpdateChannel, pendingUpdateBaseUrl,
                     pendingAccountSyncEnabled, pendingAccountBaseUrl, shortcutRegistry);
@@ -255,7 +261,7 @@ public class PreferencesDialog {
         Runnable applyAndClose = () -> {
             boolean needRestart = applyPendingSettings(fontProfileService, appSettings, themeService, pending,
                     pendingLang, pendingTheme, pendingAccent, pendingConnTimeout, pendingKeepAlive,
-                    pendingScheme, pendingApiEnabled, pendingApiPort, pendingUiFontFamily, pendingUiFontSize,
+                    pendingScheme, pendingGlass, pendingApiEnabled, pendingApiPort, pendingUiFontFamily, pendingUiFontSize,
                     pendingScrollbackLines, pendingHighlights, pendingUpdateAutoCheck, pendingUpdateChannel, pendingUpdateBaseUrl,
                     pendingAccountSyncEnabled, pendingAccountBaseUrl);
             if (needRestart) showRestartPrompt(owner, i18n, themeService);
@@ -263,7 +269,7 @@ public class PreferencesDialog {
 
         var pages = buildPages(fontProfileService, appSettings, i18n, themeService,
                 pending, pendingLang, pendingTheme, pendingAccent, pendingConnTimeout, pendingKeepAlive,
-                 pendingScheme,
+                pendingScheme, pendingGlass,
                 connectionProfileService, activeProjectId, apiServer, capabilityBus, programPluginManager, pluginManager,
                 selectedSessionId,
                 pendingApiEnabled, pendingApiPort,
@@ -326,8 +332,8 @@ public class PreferencesDialog {
     }
 
     private static void showRestartPrompt(Object owner, I18nService i18n, ThemeService themeService) {
-        com.jlshell.ui.swing.SwingFormDialog.showMessageAsync(i18n.get("preferences.title"), "jlshell.settings.restart", i18n,
-                () -> new javax.swing.JLabel(i18n.get("preferences.general.restartRequired")), 540, 200)
+        SwingMessages.notice(i18n.get("preferences.title"), "jlshell.settings.restart",
+                i18n.get("preferences.general.restartRequired"), SwingMessages.Type.INFO, i18n)
                 .thenRun(com.jlshell.ui.support.RestartHelper::scheduleRestart);
     }
 
@@ -335,7 +341,7 @@ public class PreferencesDialog {
                                               ThemeService themeService, FontProfile[] pending, String[] pendingLang,
                                               String[] pendingTheme, AccentColor[] pendingAccent, String[] pendingConnTimeout,
                                               String[] pendingKeepAlive,
-                                              TerminalColorScheme[] pendingScheme,
+                                              MutableValue<TerminalColorScheme> pendingScheme, GlassStyle[] pendingGlass,
                                               String[] pendingApiEnabled, String[] pendingApiPort,
                                               String[] pendingUiFontFamily, String[] pendingUiFontSize,
                                               String[] pendingScrollbackLines, String[] pendingHighlights,
@@ -357,13 +363,14 @@ public class PreferencesDialog {
         appSettings.set("connection.timeout", pendingConnTimeout[0]);
         appSettings.set("connection.keepAliveInterval", pendingKeepAlive[0]);
 
-        if (pendingScheme[0] != null && (prevTheme.equals(pendingTheme[0])
-                || pendingScheme[0].isLight() == "LIGHT".equals(pendingTheme[0]))) {
-            themeService.setActiveColorScheme(pendingScheme[0]);
-        } else if (pendingScheme[0] != null) {
-            themeService.setActiveColorScheme(themeService.activeColorScheme().withOpacity(pendingScheme[0].opacity()));
+        if (pendingScheme.get() != null && (prevTheme.equals(pendingTheme[0])
+                || pendingScheme.get().isLight() == "LIGHT".equals(pendingTheme[0]))) {
+            themeService.setActiveColorScheme(pendingScheme.get());
+        } else if (pendingScheme.get() != null) {
+            themeService.setActiveColorScheme(themeService.activeColorScheme().withOpacity(pendingScheme.get().opacity()));
         }
-        pendingScheme[0] = themeService.activeColorScheme();
+        pendingScheme.set(themeService.activeColorScheme());
+        themeService.setGlassStyle(pendingGlass[0]);
 
         // API settings
         String prevApiEnabled = appSettings.get("api.enabled", "false");
@@ -397,6 +404,7 @@ public class PreferencesDialog {
             String connectionTimeout,
             String keepAliveInterval,
             TerminalColorScheme colorScheme,
+            GlassStyle glassStyle,
             String apiEnabled,
             String apiPort,
             String uiFontFamily,
@@ -414,7 +422,7 @@ public class PreferencesDialog {
     private static PreferencesSnapshot snapshotOf(FontProfile[] pending, String[] pendingLang,
                                                   String[] pendingTheme, AccentColor[] pendingAccent,
                                                   String[] pendingConnTimeout, String[] pendingKeepAlive,
-                                                  TerminalColorScheme[] pendingScheme,
+                                                  MutableValue<TerminalColorScheme> pendingScheme, GlassStyle[] pendingGlass,
                                                   String[] pendingApiEnabled, String[] pendingApiPort,
                                                   String[] pendingUiFontFamily, String[] pendingUiFontSize,
                                                   String[] pendingScrollbackLines, String[] pendingHighlights,
@@ -429,7 +437,8 @@ public class PreferencesDialog {
                 pendingAccent[0],
                 pendingConnTimeout[0],
                 pendingKeepAlive[0],
-                pendingScheme[0],
+                pendingScheme.get(),
+                pendingGlass[0],
                 pendingApiEnabled[0],
                 pendingApiPort[0],
                 normalizeNullableBlank(pendingUiFontFamily[0]),
@@ -476,7 +485,7 @@ public class PreferencesDialog {
                                          FontProfile[] pending, String[] pendingLang,
                                          String[] pendingTheme, AccentColor[] pendingAccent, String[] pendingConnTimeout,
                                          String[] pendingKeepAlive,
-                                         TerminalColorScheme[] pendingScheme,
+                                         MutableValue<TerminalColorScheme> pendingScheme, GlassStyle[] pendingGlass,
                                          com.jlshell.ui.service.ConnectionProfileService connectionProfileService,
                                          String activeProjectId,
                                          com.jlshell.api.server.ApiServer apiServer,
@@ -518,6 +527,13 @@ public class PreferencesDialog {
                 i18n.searchText("shortcuts.", "shortcut."), () -> UiThread.supplyAsync(() -> buildShortcutsPane(shortcutRegistry, i18n, themeService, owner, preferenceChanged))));
         pages.add(new com.jlshell.ui.swing.SwingPreferencesDialog.Page(7, i18n.get("preferences.tab.about"), null,
                 i18n.searchText("about.", "preferences.about."), () -> UiThread.supplyAsync(() -> buildAboutPane(i18n))));
+        pages.add(new SwingPreferencesDialog.Page(TAB_GLASS, i18n.get("preferences.tab.glass"), i18n.get("settings.group.appearance"),
+                i18n.searchText("preferences.glass."), () -> CompletableFuture.completedFuture(() ->
+                new TerminalGlassSettings(pendingScheme, pendingGlass[0], i18n, (opacity, style) -> {
+                    pendingGlass[0] = style;
+                    pendingScheme.set(pendingScheme.get().withOpacity(opacity));
+                    preferenceChanged.run();
+                }))));
         return pages;
     }
 
@@ -541,8 +557,7 @@ public class PreferencesDialog {
                         case CHANGE_PASSWORD -> AccountDialog.showChangePassword(owner, i18n, themeService, accountService);
                     };
                     finished.thenRun(() -> javax.swing.SwingUtilities.invokeLater(refresh));
-                }, message -> com.jlshell.ui.swing.SwingFormDialog.showMessageAsync(i18n.get("account.title"), "jlshell.account.message", i18n,
-                        () -> new javax.swing.JLabel(message), 520, 220));
+                }, (message, type) -> SwingMessages.notice(i18n.get("account.title"), "jlshell.account.message", message, type, i18n));
     }
 
     // ── General Tab ────────────────────────────────────────────────────────
@@ -573,7 +588,7 @@ public class PreferencesDialog {
     private static java.util.function.Supplier<javax.swing.JComponent> buildTerminalPane(AppSettingsService appSettings,
                                            FontProfile current, I18nService i18n,
                                            ThemeService themeService,
-                                           FontProfile[] pending, TerminalColorScheme[] pendingScheme,
+                                           FontProfile[] pending, MutableValue<TerminalColorScheme> pendingScheme,
                                            String[] pendingScrollbackLines, String[] pendingHighlights,
                                            Runnable preferenceChanged, Object owner) {
         List<String> monospace = new ArrayList<>(loadMonospacedFonts());
@@ -583,13 +598,13 @@ public class PreferencesDialog {
             if (new java.awt.Font(family, java.awt.Font.PLAIN, 13).canDisplayUpTo("中文字体你好世界") == -1) chinese.add(family);
         }
         if (!current.chineseFamily().isBlank() && !chinese.contains(current.chineseFamily())) chinese.add(current.chineseFamily());
-        var initial = new com.jlshell.ui.swing.SwingTerminalSettingsPage.Values(pending[0], pendingScheme[0],
+        var initial = new com.jlshell.ui.swing.SwingTerminalSettingsPage.Values(pending[0],
                 parseScrollbackLines(pendingScrollbackLines[0]), com.jlshell.terminal.model.TerminalHighlightConfig.parse(pendingHighlights[0]));
         var schemes = themeService.registry().allSchemes();
         return () -> new com.jlshell.ui.swing.SwingTerminalSettingsPage(
-                initial, monospace, chinese, schemes, i18n, themeService,
+                initial, monospace, chinese, schemes, i18n, themeService, pendingScheme,
                 values -> UiThread.run(() -> {
-                    pending[0] = values.font(); pendingScheme[0] = values.scheme();
+                    pending[0] = values.font();
                     pendingScrollbackLines[0] = Integer.toString(values.scrollback());
                     pendingHighlights[0] = values.highlights().serialize(); preferenceChanged.run();
                 }));

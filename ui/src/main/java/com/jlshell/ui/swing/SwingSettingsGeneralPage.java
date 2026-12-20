@@ -14,16 +14,26 @@ public final class SwingSettingsGeneralPage {
     public static JComponent create(Values initial, java.util.List<String> fontNames, I18nService i18n,
                                      com.jlshell.ui.service.MemoryReclaimService memory, java.util.function.Consumer<Values> changed) {
         JComboBox<String> language = new JComboBox<>(new String[]{"English", "中文 (简体)"});
+        language.setName("settings-language");
         language.setSelectedIndex("zh_CN".equals(initial.language()) ? 1 : 0);
         JComboBox<String> theme = new JComboBox<>(new String[]{"Dark", "Light"}); theme.setName("settings-theme");
+        theme.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                                     boolean selected, boolean focus) {
+                var title = i18n.get("Light".equals(value) ? "theme.light" : "theme.dark");
+                return super.getListCellRendererComponent(list, title, index, selected, focus);
+            }
+        });
         theme.setSelectedIndex("LIGHT".equals(initial.theme()) ? 1 : 0);
         JComboBox<com.jlshell.ui.theme.AccentColor> accent = new JComboBox<>(com.jlshell.ui.theme.AccentColor.values());
         accent.setName("settings-accent"); accent.setSelectedItem(initial.accent());
         accent.setRenderer((list, value, index, selected, focus) -> {
-            JLabel label = new JLabel(value == null ? "" : "●  " + value.displayName());
+            JLabel label = new JLabel(value == null ? "" : value.displayName());
+            if (value != null) label.setIcon(new AccentSwatch(Color.decode(value.color())));
+            label.setIconTextGap(7);
             label.setOpaque(true); label.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
             label.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
-            label.setForeground(value == null ? list.getForeground() : Color.decode(value.color())); return label;
+            label.setForeground(selected ? list.getSelectionForeground() : list.getForeground()); return label;
         });
         String defaultFont = i18n.get("preferences.general.uiFont.default");
         var families = new java.util.ArrayList<>(fontNames); families.addFirst(defaultFont);
@@ -37,7 +47,7 @@ public final class SwingSettingsGeneralPage {
                 i18n.get("preferences.font.monospaced"), i18n.get("preferences.font.proportional")));
         font.setSelectedItem(initial.fontFamily() == null || initial.fontFamily().isBlank() ? defaultFont : initial.fontFamily());
         JSpinner size = new JSpinner(new SpinnerNumberModel(initial.fontSize(), 8, 24, 1)); size.setName("settings-size-8-24");
-        JLabel preview = new JLabel("Hello World  Settings  设置  AaBbCc 0123");
+        GeneralSettingsPreview preview = new GeneralSettingsPreview();
         JTextField timeout = new JTextField(Integer.toString(initial.timeout())); timeout.setName("settings-connection-timeout");
         JTextField keepAlive = new JTextField(Integer.toString(initial.keepAlive())); keepAlive.setName("settings-connection-keepAlive");
         int[] lastValidTimeout = {initial.timeout()}, lastValidKeepAlive = {initial.keepAlive()};
@@ -47,17 +57,16 @@ public final class SwingSettingsGeneralPage {
         Runnable publish = () -> {
             String family = (String) font.getSelectedItem();
             if (defaultFont.equals(family)) family = null;
-            Font base = UIManager.getFont("defaultFont");
-            preview.setFont(family == null ? base.deriveFont(((Number) size.getValue()).floatValue())
-                    : com.formdev.flatlaf.util.FontUtils.getCompositeFont(family, Font.PLAIN, ((Number) size.getValue()).intValue()));
             try { int value = Integer.parseInt(timeout.getText().strip()); if (value > 0) lastValidTimeout[0] = value; }
             catch (NumberFormatException ignored) {}
             try { int value = Integer.parseInt(keepAlive.getText().strip()); if (value >= 0) lastValidKeepAlive[0] = value; }
             catch (NumberFormatException ignored) {}
-            changed.accept(new Values(language.getSelectedIndex() == 1 ? "zh_CN" : "en", theme.getSelectedIndex() == 1 ? "LIGHT" : "DARK",
+            Values values = new Values(language.getSelectedIndex() == 1 ? "zh_CN" : "en", theme.getSelectedIndex() == 1 ? "LIGHT" : "DARK",
                     (com.jlshell.ui.theme.AccentColor) accent.getSelectedItem(), family, ((Number) size.getValue()).intValue(),
                     lastValidTimeout[0], lastValidKeepAlive[0], autoUpdate.isSelected(),
-                    (String) channel.getSelectedItem(), url.getText().isBlank() ? com.jlshell.ui.service.update.UpdateService.DEFAULT_BASE_URL : url.getText().strip()));
+                    (String) channel.getSelectedItem(), url.getText().isBlank() ? com.jlshell.ui.service.update.UpdateService.DEFAULT_BASE_URL : url.getText().strip());
+            preview.update(values);
+            changed.accept(values);
         };
         for (JComboBox<?> combo : java.util.List.of(language, theme, accent, font, channel)) combo.addActionListener(event -> publish.run());
         size.addChangeListener(event -> publish.run());
@@ -88,8 +97,8 @@ public final class SwingSettingsGeneralPage {
         add(form, row++, SettingsStyle.row(
                 group(label(i18n, "preferences.general.uiFontFamily"), sized(font, 200)),
                 gap(12), group(new JLabel(i18n.get("preferences.general.uiFontSize")), sized(size, 76))), 8);
-        preview.setName("settings.fontPreview");
-        add(form, row++, SettingsStyle.row(preview), 6);
+        add(form, row++, SettingsStyle.section(i18n.get("preferences.general.uiFontPreview")), 16);
+        add(form, row++, preview, 8);
 
         add(form, row++, SettingsStyle.section(i18n.get("preferences.connection.section")), 20);
         add(form, row++, SettingsStyle.row(label(i18n, "preferences.connection.timeout"), sized(timeout, 82),
@@ -111,6 +120,19 @@ public final class SwingSettingsGeneralPage {
         var scroll = SettingsStyle.scroll(form);
         scroll.setName("settings.generalScroll");
         return scroll;
+    }
+
+    private record AccentSwatch(Color color) implements Icon {
+        public int getIconWidth() { return 12; }
+        public int getIconHeight() { return 12; }
+        public void paintIcon(Component c, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(color);
+                g.fillOval(x, y, 12, 12);
+            } finally { g.dispose(); }
+        }
     }
 
     private static void add(JPanel panel, int row, JComponent component, int top) {
@@ -145,6 +167,9 @@ public final class SwingSettingsGeneralPage {
 
     private static JComponent sized(JComponent component, int width) {
         if (component instanceof JTextField text) text.setColumns(0);
+        if (component instanceof JSpinner || component instanceof JComboBox<?>) {
+            width += Math.max(0, component.getFont().getSize() - 14) * (width <= 100 ? 5 : 8);
+        }
         int height = Math.max(30, component.getFontMetrics(component.getFont()).getHeight() + 12);
         component.setPreferredSize(new Dimension(width, height));
         return component;

@@ -9,6 +9,7 @@ import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.util.Map;
 import java.util.function.Function;
@@ -42,21 +43,16 @@ import org.jetbrains.annotations.NotNull;
 public class RefreshableTerminalPanel extends TerminalPanel {
     public static final String BACKDROP_ACTIVE = "jlshell.terminal.backdropActive";
 
-    private boolean usesBackdrop() {
-        if (jlshellSettings == null || jlshellSettings.opacity() >= 1) return false;
-        var root = getRootPane();
-        return root != null && Boolean.TRUE.equals(root.getClientProperty(BACKDROP_ACTIVE));
-    }
-
     Color backdropTint() {
-        if (!usesBackdrop()) return null;
-        Color bg = getBackground();
-        int alpha = (int) Math.round(Math.max(.5, jlshellSettings.opacity()) * 255);
-        return new Color(bg.getRed(), bg.getGreen(), bg.getBlue(), alpha);
+        Color tint = jlshellSettings == null ? null : jlshellSettings.backdropTint();
+        if (tint == null) return null;
+        var root = getRootPane();
+        return root != null && Boolean.TRUE.equals(root.getClientProperty(BACKDROP_ACTIVE)) ? tint : null;
     }
 
     // JediTerm 硬编码的英文菜单项名 → i18n key 映射
     private static final Map<String, String> ACTION_KEY_MAP = Map.ofEntries(
+            Map.entry("Open as URL",  "terminal.action.openUrl"),
             Map.entry("Copy",         "terminal.action.copy"),
             Map.entry("Paste",        "terminal.action.paste"),
             Map.entry("Clear Buffer", "terminal.action.clearBuffer"),
@@ -72,10 +68,13 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     private final JlshellSettingsProvider jlshellSettings;
     private final Function<String, String> i18n;
     private boolean ignoreNextShiftInsertTyped;
+    private boolean scrolledWithSecondaryButton;
     private final TerminalGlyphGraphics.LayoutCache glyphLayouts = new TerminalGlyphGraphics.LayoutCache();
     private final TerminalViewportCache viewportCache = new TerminalViewportCache();
     private final boolean viewportBlitEnabled = !Boolean.getBoolean("jlshell.terminal.disableScrollBlit");
     private final java.util.concurrent.atomic.AtomicLong paintRevision = new java.util.concurrent.atomic.AtomicLong();
+    private SelectionRange cachedSelection;
+    private record SelectionRange(int startX, int startY, int endX, int endY) {}
     private long lastScrollInput;
     private final TerminalScrollAnimation scrolling = new TerminalScrollAnimation();
     private final javax.swing.Timer scrollTimer = new javax.swing.Timer(7, event -> advanceScroll());
@@ -91,7 +90,6 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     private final TerminalScrollDiagnostics scrollDiagnostics = Boolean.getBoolean("jlshell.terminal.traceScroll")
             ? new TerminalScrollDiagnostics() : null;
     private boolean updatingScrollModel;
-    private boolean paintingScrollEdge;
     private TextStyle drawingStyle;
     private final Runnable highlightChanged = () -> SwingUtilities.invokeLater(this::repaint);
     private com.jlshell.terminal.model.TerminalHighlightConfig highlightConfig;
@@ -133,6 +131,9 @@ public class RefreshableTerminalPanel extends TerminalPanel {
 
     @Override
     protected void processMouseWheelEvent(MouseWheelEvent event) {
+        if ((event.getModifiersEx() & MouseEvent.BUTTON3_DOWN_MASK) != 0 && isLocalMouseAction(event)) {
+            scrolledWithSecondaryButton = true;
+        }
         if (jlshellSettings == null || !event.isControlDown() || event.isShiftDown() || event.isAltDown() || event.isMetaDown()) {
             zoomWheelRemainder = 0;
             super.processMouseWheelEvent(event);
@@ -195,10 +196,11 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         var motion = wheelInput.motion(event, myCharSize.height, getTerminalTextBuffer().getHeight(), now);
         if (motion.rows() == 0) return;
         if (scrollDiagnostics != null) scrollDiagnostics.input(now, motion.rows() * myCharSize.height, event.getWhen());
+        int previousOffset = scrollingPixels();
         if (!scrolling.active()) scrollCoordinateRows = outputScrollRows.get();
         if (motion.direct()) scrolling.directWheel(motion.rows(), model.getValue(), min, 0, now);
         else scrolling.wheel(motion.rows(), motion.precise(), model.getValue(), min, 0, now);
-        applyScrollPosition();
+        applyScrollPosition(previousOffset);
         if (scrolling.animating()) startScrollTimer(); else stopScrollTimer();
         event.consume();
     }
@@ -207,9 +209,10 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         if (getTerminalTextBuffer().isUsingAlternateBuffer()) return false;
         var model = getVerticalScrollModel();
         lastScrollInput = System.nanoTime();
+        int previousOffset = scrollingPixels();
         if (!scrolling.active()) scrollCoordinateRows = outputScrollRows.get();
         scrolling.dragTo(target, model.getValue(), model.getMinimum(), 0, scrollClock.getAsLong());
-        applyScrollPosition();
+        applyScrollPosition(previousOffset);
         if (scrolling.animating()) startScrollTimer();
         return true;
     }
@@ -219,28 +222,32 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         scrollTimer.start();
     }
     private void stopScrollTimer() {
+        if (!scrollTimer.isRunning()) return;
         scrollTimer.stop();AnimationTimerPrecision.shared().cancel(this);
     }
 
     private void advanceScroll() {
         if (!isShowing() || getTerminalTextBuffer().isUsingAlternateBuffer()) { stopScrolling(); return; }
-        scrolling.advance(scrollClock.getAsLong()); applyScrollPosition();
+        int previousOffset = scrollingPixels();
+        scrolling.advance(scrollClock.getAsLong());
+        applyScrollPosition(previousOffset);
         if (!scrolling.animating()) stopScrollTimer();
     }
 
-    private void applyScrollPosition() {
-        applyScrollPosition(true);
-    }
-
-    private void applyScrollPosition(boolean requestFrame) {
+    // A negative offset means the current paint is already presenting this position.
+    private void applyScrollPosition(int previousOffset) {
         var model = getVerticalScrollModel();
         var buffer = getTerminalTextBuffer();
+        boolean moved;
         buffer.lock();
         try {
             int value = Math.max(model.getMinimum(), Math.min(0, renderedScrollOrigin()));
-            updatingScrollModel = true;
-            try { model.setValue(value); }
-            finally { updatingScrollModel = false; }
+            moved = value != model.getValue();
+            if (moved) {
+                updatingScrollModel = true;
+                try { model.setValue(value); }
+                finally { updatingScrollModel = false; }
+            }
             // Output can arrive between two wheel events, before JediTerm drains its scrollDy.
             // Capture the line in the pending output's coordinates, not the stale scrollbar grid.
             long anchorRow = value + outputScrollRows.get() - scrollCoordinateRows;
@@ -250,7 +257,11 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             scrollOrigin = model.getValue();
             scrollMinimum = model.getMinimum(); scrollMaximum = model.getMaximum();
         } finally { buffer.unlock(); }
-        if (requestFrame) javax.swing.RepaintManager.currentManager(this).addDirtyRegion(this, 0, 0, getWidth(), getHeight());
+        // Accumulate subpixel motion and native momentum at the bounds without painting
+        // the same pixels repeatedly. The timer still advances a pending drag or wheel target.
+        if (previousOffset >= 0 && (moved || previousOffset != scrollingPixels())) {
+            javax.swing.RepaintManager.currentManager(this).addDirtyRegion(this, 0, 0, getWidth(), getHeight());
+        }
     }
 
     private void scrollModelChanged() {
@@ -302,16 +313,32 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         super.terminalMouseModeSet(mode);
         SwingUtilities.invokeLater(this::stopScrolling);
     }
-    @Override protected void processMouseEvent(java.awt.event.MouseEvent event) {
-        if (event.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) { stopScrollTimer(); scrolling.freeze(); }
-        int pixels = event.getButton() == java.awt.event.MouseEvent.BUTTON1 ? scrollingPixels() : 0;
+    @Override protected void processMouseEvent(MouseEvent event) {
+        if (event.getID() == MouseEvent.MOUSE_PRESSED) {
+            stopScrollTimer();
+            scrolling.freeze();
+            if (event.getButton() == MouseEvent.BUTTON3) scrolledWithSecondaryButton = false;
+        }
+        // AWT can still dispatch CLICKED on release if the wheel moved but the pointer did not.
+        // Only ignore the click belonging to that press, never a new click after scrolling.
+        if (event.getID() == MouseEvent.MOUSE_CLICKED && event.getButton() == MouseEvent.BUTTON3
+                && scrolledWithSecondaryButton && isLocalMouseAction(event)) {
+            scrolledWithSecondaryButton = false;
+            event.consume();
+            return;
+        }
+        int pixels = event.getButton() == MouseEvent.BUTTON1 ? scrollingPixels() : 0;
         event.translatePoint(0, pixels);
         var buffer = getTerminalTextBuffer();
         buffer.lock();
         try { super.processMouseEvent(event); }
         finally { buffer.unlock(); event.translatePoint(0, -pixels); }
     }
-    @Override protected void processMouseMotionEvent(java.awt.event.MouseEvent event) {
+    @Override protected void processMouseMotionEvent(MouseEvent event) {
+        // JediTerm selects on every local drag, including secondary-button jitter. On
+        // trailing blank cells that inverts the whole line tail. Keep TUI mouse reporting.
+        if (event.getID() == MouseEvent.MOUSE_DRAGGED && (event.getModifiersEx() & MouseEvent.BUTTON1_DOWN_MASK) == 0
+                && isLocalMouseAction(event) && !isRemoteMouseAction(event)) return;
         // Match hit testing to the fractional viewport, without snapping the text under the pointer.
         int pixels = scrollingPixels(); event.translatePoint(0, pixels);
         var buffer = getTerminalTextBuffer();
@@ -391,28 +418,85 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             // Sample at paint time as well as timer time. A queued repaint must not display a
             // stale timer position when the EDT had other work to finish before this frame.
             scrolling.advance(scrollClock.getAsLong());
-            applyScrollPosition(false);
+            applyScrollPosition(-1);
             if (!scrolling.animating()) stopScrollTimer();
         }
-        // The fast scroll cache is RGB-only. Never flatten a translucent viewport onto it.
-        if (viewportBlitEnabled && !usesBackdrop()
+        if (viewportBlitEnabled
                 && System.nanoTime() - lastScrollInput < 250_000_000L && scrolling.active()
                 && getVerticalScrollModel().getValue() < 0
-                && !getTerminalTextBuffer().isUsingAlternateBuffer() && getSelection() == null && getFindResult() == null) {
+                && !getTerminalTextBuffer().isUsingAlternateBuffer() && getFindResult() == null) {
             var buffer = getTerminalTextBuffer();
             buffer.lock();
             try {
                 // Pending output must first be drained by JediTerm's original renderer.
-                // Otherwise a blit could mix old and new history coordinates.
-                long revision = paintRevision.get();
-                if (scrollCoordinateRows == outputScrollRows.get()
-                        && viewportCache.paint((Graphics2D)graphics, getWidth(), getHeight(),
-                        getVerticalScrollModel().getValue() * myCharSize.height + scrollingPixels(),
-                        revision, myCharSize.height * 2, this::paintGridViewport)) return;
+                if (scrollCoordinateRows == outputScrollRows.get() && paintCachedViewport(graphics)) return;
             } finally { buffer.unlock(); }
         }
         viewportCache.clear();
-        paintGridViewport(graphics);
+        // JediTerm resets the clip for individual glyphs. Keep Swing's dirty rectangle
+        // as a hard limit. Intersecting the island's rounded path per glyph stalls the EDT.
+        var clip = graphics.getClipBounds();
+        if (clip == null || clip.contains(0, 0, getWidth(), getHeight())) {
+            paintGridViewport(graphics);
+            return;
+        }
+        var limited = new HighlightGraphics((Graphics2D) graphics.create(), (x, y, color) -> null, clip);
+        try { paintGridViewport(limited); }
+        finally { limited.dispose(); }
+    }
+
+    private boolean paintCachedViewport(Graphics graphics) {
+        // Selection moves with history. Snapshot mutable endpoints so changing a range
+        // in place or clearing it cannot leave old inverse cells behind.
+        var selection = getSelection();
+        var range = selection == null || selection.getEnd() == null ? null :
+                new SelectionRange(selection.getStart().x, selection.getStart().y,
+                        selection.getEnd().x, selection.getEnd().y);
+        if (!java.util.Objects.equals(range, cachedSelection)) {
+            cachedSelection = range;
+            paintRevision.incrementAndGet();
+        }
+        int row = myCharSize.height;
+        int grid = getTerminalTextBuffer().getHeight() * row;
+        if (row <= 0) return false;
+        int position = getVerticalScrollModel().getValue() * row;
+        int pixels = scrollingPixels();
+        Color tint = backdropTint();
+        if (grid > getHeight() || getHeight() >= grid + row) {
+            // During resize the PTY grid may lag behind the Swing bounds. Use the original
+            // viewport-sized blit until the extra row can be rendered in full.
+            return viewportCache.paint((Graphics2D) graphics, getWidth(), getHeight(), position + pixels,
+                    paintRevision.get(), row * 2, tint, this::paintGridViewport);
+        }
+
+        // Cache whole rows plus the next one. Moving within a row only shifts the source
+        // rectangle, with no GPU copyArea or JediTerm traversal until a row boundary.
+        Graphics2D target = (Graphics2D) graphics.create(0, 0, getWidth(), getHeight());
+        try {
+            target.translate(0, -pixels);
+            if (!viewportCache.paint(target, getWidth(), grid + row, position,
+                    paintRevision.get(), row * 2, tint, g -> paintCachedRows(g, grid, row))) return false;
+            // Match JediTerm's bottom padding when the window ends between two rows.
+            int padding = getHeight() + pixels - grid - row;
+            if (padding > 0) {
+                if (tint != null) target.setComposite(java.awt.AlphaComposite.Src);
+                target.setColor(tint != null ? tint : getBackground());
+                target.fillRect(0, grid + row, getWidth(), padding);
+            }
+            return true;
+        } finally { target.dispose(); }
+    }
+
+    private void paintCachedRows(Graphics2D graphics, int grid, int row) {
+        var dirty = graphics.getClipBounds();
+        if (dirty != null && dirty.y >= row) {
+            // The shifted view covers the entire exposed bottom strip, including the
+            // extra row. Avoid walking the terminal twice when scrolling down.
+            paintShiftedRows(graphics, row, dirty.y, dirty.height);
+            return;
+        }
+        paintTerminal(graphics);
+        if (dirty == null || dirty.y + dirty.height > grid) paintShiftedRows(graphics, row, grid, row);
     }
 
     private void paintGridViewport(Graphics graphics) {
@@ -423,14 +507,10 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         }
         // Paint two clipped grid views instead of allocating full-viewport animation images.
         // The second pass supplies the exposed bottom strip, so no blank line flashes between rows.
-        int origin = getVerticalScrollModel().getValue();
         Graphics2D first = (Graphics2D) graphics.create();
         getTerminalTextBuffer().lock();
         try {
             first.translate(0, -pixels); paintTerminal(first);
-            // The first pass drains JediTerm's pending history compensation. Restore that new
-            // origin after the edge pass, never the stale origin captured before painting.
-            origin = getVerticalScrollModel().getValue();
             if (scrollingPixels() != pixels) {
                 // A resize or discarded history anchor can cancel the fractional viewport in
                 // updateScrolling. Repaint the settled viewport in this frame, not one frame later.
@@ -443,21 +523,28 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             int edgeHeight = getHeight() - edgeStart;
             var dirty = graphics.getClipBounds();
             if (dirty != null && !dirty.intersects(0, edgeStart, getWidth(), edgeHeight)) return;
-            updatingScrollModel = true; paintingScrollEdge = true;
-            getVerticalScrollModel().setValue(Math.min(0, origin + 1));
-            Graphics2D edge = (Graphics2D) graphics.create();
-            try {
-                int translation = myCharSize.height - pixels;
-                edge.translate(0, translation);
-                java.awt.Rectangle clip = new java.awt.Rectangle(0, edgeStart - translation, getWidth(), edgeHeight);
-                var existing = edge.getClip();
-                java.awt.geom.Area limit = new java.awt.geom.Area(clip);
-                if (existing != null) limit.intersect(new java.awt.geom.Area(existing));
-                paintTerminal(new HighlightGraphics(edge, (x, y, original) -> null, limit));
-            } finally { edge.dispose(); }
+            paintShiftedRows(graphics, myCharSize.height - pixels, edgeStart, edgeHeight);
         } finally {
-            getVerticalScrollModel().setValue(origin); updatingScrollModel = false; paintingScrollEdge = false;
             getTerminalTextBuffer().unlock(); first.dispose();
+        }
+    }
+
+    // Called under the buffer lock after history compensation. Shift only JediTerm's
+    // paint origin, without moving the live scrollbar twice per frame.
+    private void paintShiftedRows(Graphics graphics, int translation, int start, int height) {
+        int origin = myClientScrollOrigin;
+        Graphics2D edge = (Graphics2D) graphics.create();
+        try {
+            myClientScrollOrigin = Math.min(0, origin + 1);
+            edge.translate(0, translation);
+            edge.clipRect(0, start - translation, getWidth(), height);
+            // After a device transform getClip() may return a path even for a rectangle.
+            // Normalize once so HighlightGraphics can use its integer fast path per glyph.
+            var limit = new java.awt.geom.Area(edge.getClip());
+            paintTerminal(new HighlightGraphics(edge, (x, y, original) -> null, limit));
+        } finally {
+            myClientScrollOrigin = origin;
+            edge.dispose();
         }
     }
 
@@ -468,7 +555,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         try { paintTerminalContent(glyphs); } finally { glyphs.dispose(); }
     }
 
-    private void paintTerminalContent(Graphics graphics) {
+    private void paintTerminalContent(TerminalGlyphGraphics graphics) {
         var config = jlshellSettings == null || jlshellSettings.highlights() == null
                 ? com.jlshell.terminal.model.TerminalHighlightConfig.defaults()
                 : jlshellSettings.highlights().config();
@@ -481,9 +568,11 @@ public class RefreshableTerminalPanel extends TerminalPanel {
             return;
         }
         java.util.Map<Integer, java.util.Map<Integer, Color>> visible = new java.util.HashMap<>();
-        Graphics2D copy = (Graphics2D) graphics.create();
+        var copy = graphics.create();
         try {
             super.paintComponent(new HighlightGraphics(copy, (x, baseline, original) -> {
+                // JediTerm visits every row even when only the exposed scroll strip is dirty.
+                if (copy.clipsGlyph(baseline)) return null;
                 // Preserve explicit ANSI colors, hyperlinks, selection, search matches and inverse cursor.
                 TextStyle style = drawingStyle;
                 if (style == null || style instanceof com.jediterm.terminal.HyperlinkStyle
@@ -518,12 +607,11 @@ public class RefreshableTerminalPanel extends TerminalPanel {
 
     @Override
     public void repaint() {
-        // Temporary scrollbar positions used by the clipped edge pass are not real user scrolls.
-        // Scheduling another repaint here would create a perpetual redraw loop at fractional offsets.
-        if (!paintingScrollEdge) {
-            if (!updatingScrollModel && paintRevision != null) paintRevision.incrementAndGet();
-            super.repaint();
-        }
+        // The synchronous range listener requests a second, timer-driven JediTerm paint.
+        // applyScrollPosition already schedules this frame. Never suppress output-thread updates.
+        if (updatingScrollModel && SwingUtilities.isEventDispatchThread()) return;
+        if (paintRevision != null) paintRevision.incrementAndGet();
+        super.repaint();
     }
 
     @Override public void removeNotify() {

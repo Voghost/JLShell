@@ -59,6 +59,7 @@ public final class SwingTheme {
         toolTips.setDismissDelay(4000);
         toolTips.setReshowDelay(500);
         UIManager.put("Component.focusColor", Color.decode(accent));
+        UIManager.put("Component.focusedBorderColor", Color.decode(accent));
         UIManager.put("TabbedPane.underlineColor", Color.decode(accent));
         Font base = UIManager.getFont("defaultFont");
         // 保留 FlatLaf 的系统字体与 Unicode 复合字体回退；重新按 family 构造物理字体会丢失 CJK 回退。
@@ -83,6 +84,11 @@ public final class SwingTheme {
 
     public static Color color(String key) {
         return UIManager.getColor("JLShell." + key);
+    }
+
+    static Color iconColor(Component component) {
+        return component != null && !component.isEnabled() ? UIManager.getColor("Label.disabledForeground")
+                : color("icon");
     }
 
     /** Paint from the current palette instead of freezing the color when a dialog is built. */
