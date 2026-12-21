@@ -77,6 +77,12 @@ final class WindowsWindowCorners extends ComponentAdapter {
         return new RoundRectangle2D.Double(0, 0, width, height, DIAMETER, DIAMETER);
     }
 
+    static boolean rounded(Window window) {
+        int state = window instanceof Frame frame ? frame.getExtendedState() : Frame.NORMAL;
+        return (state & Frame.MAXIMIZED_BOTH) == 0
+                && window.getGraphicsConfiguration().getDevice().getFullScreenWindow() != window;
+    }
+
     private void refresh() {
         if (!window.isShowing() || nativeCorners) return;
         int state = window instanceof Frame frame ? frame.getExtendedState() : Frame.NORMAL;

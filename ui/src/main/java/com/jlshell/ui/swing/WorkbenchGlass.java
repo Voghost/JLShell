@@ -16,6 +16,7 @@ import javax.swing.JRootPane;
 
 /** Workbench surfaces share the native material, but not the terminal's foreground or tint. */
 final class WorkbenchGlass {
+    static final String REGIONAL = "jlshell.workbench.regionalGlass";
     static final String STYLE = "jlshell.workbench.glassStyle";
     private static final GlassStyle PLAIN = new GlassStyle(0, 0, GlassStyle.STANDARD);
 
@@ -65,7 +66,17 @@ final class WorkbenchGlass {
 
     static int transparency(JComponent component) {
         JRootPane root = component.getRootPane();
-        return active(root) ? style(root).chromeTransparency() : 0;
+        if (!active(root)) return 0;
+        var glass = style(root);
+        int value = glass.chromeTransparency();
+        // Regional DWM blur has no acrylic tint. Apply the strength to the
+        // painted surfaces only, leaving the saved sliders untouched.
+        if (!Boolean.TRUE.equals(root.getClientProperty(REGIONAL))) return value;
+        return switch (glass.strength()) {
+            case GlassStyle.SOFT -> value;
+            case GlassStyle.STRONG -> Math.round(value * .41f);
+            default -> Math.round(value * .75f);
+        };
     }
 
     static Color surface(Color base, double transparency) {

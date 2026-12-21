@@ -113,6 +113,62 @@ class WindowsWindowCornersTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
+    void glassCornersExposeTheBackgroundOnScreen() throws Exception {
+        var robot = new Robot();
+        var blue = new Color(12, 96, 190);
+        var background = new JFrame();
+        var frame = new JFrame();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
+                background.setUndecorated(true);
+                background.getContentPane().setBackground(blue);
+                background.setSize(480, 340);
+                background.setLocationRelativeTo(null);
+                background.setVisible(true);
+                var backdrop = new TerminalBackdrop(frame);
+                backdrop.prepare(true);
+                frame.setSize(360, 240);
+                frame.setLocationRelativeTo(background);
+                // AWT makes the content pane non-opaque on layered windows.
+                // Paint a real child, as the workbench does.
+                var panel = new JPanel();
+                panel.setOpaque(true);
+                panel.setBackground(Color.WHITE);
+                frame.add(panel, BorderLayout.CENTER);
+                frame.setVisible(true);
+                frame.toFront();
+                backdrop.update(true, true);
+            });
+            awaitOutline(frame, true);
+            robot.waitForIdle();
+            robot.delay(450);
+            org.junit.jupiter.api.Assumptions.assumeTrue(SwingExecutors.supplyOnEdtAsync(
+                    () -> WorkbenchGlass.active(frame.getRootPane())).get(3, TimeUnit.SECONDS),
+                    "Windows transparency disabled");
+            Rectangle area = SwingExecutors.supplyOnEdtAsync(frame::getBounds).get(3, TimeUnit.SECONDS);
+            var image = robot.createScreenCapture(area);
+            Color reference = robot.getPixelColor(area.x - 20, area.y + 20);
+            assertTrue(reference.getBlue() - reference.getRed() > 100, "Test background must be visible");
+            var center = new Color(image.getRGB(area.width / 2, area.height / 2));
+            assertTrue(center.getRed() > 180 && center.getGreen() > 180 && center.getBlue() > 180,
+                    "Test window must be visible: " + center);
+            for (int x : new int[]{1, area.width - 2}) {
+                for (int y : new int[]{1, area.height - 2}) {
+                    var pixel = new Color(image.getRGB(x, y));
+                    assertEquals(reference.getRed(), pixel.getRed(), 4, "Red at " + x + "," + y);
+                    assertEquals(reference.getGreen(), pixel.getGreen(), 4, "Green at " + x + "," + y);
+                    assertEquals(reference.getBlue(), pixel.getBlue(), 4, "Blue at " + x + "," + y);
+                }
+            }
+        } finally {
+            SwingUtilities.invokeAndWait(() -> { frame.dispose(); background.dispose(); });
+        }
+    }
+
     interface RegionReader extends StdCallLibrary {
         int GetWindowRgn(HWND hwnd, HRGN region);
     }
