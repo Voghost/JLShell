@@ -56,6 +56,16 @@ public final class SwingTheme {
         if (!FlatLaf.setup(laf)) {
             throw new IllegalStateException("Unable to install Swing look and feel");
         }
+        if (com.formdev.flatlaf.util.SystemInfo.isWindows
+                && java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints") instanceof Map<?, ?> hints) {
+            // Let Windows choose ClearType orientation and contrast, including on a cold opaque start.
+            var defaults = UIManager.getLookAndFeelDefaults();
+            for (var key : java.util.List.of(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                    java.awt.RenderingHints.KEY_TEXT_LCD_CONTRAST)) {
+                Object value = hints.get(key);
+                if (value != null && key.isCompatibleValue(value)) defaults.put(key, value);
+            }
+        }
         javax.swing.PopupFactory.setSharedInstance(new com.jlshell.ui.swing.idea.IdeaTooltipPopupFactory(
                 javax.swing.PopupFactory.getSharedInstance()));
         // Match IDEA's 1.2s initial tooltip delay and 4s dismiss window.

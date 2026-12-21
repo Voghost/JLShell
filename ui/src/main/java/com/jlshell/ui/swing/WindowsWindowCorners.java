@@ -60,6 +60,13 @@ final class WindowsWindowCorners extends ComponentAdapter {
         if (window.isShowing()) corners.refresh();
     }
 
+    static void afterComposition(JRootPane root) {
+        if (root.getClientProperty(WindowsWindowCorners.class) instanceof WindowsWindowCorners corners) {
+            // Rebinding acrylic can reset the HWND clip without changing BACKDROP_ACTIVE.
+            corners.refresh();
+        }
+    }
+
     @Override public void componentShown(ComponentEvent event) { refresh(); }
     @Override public void componentResized(ComponentEvent event) { refresh(); }
 
@@ -77,10 +84,14 @@ final class WindowsWindowCorners extends ComponentAdapter {
         boolean undecorated = window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated();
         try {
             // Layered acrylic windows do not receive automatic DWM rounding.
-            if (undecorated && !ownsRegion
+            if (undecorated && (!ownsRegion || !window.isOpaque())
                     && device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
                 try {
                     window.setShape(shape);
+                    if (window.isOpaque()) return;
+                    // AWT stores a logical Shape. Apply an exact device-pixel region to the
+                    // composition surface too, including after DPI changes and restore.
+                    applyRegion(shape != null);
                     return;
                 } catch (UnsupportedOperationException unsupported) {
                     // A display driver may report support but reject the actual shape.
@@ -121,7 +132,8 @@ final class WindowsWindowCorners extends ComponentAdapter {
         int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
         if (width <= 0 || height <= 0) return;
         var scale = window.getGraphicsConfiguration().getDefaultTransform();
-        var region = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, width + 1, height + 1,
+        int inset = window.isOpaque() ? 1 : 0;
+        var region = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, width + inset, height + inset,
                 (int) Math.round(DIAMETER * scale.getScaleX()), (int) Math.round(DIAMETER * scale.getScaleY()));
         if (region == null) return;
         // SetWindowRgn transfers ownership to Windows only on success.

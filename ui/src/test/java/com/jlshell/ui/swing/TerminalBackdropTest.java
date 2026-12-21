@@ -140,7 +140,7 @@ class TerminalBackdropTest {
                     ((JSpinner) find(page, "settings-terminal-size")).setValue(14d);
                     list.setSelectedIndex(0);
                     assertEquals(TerminalColorScheme.dark().withOpacity(.36), draft.get());
-                    assertEquals(.73, service.activeColorScheme().opacity());
+                    assertEquals(ThemeService.DEFAULT_TERMINAL_OPACITY, service.activeColorScheme().opacity());
                 }
             });
         } finally { Locale.setDefault(saved); }
