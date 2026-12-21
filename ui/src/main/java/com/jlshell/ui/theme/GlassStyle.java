@@ -6,7 +6,13 @@ import com.jlshell.core.service.AppSettingsService;
 public record GlassStyle(int chromeTransparency, int menuTransparency, int strength) {
     public static final int SOFT = 0, STANDARD = 1, STRONG = 2;
     public static final int MAX_CHROME = 85, MAX_MENU = 80;
-    public static final GlassStyle DEFAULT = new GlassStyle(24, 22, STANDARD);
+    static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
+    public static final GlassStyle DEFAULT = defaultStyle(WINDOWS);
+
+    static GlassStyle defaultStyle(boolean windows) {
+        return windows ? new GlassStyle(16, 12, STANDARD) : new GlassStyle(24, 22, STANDARD);
+    }
+
     private static final String CHROME = "ui.chrome.transparency";
     private static final String MENU = "ui.menu.transparency";
     private static final String STRENGTH = "ui.glass.strength";
