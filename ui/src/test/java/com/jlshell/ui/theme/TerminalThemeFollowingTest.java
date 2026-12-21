@@ -17,6 +17,13 @@ class TerminalThemeFollowingTest {
     @BeforeAll static void toolkit() throws Exception {
     }
 
+    @Test void glassPresetsFollowThePlatform() {
+        assertEquals(new GlassStyle(16, 12, GlassStyle.STANDARD), GlassStyle.defaultStyle(true));
+        assertEquals(15, ThemeService.defaultTerminalTransparency(true));
+        assertEquals(new GlassStyle(24, 22, GlassStyle.STANDARD), GlassStyle.defaultStyle(false));
+        assertEquals(27, ThemeService.defaultTerminalTransparency(false));
+    }
+
     @Test void windowsStartsOpaqueUnlessGlassIsConfigured() {
         assertEquals(1d, ThemeService.initialOpacity(true));
         assertEquals(.73, ThemeService.initialOpacity(false));
@@ -49,7 +56,7 @@ class TerminalThemeFollowingTest {
                 first.setTheme(AppTheme.DARK);
                 first.setGlassStyle(new GlassStyle(0, 0, GlassStyle.STRONG));
                 subscription.close();
-                assertEquals(List.of(24, 85, 0), chrome);
+                assertEquals(List.of(GlassStyle.DEFAULT.chromeTransparency(), 85, 0), chrome);
                 var restored = new ThemeService(settings, registry, executor);
                 assertEquals(.05, restored.activeColorScheme().opacity());
                 assertEquals(new GlassStyle(0, 0, GlassStyle.STRONG), restored.glassStyle());

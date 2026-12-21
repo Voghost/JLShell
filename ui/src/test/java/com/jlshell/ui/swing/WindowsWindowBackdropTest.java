@@ -3,12 +3,35 @@ package com.jlshell.ui.swing;
 import com.jlshell.ui.theme.GlassStyle;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
+import com.sun.jna.platform.win32.WinDef.HRGN;
+import com.sun.jna.platform.win32.WinDef.HWND;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowsWindowBackdropTest {
+    @Test void passesTheRoundedRegionToDwmAndClearsItOnRestore() {
+        var window = new HWND(Pointer.createConstant(41));
+        var region = new HRGN();
+        region.setPointer(Pointer.createConstant(42));
+        assertTrue(WindowsWindowBackdrop.mask((hwnd, data) -> {
+            assertEquals(window, hwnd);
+            assertEquals(3, data.getInt(0));
+            assertEquals(1, data.getInt(4));
+            assertEquals(region.getPointer(), data.getPointer(8));
+            assertEquals(0, data.getInt(8 + Native.POINTER_SIZE));
+            return 0;
+        }, window, region));
+        assertTrue(WindowsWindowBackdrop.mask((hwnd, data) -> {
+            assertEquals(1, data.getInt(0));
+            assertEquals(0, data.getInt(4));
+            assertNull(data.getPointer(8));
+            return 0;
+        }, window, null));
+        assertFalse(WindowsWindowBackdrop.mask((hwnd, data) -> -1, window, region));
+    }
+
     @Test void sendsAlignedAccentPolicyAndFallsBackWhenAcrylicIsUnavailable() {
         var handle = Pointer.createConstant(42);
         var states = new ArrayList<Integer>();

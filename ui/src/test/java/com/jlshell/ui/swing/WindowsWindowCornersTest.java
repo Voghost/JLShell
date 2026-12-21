@@ -2,6 +2,11 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.support.SwingExecutors;
 import com.jlshell.ui.theme.AppTheme;
+import com.sun.jna.Native;
+import com.sun.jna.platform.win32.GDI32;
+import com.sun.jna.platform.win32.User32;
+import com.sun.jna.platform.win32.WinDef.*;
+import com.sun.jna.win32.StdCallLibrary;
 import java.awt.*;
 import java.util.concurrent.TimeUnit;
 import javax.swing.*;
@@ -108,6 +113,38 @@ class WindowsWindowCornersTest {
         }
     }
 
+    interface RegionReader extends StdCallLibrary {
+        int GetWindowRgn(HWND hwnd, HRGN region);
+    }
+
+    interface RegionBounds extends StdCallLibrary {
+        int GetRgnBox(HRGN region, RECT bounds);
+        boolean PtInRegion(HRGN region, int x, int y);
+    }
+
+    private static boolean nativeOutlineMatches(Window window) {
+        var hwnd = new HWND(Native.getWindowPointer(window));
+        var rect = new RECT();
+        assertTrue(User32.INSTANCE.GetWindowRect(hwnd, rect));
+        int width = rect.right - rect.left, height = rect.bottom - rect.top;
+        var region = GDI32.INSTANCE.CreateRectRgn(0, 0, 0, 0);
+        try {
+            if (Native.load("user32", RegionReader.class).GetWindowRgn(hwnd, region) == 0) return false;
+            var gdi = Native.load("gdi32", RegionBounds.class);
+            var bounds = new RECT();
+            gdi.GetRgnBox(region, bounds);
+            if (bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height) return false;
+            for (int x : new int[]{0, width - 1}) {
+                for (int y : new int[]{0, height - 1}) {
+                    if (gdi.PtInRegion(region, x, y)) return false;
+                }
+            }
+            return true;
+        } finally {
+            GDI32.INSTANCE.DeleteObject(region);
+        }
+    }
+
     private static void awaitOutline(Window window, boolean rounded) throws Exception {
         for (int attempt = 0; attempt < 80; attempt++) {
             if (SwingExecutors.supplyOnEdtAsync(() -> {
@@ -115,7 +152,7 @@ class WindowsWindowCornersTest {
                 if (!rounded) return shape == null;
                 if (shape == null || !shape.getBounds().getSize().equals(window.getSize())) return false;
                 assertCorners(shape, window.getWidth(), window.getHeight());
-                return true;
+                return nativeOutlineMatches(window);
             }).get(3, TimeUnit.SECONDS)) return;
             Thread.sleep(25);
         }

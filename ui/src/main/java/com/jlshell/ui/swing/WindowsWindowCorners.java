@@ -7,6 +7,7 @@ import com.sun.jna.Native;
 import com.sun.jna.platform.win32.GDI32;
 import com.sun.jna.platform.win32.User32;
 import com.sun.jna.platform.win32.WinDef.HWND;
+import com.sun.jna.platform.win32.WinDef.HRGN;
 import com.sun.jna.platform.win32.WinDef.RECT;
 import java.awt.*;
 import java.awt.event.*;
@@ -20,6 +21,7 @@ final class WindowsWindowCorners extends ComponentAdapter {
     private final Window window;
     private boolean nativeCorners;
     private boolean ownsRegion;
+    private boolean masked;
 
     private WindowsWindowCorners(Window window) {
         this.window = window;
@@ -54,7 +56,7 @@ final class WindowsWindowCorners extends ComponentAdapter {
         window.addPropertyChangeListener("graphicsConfiguration", event -> SwingUtilities.invokeLater(corners::refresh));
         window.addWindowListener(new WindowAdapter() {
             @Override public void windowClosed(WindowEvent event) {
-                corners.nativeCorners = corners.ownsRegion = false;
+                corners.nativeCorners = corners.ownsRegion = corners.masked = false;
             }
         });
         if (window.isShowing()) corners.refresh();
@@ -119,10 +121,21 @@ final class WindowsWindowCorners extends ComponentAdapter {
         }
     }
 
-    // Windows 10 with a native title bar. GetWindowRect includes the non-client area in device pixels.
+    private void updateMask(HWND hwnd, HRGN region) {
+        if (region == null && !masked) return;
+        try {
+            if (WindowsWindowBackdrop.mask(hwnd, region)) masked = region != null;
+        } catch (RuntimeException | LinkageError unavailable) {
+            LoggerFactory.getLogger(WindowsWindowCorners.class).debug("Backdrop mask unavailable", unavailable);
+        }
+    }
+
+    // GetWindowRect includes the non-client area in device pixels.
     private void applyRegion(boolean rounded) {
-        if (!rounded && !ownsRegion) return;
+        if (!rounded && !ownsRegion && !masked) return;
         var hwnd = new HWND(Native.getWindowPointer(window));
+        boolean glass = !window.isOpaque() && WorkbenchGlass.active(((RootPaneContainer) window).getRootPane());
+        if (!rounded || !glass) updateMask(hwnd, null);
         if (!rounded) {
             if (User32.INSTANCE.SetWindowRgn(hwnd, null, true) != 0) ownsRegion = false;
             return;
@@ -132,13 +145,14 @@ final class WindowsWindowCorners extends ComponentAdapter {
         int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
         if (width <= 0 || height <= 0) return;
         var scale = window.getGraphicsConfiguration().getDefaultTransform();
-        int inset = window.isOpaque() ? 1 : 0;
-        var region = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, width + inset, height + inset,
+        // GDI excludes the bottom and right edges of the rounded rectangle.
+        var region = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, width + 1, height + 1,
                 (int) Math.round(DIAMETER * scale.getScaleX()), (int) Math.round(DIAMETER * scale.getScaleY()));
         if (region == null) return;
         // SetWindowRgn transfers ownership to Windows only on success.
         boolean transferred = false;
         try {
+            if (glass) updateMask(hwnd, region);
             transferred = User32.INSTANCE.SetWindowRgn(hwnd, region, true) != 0;
             if (transferred) ownsRegion = true;
         } finally {
