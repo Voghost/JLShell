@@ -133,8 +133,14 @@ class WindowsWindowCornersTest {
                 backdrop.prepare(true);
                 frame.setSize(360, 240);
                 frame.setLocationRelativeTo(background);
-                frame.getContentPane().setBackground(Color.WHITE);
+                // AWT makes the content pane non-opaque on layered windows.
+                // Paint a real child, as the workbench does.
+                var panel = new JPanel();
+                panel.setOpaque(true);
+                panel.setBackground(Color.WHITE);
+                frame.add(panel, BorderLayout.CENTER);
                 frame.setVisible(true);
+                frame.toFront();
                 backdrop.update(true, true);
             });
             awaitOutline(frame, true);
@@ -147,8 +153,9 @@ class WindowsWindowCornersTest {
             var image = robot.createScreenCapture(area);
             Color reference = robot.getPixelColor(area.x - 20, area.y + 20);
             assertTrue(reference.getBlue() - reference.getRed() > 100, "Test background must be visible");
-            assertTrue(new Color(image.getRGB(area.width / 2, area.height / 2)).getRed() > 180,
-                    "Test window must be visible");
+            var center = new Color(image.getRGB(area.width / 2, area.height / 2));
+            assertTrue(center.getRed() > 180 && center.getGreen() > 180 && center.getBlue() > 180,
+                    "Test window must be visible: " + center);
             for (int x : new int[]{1, area.width - 2}) {
                 for (int y : new int[]{1, area.height - 2}) {
                     var pixel = new Color(image.getRGB(x, y));
