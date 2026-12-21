@@ -21,7 +21,6 @@ final class WindowsWindowCorners extends ComponentAdapter {
     private final Window window;
     private boolean nativeCorners;
     private boolean ownsRegion;
-    private boolean masked;
 
     private WindowsWindowCorners(Window window) {
         this.window = window;
@@ -56,7 +55,7 @@ final class WindowsWindowCorners extends ComponentAdapter {
         window.addPropertyChangeListener("graphicsConfiguration", event -> SwingUtilities.invokeLater(corners::refresh));
         window.addWindowListener(new WindowAdapter() {
             @Override public void windowClosed(WindowEvent event) {
-                corners.nativeCorners = corners.ownsRegion = corners.masked = false;
+                corners.nativeCorners = corners.ownsRegion = false;
             }
         });
         if (window.isShowing()) corners.refresh();
@@ -77,18 +76,16 @@ final class WindowsWindowCorners extends ComponentAdapter {
         return new RoundRectangle2D.Double(0, 0, width, height, DIAMETER, DIAMETER);
     }
 
-    static boolean rounded(Window window) {
-        int state = window instanceof Frame frame ? frame.getExtendedState() : Frame.NORMAL;
-        return (state & Frame.MAXIMIZED_BOTH) == 0
-                && window.getGraphicsConfiguration().getDevice().getFullScreenWindow() != window;
-    }
-
     private void refresh() {
         if (!window.isShowing() || nativeCorners) return;
         int state = window instanceof Frame frame ? frame.getExtendedState() : Frame.NORMAL;
         if ((state & Frame.ICONIFIED) != 0) return;
         var device = window.getGraphicsConfiguration().getDevice();
-        var shape = outline(window.getWidth(), window.getHeight(), state, device.getFullScreenWindow() == window);
+        // Acrylic is composed across the entire layered HWND. Match that
+        // outline so the foreground fills the same area as the material.
+        boolean glass = !window.isOpaque() && WorkbenchGlass.active(((RootPaneContainer) window).getRootPane());
+        var shape = glass ? null
+                : outline(window.getWidth(), window.getHeight(), state, device.getFullScreenWindow() == window);
         boolean undecorated = window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated();
         try {
             // Layered acrylic windows do not receive automatic DWM rounding.
@@ -127,21 +124,10 @@ final class WindowsWindowCorners extends ComponentAdapter {
         }
     }
 
-    private void updateMask(HWND hwnd, HRGN region) {
-        if (region == null && !masked) return;
-        try {
-            if (WindowsWindowBackdrop.mask(hwnd, region)) masked = region != null;
-        } catch (RuntimeException | LinkageError unavailable) {
-            LoggerFactory.getLogger(WindowsWindowCorners.class).debug("Backdrop mask unavailable", unavailable);
-        }
-    }
-
     // GetWindowRect includes the non-client area in device pixels.
     private void applyRegion(boolean rounded) {
-        if (!rounded && !ownsRegion && !masked) return;
+        if (!rounded && !ownsRegion) return;
         var hwnd = new HWND(Native.getWindowPointer(window));
-        boolean glass = !window.isOpaque() && WorkbenchGlass.active(((RootPaneContainer) window).getRootPane());
-        if (!rounded || !glass) updateMask(hwnd, null);
         if (!rounded) {
             if (User32.INSTANCE.SetWindowRgn(hwnd, null, true) != 0) ownsRegion = false;
             return;
@@ -158,7 +144,6 @@ final class WindowsWindowCorners extends ComponentAdapter {
         // SetWindowRgn transfers ownership to Windows only on success.
         boolean transferred = false;
         try {
-            if (glass) updateMask(hwnd, region);
             transferred = User32.INSTANCE.SetWindowRgn(hwnd, region, true) != 0;
             if (transferred) ownsRegion = true;
         } finally {

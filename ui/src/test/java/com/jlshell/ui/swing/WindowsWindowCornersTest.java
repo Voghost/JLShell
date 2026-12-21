@@ -71,7 +71,7 @@ class WindowsWindowCornersTest {
     @Test
     @EnabledOnOs(OS.WINDOWS)
     @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
-    void glassFrameAndDialogFollowResizeMaximizeAndRestore() throws Exception {
+    void opaqueCornersReturnAfterDisablingGlass() throws Exception {
         var device = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)
@@ -87,6 +87,7 @@ class WindowsWindowCornersTest {
             owner.setSize(600, 400);
             owner.setVisible(true);
             backdrop.update(true, false);
+            backdrop.update(false, false);
             return owner;
         }).get(10, TimeUnit.SECONDS);
         try {
@@ -101,7 +102,7 @@ class WindowsWindowCornersTest {
             }
             JDialog dialog = SwingExecutors.supplyOnEdtAsync(() -> {
                 JDialog settings = new JDialog(frame, "Settings");
-                new TerminalBackdrop(settings).prepare(true);
+                settings.setUndecorated(true);
                 SwingDialogChrome.configure(settings);
                 settings.setSize(420, 260);
                 settings.setVisible(true);
@@ -116,57 +117,66 @@ class WindowsWindowCornersTest {
     @Test
     @EnabledOnOs(OS.WINDOWS)
     @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
-    void glassCornersExposeTheBackgroundOnScreen() throws Exception {
+    void glassSoftensDesktopDetailOnScreen() throws Exception {
         var robot = new Robot();
-        var blue = new Color(12, 96, 190);
         var background = new JFrame();
         var frame = new JFrame();
         try {
             SwingUtilities.invokeAndWait(() -> {
                 SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
                 background.setUndecorated(true);
-                background.getContentPane().setBackground(blue);
+                background.setContentPane(new JPanel() {
+                    @Override protected void paintComponent(Graphics graphics) {
+                        graphics.setColor(Color.BLACK);
+                        graphics.fillRect(0, 0, getWidth(), getHeight());
+                        graphics.setColor(Color.WHITE);
+                        for (int x = 0; x < getWidth() / 2; x += 8) graphics.fillRect(x, 0, 4, getHeight());
+                        graphics.fillRect(getWidth() / 2, 0, getWidth(), getHeight());
+                    }
+                });
                 background.setSize(480, 340);
                 background.setLocationRelativeTo(null);
                 background.setVisible(true);
+            });
+            robot.waitForIdle();
+            var area = new Rectangle(background.getX() + 60, background.getY() + 50, 360, 240);
+            int before = stripeContrast(robot.createScreenCapture(area));
+            assertTrue(before > 180, "Background stripes must be visible");
+            SwingUtilities.invokeAndWait(() -> {
                 var backdrop = new TerminalBackdrop(frame);
                 backdrop.prepare(true);
-                frame.setSize(360, 240);
-                frame.setLocationRelativeTo(background);
-                // AWT makes the content pane non-opaque on layered windows.
-                // Paint a real child, as the workbench does.
-                var panel = new JPanel();
-                panel.setOpaque(true);
-                panel.setBackground(Color.WHITE);
-                frame.add(panel, BorderLayout.CENTER);
+                frame.setBounds(area);
                 frame.setVisible(true);
                 frame.toFront();
                 backdrop.update(true, true);
             });
-            awaitOutline(frame, true);
             robot.waitForIdle();
-            robot.delay(450);
+            robot.delay(600);
             org.junit.jupiter.api.Assumptions.assumeTrue(SwingExecutors.supplyOnEdtAsync(
                     () -> WorkbenchGlass.active(frame.getRootPane())).get(3, TimeUnit.SECONDS),
                     "Windows transparency disabled");
-            Rectangle area = SwingExecutors.supplyOnEdtAsync(frame::getBounds).get(3, TimeUnit.SECONDS);
+            awaitOutline(frame, false);
             var image = robot.createScreenCapture(area);
-            Color reference = robot.getPixelColor(area.x - 20, area.y + 20);
-            assertTrue(reference.getBlue() - reference.getRed() > 100, "Test background must be visible");
-            var center = new Color(image.getRGB(area.width / 2, area.height / 2));
-            assertTrue(center.getRed() > 180 && center.getGreen() > 180 && center.getBlue() > 180,
-                    "Test window must be visible: " + center);
-            for (int x : new int[]{1, area.width - 2}) {
-                for (int y : new int[]{1, area.height - 2}) {
-                    var pixel = new Color(image.getRGB(x, y));
-                    assertEquals(reference.getRed(), pixel.getRed(), 4, "Red at " + x + "," + y);
-                    assertEquals(reference.getGreen(), pixel.getGreen(), 4, "Green at " + x + "," + y);
-                    assertEquals(reference.getBlue(), pixel.getBlue(), 4, "Blue at " + x + "," + y);
-                }
-            }
+            int after = stripeContrast(image);
+            int y = image.getHeight() / 2;
+            int bright = new Color(image.getRGB(image.getWidth() - 65, y)).getRed();
+            int striped = new Color(image.getRGB(65, y)).getRed();
+            assertTrue(bright - striped > 10, "The material must still show broad background tones");
+            assertTrue(after < before / 3, "Desktop detail remained sharp: " + before + " -> " + after);
         } finally {
             SwingUtilities.invokeAndWait(() -> { frame.dispose(); background.dispose(); });
         }
+    }
+
+    private static int stripeContrast(java.awt.image.BufferedImage image) {
+        int y = image.getHeight() / 2;
+        int low = 255, high = 0;
+        for (int x = 40; x < image.getWidth() / 2 - 40; x++) {
+            int red = new Color(image.getRGB(x, y)).getRed();
+            low = Math.min(low, red);
+            high = Math.max(high, red);
+        }
+        return high - low;
     }
 
     interface RegionReader extends StdCallLibrary {
