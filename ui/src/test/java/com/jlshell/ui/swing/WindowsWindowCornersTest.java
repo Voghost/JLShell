@@ -39,6 +39,33 @@ class WindowsWindowCornersTest {
     @Test
     @EnabledOnOs(OS.WINDOWS)
     @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
+    void disablingGlassRestoresOpaqueSurfaceWithoutRecreatingWindow() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var frame = new JFrame("Text rendering");
+            try {
+                var backdrop = new TerminalBackdrop(frame);
+                backdrop.prepare(true);
+                frame.setSize(480, 320);
+                frame.setVisible(true);
+                var handle = com.sun.jna.Native.getWindowPointer(frame);
+                for (int cycle = 0; cycle < 2; cycle++) {
+                    backdrop.update(true, false);
+                    assertEquals(WorkbenchGlass.active(frame.getRootPane()), !frame.isOpaque());
+                    backdrop.update(false, false);
+                    assertFalse(WorkbenchGlass.active(frame.getRootPane()));
+                    assertTrue(frame.isOpaque());
+                    assertEquals(handle, com.sun.jna.Native.getWindowPointer(frame));
+                }
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
     void glassFrameAndDialogFollowResizeMaximizeAndRestore() throws Exception {
         var device = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
         org.junit.jupiter.api.Assumptions.assumeTrue(

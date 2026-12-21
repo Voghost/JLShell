@@ -7,8 +7,10 @@ import com.sun.jna.Pointer;
 import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.WinReg;
 import com.sun.jna.win32.StdCallLibrary;
+import java.awt.Color;
 import java.awt.Toolkit;
 import java.awt.Window;
+import javax.swing.UIManager;
 
 /** AWT uses a layered HWND for per-pixel windows. Do not set whole-window opacity. */
 final class WindowsWindowBackdrop {
@@ -20,18 +22,33 @@ final class WindowsWindowBackdrop {
         boolean SetWindowCompositionAttribute(Pointer hwnd, Pointer data);
     }
 
+    private static boolean allowed() {
+        return !Boolean.TRUE.equals(Toolkit.getDefaultToolkit().getDesktopProperty("win.highContrast.on"))
+                && (!Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency")
+                || Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != 0);
+    }
+
     static boolean apply(Window window, boolean enabled, boolean light, int strength) {
-        if (window.isOpaque()) return false;
-        Pointer hwnd = Native.getWindowPointer(window);
-        if (hwnd == null || Pointer.nativeValue(hwnd) == 0) return false;
-        var api = Native.load("user32", Composition.class);
-        if (!enabled || Boolean.TRUE.equals(Toolkit.getDefaultToolkit().getDesktopProperty("win.highContrast.on"))
-                || (Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency")
-                && Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") == 0)) {
-            accent(api, hwnd, DISABLED, 0);
-            return false;
+        boolean active = false;
+        try {
+            boolean useGlass = enabled && allowed();
+            if (window.isOpaque()) {
+                if (!useGlass) return false;
+                window.setBackground(new Color(0, true));
+            }
+            Pointer hwnd = Native.getWindowPointer(window);
+            if (hwnd == null || Pointer.nativeValue(hwnd) == 0) return false;
+            var api = Native.load("user32", Composition.class);
+            if (useGlass) active = enable(api, hwnd, light, strength);
+            if (!active) accent(api, hwnd, DISABLED, 0);
+            return active;
+        } finally {
+            // Removing the accent alone leaves AWT painting to an alpha buffer.
+            // Restore the opaque surface so LCD text works even without a restart.
+            if (!active && !window.isOpaque()) {
+                window.setBackground(new Color(UIManager.getColor("Panel.background").getRGB()));
+            }
         }
-        return enable(api, hwnd, light, strength);
     }
 
     static boolean enable(Composition api, Pointer hwnd, boolean light, int strength) {
