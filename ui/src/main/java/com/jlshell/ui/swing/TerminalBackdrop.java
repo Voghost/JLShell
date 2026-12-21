@@ -20,7 +20,7 @@ final class TerminalBackdrop {
     private final MacWindowBackdrop mac = SystemInfo.isMacOS ? new MacWindowBackdrop() : null;
     private final Timer restore = new Timer(120, event -> apply());
     private long revision;
-    private boolean requested, light;
+    private boolean requested, light, layeredCapable;
 
     TerminalBackdrop(Window window) {
         this.window = window;
@@ -71,6 +71,8 @@ final class TerminalBackdrop {
                 window.setBackground(new Color(0, true));
                 root.setWindowDecorationStyle(window instanceof JFrame ? JRootPane.FRAME : JRootPane.PLAIN_DIALOG);
                 if (FlatNativeWindowBorder.isSupported()) new FlatWindowResizer.WindowResizer(root);
+                layeredCapable = true;
+                requested = true;
             } catch (RuntimeException | LinkageError unavailable) {
                 root.setWindowDecorationStyle(JRootPane.NONE);
                 window.setBackground(UIManager.getColor("Panel.background"));
@@ -100,7 +102,7 @@ final class TerminalBackdrop {
     private void apply() {
         if (!window.isDisplayable() || (requested && !window.isShowing())) return;
         long current = ++revision;
-        if (!requested) ready(current, false, null);
+        if (!requested && mac != null) ready(current, false, null);
         try {
             int strength = WorkbenchGlass.strength(root);
             if (mac != null) {
@@ -108,7 +110,11 @@ final class TerminalBackdrop {
                 mac.apply(title, requested, light, strength).whenComplete((active, error) ->
                         SwingUtilities.invokeLater(() -> ready(current, Boolean.TRUE.equals(active), error)));
             } else {
-                ready(current, WindowsWindowBackdrop.apply(window, requested, light, strength), null);
+                boolean active = layeredCapable && WindowsWindowBackdrop.apply(window, requested, light, strength);
+                if (active && Boolean.TRUE.equals(root.getClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE))) {
+                    WindowsWindowCorners.afterComposition(root);
+                }
+                ready(current, active, null);
             }
         } catch (LinkageError | RuntimeException error) {
             ready(current, false, error);

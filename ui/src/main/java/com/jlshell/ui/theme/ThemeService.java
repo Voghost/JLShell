@@ -36,7 +36,13 @@ public class ThemeService {
     private final ColorSchemeRegistry registry;
     public static final int MIN_TERMINAL_OPACITY_PERCENT = 100 - GlassTransparency.MAX_TERMINAL;
     public static final int DEFAULT_TERMINAL_TRANSPARENCY = 27;
-    public static final double DEFAULT_TERMINAL_OPACITY = (100 - DEFAULT_TERMINAL_TRANSPARENCY) / 100d;
+    // Layered HWNDs cannot use the opaque Java2D LCD text pipeline. Opt in on Windows.
+    public static final double DEFAULT_TERMINAL_OPACITY = initialOpacity(
+            System.getProperty("os.name", "").startsWith("Windows"));
+
+    static double initialOpacity(boolean windows) {
+        return windows ? 1d : (100 - DEFAULT_TERMINAL_TRANSPARENCY) / 100d;
+    }
     private static final String BACKGROUND_OPACITY = "terminal.background.opacity";
     private long schemeRevision;
 
