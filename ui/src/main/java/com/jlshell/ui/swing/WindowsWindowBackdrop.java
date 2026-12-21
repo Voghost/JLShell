@@ -6,6 +6,8 @@ import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.WinReg;
+import com.sun.jna.platform.win32.WinDef.HRGN;
+import com.sun.jna.platform.win32.WinDef.HWND;
 import com.sun.jna.win32.StdCallLibrary;
 import java.awt.Color;
 import java.awt.Toolkit;
@@ -20,6 +22,31 @@ final class WindowsWindowBackdrop {
 
     interface Composition extends StdCallLibrary {
         boolean SetWindowCompositionAttribute(Pointer hwnd, Pointer data);
+    }
+
+    interface BlurBehind extends StdCallLibrary {
+        int DwmEnableBlurBehindWindow(HWND hwnd, Pointer settings);
+    }
+
+    // The accent provides the material. Give DWM the same client mask as the
+    // undecorated HWND before SetWindowRgn takes ownership of the region.
+    static boolean mask(BlurBehind api, HWND hwnd, HRGN region) {
+        int enable = 1, blurRegion = 2;
+        try (var settings = new Memory(Native.POINTER_SIZE == 8 ? 24 : 16)) {
+            settings.clear();
+            settings.setInt(0, region == null ? enable : enable | blurRegion);
+            settings.setInt(4, region == null ? 0 : 1);
+            if (region != null) settings.setPointer(8, region.getPointer());
+            return api.DwmEnableBlurBehindWindow(hwnd, settings) >= 0;
+        }
+    }
+
+    private static class Dwm {
+        static final BlurBehind API = Native.load("dwmapi", BlurBehind.class);
+    }
+
+    static boolean mask(HWND hwnd, HRGN region) {
+        return mask(Dwm.API, hwnd, region);
     }
 
     private static boolean allowed() {
