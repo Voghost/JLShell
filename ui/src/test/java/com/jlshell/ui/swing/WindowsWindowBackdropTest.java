@@ -11,6 +11,24 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowsWindowBackdropTest {
+    @Test void restoringAWindowDisablesRectangularAccentForEveryStrengthAndTheme() {
+        var handle = Pointer.createConstant(42);
+        for (boolean light : new boolean[]{false, true}) {
+            for (int strength : new int[]{GlassStyle.SOFT, GlassStyle.STANDARD, GlassStyle.STRONG}) {
+                var states = new ArrayList<Integer>();
+                WindowsWindowBackdrop.Composition api = (hwnd, data) -> {
+                    states.add(data.getPointer(Native.POINTER_SIZE).getInt(0));
+                    return true;
+                };
+                assertTrue(WindowsWindowBackdrop.configure(api, handle, true, true, light, strength));
+                assertTrue(WindowsWindowBackdrop.configure(api, handle, true, false, light, strength));
+                assertTrue(WindowsWindowBackdrop.configure(api, handle, true, true, light, strength));
+                assertFalse(WindowsWindowBackdrop.configure(api, handle, false, true, light, strength));
+                assertEquals(List.of(0, strength == GlassStyle.SOFT ? 3 : 4, 0, 0), states);
+            }
+        }
+    }
+
     @Test void passesTheRoundedRegionToDwmAndClearsItOnRestore() {
         var window = new HWND(Pointer.createConstant(41));
         var region = new HRGN();

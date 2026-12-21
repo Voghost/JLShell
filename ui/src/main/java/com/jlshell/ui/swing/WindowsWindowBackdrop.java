@@ -28,8 +28,8 @@ final class WindowsWindowBackdrop {
         int DwmEnableBlurBehindWindow(HWND hwnd, Pointer settings);
     }
 
-    // The accent provides the material. Give DWM the same client mask as the
-    // undecorated HWND before SetWindowRgn takes ownership of the region.
+    // The rounded material is independent of the rectangular accent. DWM
+    // copies the region before SetWindowRgn takes ownership of it.
     static boolean mask(BlurBehind api, HWND hwnd, HRGN region) {
         int enable = 1, blurRegion = 2;
         try (var settings = new Memory(Native.POINTER_SIZE == 8 ? 24 : 16)) {
@@ -55,7 +55,7 @@ final class WindowsWindowBackdrop {
                 || Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != 0);
     }
 
-    static boolean apply(Window window, boolean enabled, boolean light, int strength) {
+    static boolean apply(Window window, boolean enabled, boolean rounded, boolean light, int strength) {
         boolean active = false;
         try {
             boolean useGlass = enabled && allowed();
@@ -66,8 +66,7 @@ final class WindowsWindowBackdrop {
             Pointer hwnd = Native.getWindowPointer(window);
             if (hwnd == null || Pointer.nativeValue(hwnd) == 0) return false;
             var api = Native.load("user32", Composition.class);
-            if (useGlass) active = enable(api, hwnd, light, strength);
-            if (!active) accent(api, hwnd, DISABLED, 0);
+            active = configure(api, hwnd, useGlass, rounded, light, strength);
             return active;
         } finally {
             // Removing the accent alone leaves AWT painting to an alpha buffer.
@@ -76,6 +75,15 @@ final class WindowsWindowBackdrop {
                 window.setBackground(new Color(UIManager.getColor("Panel.background").getRGB()));
             }
         }
+    }
+
+    static boolean configure(Composition api, Pointer hwnd, boolean enabled, boolean rounded,
+                             boolean light, int strength) {
+        // Acrylic and BLUR cover the entire HWND, even outside SetWindowRgn.
+        // Clear any previous accent before the rounded region is installed.
+        if (enabled && !rounded && enable(api, hwnd, light, strength)) return true;
+        boolean cleared = accent(api, hwnd, DISABLED, 0);
+        return enabled && rounded && cleared;
     }
 
     static boolean enable(Composition api, Pointer hwnd, boolean light, int strength) {
