@@ -18,6 +18,7 @@ final class TerminalBackdrop {
     private final Window window;
     private final JRootPane root;
     private final MacWindowBackdrop mac = SystemInfo.isMacOS ? new MacWindowBackdrop() : null;
+    private WindowsWorkbenchLayers layers;
     private final Timer restore = new Timer(120, event -> apply());
     private long revision;
     private boolean requested, light, layeredCapable;
@@ -88,6 +89,12 @@ final class TerminalBackdrop {
         else ((JDialog) window).setUndecorated(value);
     }
 
+    void setWindowBars(JComponent header, JComponent status) {
+        if (layeredCapable && window instanceof JFrame frame) {
+            layers = new WindowsWorkbenchLayers(frame, header, status);
+        }
+    }
+
     void update(TerminalColorScheme scheme) {
         update(scheme.opacity() < 1, scheme.isLight());
     }
@@ -111,7 +118,9 @@ final class TerminalBackdrop {
                 mac.apply(title, requested, light, strength).whenComplete((active, error) ->
                         SwingUtilities.invokeLater(() -> ready(current, Boolean.TRUE.equals(active), error)));
             } else {
-                boolean active = layeredCapable && WindowsWindowBackdrop.apply(window, requested, light, strength);
+                boolean active = layeredCapable && (layers != null
+                        ? layers.apply(requested, light, strength)
+                        : WindowsWindowBackdrop.apply(window, requested, light, strength));
                 if (active && Boolean.TRUE.equals(root.getClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE))) {
                     WindowsWindowCorners.afterComposition(root);
                 }

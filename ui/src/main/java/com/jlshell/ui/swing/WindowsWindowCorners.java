@@ -17,7 +17,8 @@ import org.slf4j.LoggerFactory;
 
 /** Clip the window itself, including the caption, backdrop and status bar. EDT only. */
 final class WindowsWindowCorners extends ComponentAdapter {
-    private static final int DIAMETER = 24;
+    static final int RADIUS = 8;
+    private static final int DIAMETER = RADIUS * 2;
     private final Window window;
     private boolean nativeCorners;
     private boolean ownsRegion;
@@ -81,10 +82,12 @@ final class WindowsWindowCorners extends ComponentAdapter {
         int state = window instanceof Frame frame ? frame.getExtendedState() : Frame.NORMAL;
         if ((state & Frame.ICONIFIED) != 0) return;
         var device = window.getGraphicsConfiguration().getDevice();
-        // Acrylic is composed across the entire layered HWND. Match that
-        // outline so the foreground fills the same area as the material.
-        boolean glass = !window.isOpaque() && WorkbenchGlass.active(((RootPaneContainer) window).getRootPane());
-        var shape = glass ? null
+        // Only a window carrying its own rectangular accent must stay square.
+        // The workbench material has a separate HWND inside the two bars.
+        JRootPane root = ((RootPaneContainer) window).getRootPane();
+        boolean fullAccent = !window.isOpaque() && WorkbenchGlass.active(root)
+                && root.getClientProperty(WindowsWorkbenchLayers.class) == null;
+        var shape = fullAccent ? null
                 : outline(window.getWidth(), window.getHeight(), state, device.getFullScreenWindow() == window);
         boolean undecorated = window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated();
         try {

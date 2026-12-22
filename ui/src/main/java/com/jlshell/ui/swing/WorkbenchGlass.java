@@ -103,7 +103,15 @@ final class WorkbenchGlass {
     }
 
     static void paintFrame(JComponent target, Graphics graphics, boolean titleBar) {
-        int percent = transparency(target);
+        paintFrame(target, graphics, titleBar, transparency(target));
+    }
+
+    // The native material on Windows stops at the two workbench bars.
+    static void paintSolidBar(JComponent target, Graphics graphics, boolean titleBar) {
+        paintFrame(target, graphics, titleBar, 0);
+    }
+
+    private static void paintFrame(JComponent target, Graphics graphics, boolean titleBar, int percent) {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             // Replace, never blend over an earlier pass. Otherwise the title bar and

@@ -22,7 +22,7 @@ final class WindowsWindowBackdrop {
         boolean SetWindowCompositionAttribute(Pointer hwnd, Pointer data);
     }
 
-    private static boolean allowed() {
+    static boolean allowed() {
         return !Boolean.TRUE.equals(Toolkit.getDefaultToolkit().getDesktopProperty("win.highContrast.on"))
                 && (!Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency")
                 || Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != 0);
@@ -45,10 +45,12 @@ final class WindowsWindowBackdrop {
         } finally {
             // Removing the accent alone leaves AWT painting to an alpha buffer.
             // Restore the opaque surface so LCD text works even without a restart.
-            if (!active && !window.isOpaque()) {
-                window.setBackground(new Color(UIManager.getColor("Panel.background").getRGB()));
-            }
+            if (!active) restoreOpaque(window);
         }
+    }
+
+    static void restoreOpaque(Window window) {
+        if (!window.isOpaque()) window.setBackground(new Color(UIManager.getColor("Panel.background").getRGB()));
     }
 
     static boolean enable(Composition api, Pointer hwnd, boolean light, int strength) {
