@@ -622,6 +622,25 @@ jobs:
       - name: Install WiX Toolset
         run: choco install wixtoolset --no-progress -y
 
+      - name: Check Windows workbench frame and native backdrop
+        shell: bash
+        run: >-
+          mvn -B -ntp -pl ui -am
+          -Dtest=WindowsWindowCornersTest,WindowsWorkbenchBorderTest,WindowsWindowBackdropTest,WorkbenchGlassTest
+          -Dsurefire.failIfNoSpecifiedTests=false -Djlshell.ui.smoke=true
+          "-DargLine=--add-exports=java.desktop/sun.swing=ALL-UNNAMED --add-opens=java.desktop/sun.swing=ALL-UNNAMED --add-opens=java.desktop/javax.swing=ALL-UNNAMED"
+          test
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-frame-check
+          path: |
+            ui/target/ui-smoke/windows-workbench-frame.png
+            ui/target/surefire-reports/TEST-com.jlshell.ui.swing.WindowsWindowCornersTest.xml
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Set version from input
         shell: bash
         run: mvn versions:set -DnewVersion=${VERSION} -q
