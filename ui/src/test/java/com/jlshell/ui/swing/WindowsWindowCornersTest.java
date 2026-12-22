@@ -169,10 +169,12 @@ class WindowsWindowCornersTest {
                 var folder = Files.createDirectories(Path.of("target/ui-smoke"));
                 ImageIO.write(shot, "png", folder.resolve("windows-workbench-frame.png").toFile());
             }
-            assertTrue(new Color(shot.getRGB(28, shot.getHeight() / 2)).getRed() < 250, "missing outer shadow");
-            assertTrue(new Color(shot.getRGB(32, shot.getHeight() / 2)).getRed() < 218, "missing left border");
+            int left = frame.getX() - background.getX();
+            assertTrue(new Color(shot.getRGB(left - 4, shot.getHeight() / 2)).getRed() < 250, "missing outer shadow");
+            assertTrue(new Color(shot.getRGB(left, shot.getHeight() / 2)).getRed() < 218, "missing left border");
+            boolean allowed = WindowsWindowBackdrop.allowed();
             SwingUtilities.invokeAndWait(() -> {
-                if (!WindowsWindowBackdrop.allowed()) {
+                if (!allowed) {
                     assertTrue(frame.isOpaque());
                     assertFalse(WorkbenchGlass.active(frame.getRootPane()));
                     return;
@@ -183,7 +185,8 @@ class WindowsWindowCornersTest {
             });
             robot.waitForIdle();
             SwingUtilities.invokeAndWait(() -> {
-                if (WorkbenchGlass.active(frame.getRootPane())) checkWorkbenchLayers(frame);
+                assertEquals(allowed, WorkbenchGlass.active(frame.getRootPane()), "unexpected backdrop state after resize");
+                if (allowed) checkWorkbenchLayers(frame);
                 frame.setVisible(false);
             });
             robot.waitForIdle();

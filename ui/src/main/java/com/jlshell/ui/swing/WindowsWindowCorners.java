@@ -92,10 +92,11 @@ final class WindowsWindowCorners extends ComponentAdapter {
         boolean undecorated = window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated();
         try {
             // Layered acrylic windows do not receive automatic DWM rounding.
-            if (undecorated && (!ownsRegion || !window.isOpaque())
-                    && device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
+            if (undecorated && device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
                 try {
                     window.setShape(shape);
+                    // AWT replaced our region. Keep its logical shape current after disabling glass.
+                    ownsRegion = false;
                     if (window.isOpaque()) return;
                     // AWT stores a logical Shape. Apply an exact device-pixel region to the
                     // composition surface too, including after DPI changes and restore.
