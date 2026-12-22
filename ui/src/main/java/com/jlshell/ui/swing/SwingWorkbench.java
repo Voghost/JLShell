@@ -1,6 +1,7 @@
 package com.jlshell.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.util.SystemInfo;
 import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.support.RecentApplicationLogs;
 import com.jlshell.plugin.loader.PluginNotifications;
@@ -195,7 +196,8 @@ public final class SwingWorkbench implements AutoCloseable {
     private SwingStatusBar status;
     private final JPanel mainToolbar = new JPanel(new BorderLayout()) {
         @Override protected void paintComponent(Graphics graphics) {
-            WorkbenchGlass.paintFrame(this, graphics, true);
+            if (SystemInfo.isWindows) WorkbenchGlass.paintSolidBar(this, graphics, true);
+            else WorkbenchGlass.paintFrame(this, graphics, true);
         }
     };
     private final java.util.concurrent.CompletableFuture<Void> firstPaint = new java.util.concurrent.CompletableFuture<>();
@@ -489,6 +491,8 @@ public final class SwingWorkbench implements AutoCloseable {
                 .filter(java.util.Objects::nonNull).toList());
         normalBody.add(status, BorderLayout.SOUTH);
         frame.setContentPane(root);
+        backdrop.setWindowBars(mainToolbar, status);
+        WindowsWorkbenchBorder.install(frame);
         frame.setMinimumSize(new Dimension(640, 480));
         Rectangle screen = frame.getGraphicsConfiguration().getBounds();
         Insets screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(frame.getGraphicsConfiguration());

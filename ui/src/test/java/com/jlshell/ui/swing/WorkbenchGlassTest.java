@@ -16,6 +16,36 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkbenchGlassTest {
+    @Test void solidBarsKeepTheThemeColorsWhileTheBodyRemainsTranslucent() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (var theme : new AppTheme[]{AppTheme.LIGHT, AppTheme.DARK}) {
+                SwingTheme.install(theme, "#3574f0", null, 13);
+                var root = new JRootPane();
+                var band = new JPanel();
+                root.setContentPane(band);
+                band.setSize(800, 30);
+                WorkbenchGlass.setTransparency(root, GlassStyle.MAX_CHROME);
+                root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, true);
+                var image = new BufferedImage(800, 90, BufferedImage.TYPE_INT_ARGB_PRE);
+                var g = image.createGraphics();
+                try {
+                    WorkbenchGlass.paintSolidBar(band, g, true);
+                    g.translate(0, 30);
+                    WorkbenchGlass.paintFrame(band, g, false);
+                    g.translate(0, 30);
+                    WorkbenchGlass.paintSolidBar(band, g, false);
+                } finally { g.dispose(); }
+                assertEquals(SwingTheme.color("headerTint").getRGB(), image.getRGB(0, 0));
+                assertEquals(SwingTheme.color("frame").getRGB(), image.getRGB(799, 29));
+                for (int x = 0; x < 800; x++) {
+                    assertEquals(255, image.getRGB(x, 15) >>> 24);
+                    assertTrue((image.getRGB(x, 45) >>> 24) < 255);
+                    assertEquals(SwingTheme.color("frame").getRGB(), image.getRGB(x, 75));
+                }
+            }
+        });
+    }
+
     @Test void glassResponsePreservesLayerRatiosAndSliderLimits() {
         for (int max : new int[]{GlassStyle.MAX_CHROME, GlassStyle.MAX_MENU, GlassTransparency.MAX_TERMINAL}) {
             assertEquals(0, GlassTransparency.effectivePercent(0, max));
