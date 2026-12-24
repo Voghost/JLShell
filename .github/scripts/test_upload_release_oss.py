@@ -90,6 +90,12 @@ class ReleaseUploadTest(unittest.TestCase):
             self.assertEqual(item["sha256"], hashlib.sha256(data).hexdigest())
             self.assertEqual(manifest["objects"][name], {k: item[k] for k in ("url", "size", "sha256")})
 
+    def test_recovery_never_overwrites_oss(self):
+        self.env["RELEASE_MAC_FALLBACK"] = "123:sha"
+        self.publish()
+        for call in self.put.call_args_list:
+            self.assertEqual(call.kwargs["headers"]["x-oss-forbid-overwrite"], "true")
+
     def test_stable_prunes_only_after_all_uploads(self):
         self.env.update(RELEASE_CHANNEL="stable", JLSHELL_OSS_UPLOAD_WORKERS="1")
 

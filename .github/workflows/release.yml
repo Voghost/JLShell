@@ -1,5 +1,9 @@
 name: Release
-run-name: "${{ inputs.channel }} v${{ inputs.version }} · ${{ github.ref_name }}${{ inputs.build_only && ' · build only' || '' }}"
+run-name: "${{ inputs.channel }} v${{ inputs.version }} · ${{ github.ref_name }}${{ inputs.build_only && ' · build only' || '' }}${{ inputs.mac_fallback && ' · local macOS' || '' }}"
+
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.version }}-${{ inputs.build_only }}
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
@@ -57,6 +61,11 @@ on:
         required: true
         default: true
         type: boolean
+      mac_fallback:
+        description: 'Leave empty for normal builds. Beta recovery via resume_beta.py only (failed run ID:Mac ZIP SHA-256)'
+        required: false
+        type: string
+        default: ''
 
 env:
   VERSION: ${{ github.event.inputs.version }}
@@ -71,6 +80,7 @@ env:
 jobs:
   validate-release-notes:
     name: Validate notes and audit changes
+    if: ${{ !inputs.mac_fallback }}
     runs-on: ubuntu-latest
     outputs:
       previous_tag: ${{ steps.prepare.outputs.previous_tag }}
@@ -767,11 +777,45 @@ jobs:
             dist/JLShell-${{ env.VERSION }}-win-x64.zip
             dist/JLShell-${{ env.VERSION }}-win-x64.msi
 
+  # Resume a failed beta from the original tested commit, including its notes and Linux update JAR.
+  recover-mac:
+    name: Verify local macOS and restore CI packages
+    if: ${{ inputs.mac_fallback != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write # GitHub only exposes release drafts to writers
+    outputs:
+      source_sha: ${{ steps.collect.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test packaging and recovery scripts
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Verify source run, package hashes, architecture and version
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_FALLBACK: ${{ inputs.mac_fallback }}
+        run: python3 .github/scripts/resume_beta.py --collect
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-packages
+          path: artifacts/
+          if-no-files-found: error
+          compression-level: 0
+
   # ── Create GitHub Release ────────────────────────────────────────────────────
   release:
     name: Create Release
-    if: ${{ github.event.inputs.build_only != 'true' }}
-    needs: [build-mac, build-linux, build-windows]
+    if: >-
+      ${{ !cancelled() && !inputs.build_only &&
+          ((!inputs.mac_fallback && needs.build-mac.result == 'success' &&
+            needs.build-linux.result == 'success' && needs.build-windows.result == 'success') ||
+           (inputs.mac_fallback != '' && needs.recover-mac.result == 'success')) }}
+    needs: [build-mac, build-linux, build-windows, recover-mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -782,8 +826,10 @@ jobs:
           merge-multiple: true
 
       - name: Create Release
+        if: ${{ !inputs.mac_fallback }}
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           tag_name: v${{ env.VERSION }}
           name: JLShell v${{ env.VERSION }} ${{ github.event.inputs.channel == 'beta' && 'Beta' || '' }}
           draft: false
@@ -800,12 +846,23 @@ jobs:
             artifacts/JLShell-${{ env.VERSION }}-win-x64.msi
             artifacts/jlshell-app-${{ env.VERSION }}.jar
 
+      - name: Create recovered Beta without updating an existing release
+        if: ${{ inputs.mac_fallback != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.recover-mac.outputs.source_sha }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --prerelease --latest=false --title "JLShell v$VERSION Beta" \
+            --notes-file artifacts/github-release-body.md \
+            "artifacts/JLShell-$VERSION-"* "artifacts/jlshell-app-$VERSION.jar"
+
   # ── Upload assets to OSS and notify website ────────────────────────────────
   publish-oss:
     name: Upload OSS and Notify Website
     needs: [release]
     runs-on: ubuntu-latest
-    if: ${{ github.event.inputs.upload_to_oss == 'true' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && inputs.upload_to_oss }}
     permissions:
       contents: read
     steps:
@@ -830,6 +887,7 @@ jobs:
       - name: Upload release assets to Aliyun OSS
         id: oss_upload
         env:
+          RELEASE_MAC_FALLBACK: ${{ inputs.mac_fallback }}
           OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
           OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
           JLSHELL_OSS_ENDPOINT: ${{ vars.JLSHELL_OSS_ENDPOINT }}
