@@ -19,7 +19,7 @@ class WindowsWindowBackdropTest {
             var policy = data.getPointer(Native.POINTER_SIZE);
             int state = policy.getInt(0);
             states.add(state);
-            if (state == 4) assertEquals(0x40201815, policy.getInt(8));
+            if (state == 4) assertEquals(0x40221F1E, policy.getInt(8));
             return state == 3;
         };
         assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.STANDARD));
@@ -44,6 +44,6 @@ class WindowsWindowBackdropTest {
         };
         assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.SOFT));
         assertTrue(WindowsWindowBackdrop.enable(api, handle, true, GlassStyle.STRONG));
-        assertEquals(List.of(3, 0, 4, 0x18201815, 4, 0x96FFFFFF), states);
+        assertEquals(List.of(3, 0, 4, 0x18221F1E, 4, 0x96FFFFFF), states);
     }
 }

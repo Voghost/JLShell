@@ -55,7 +55,7 @@ final class WindowsWindowBackdrop {
 
     static boolean enable(Composition api, Pointer hwnd, boolean light, int strength) {
         // The terminal supplies the main tint. Acrylic requires a non-zero alpha (AABBGGRR).
-        int tint = light ? 0x00FFFFFF : 0x00201815;
+        int tint = light ? 0x00FFFFFF : 0x00221F1E; // dark canvas #1e1f22 in BGR order
         if (strength == GlassStyle.SOFT) {
             return accent(api, hwnd, BLUR, 0) || accent(api, hwnd, ACRYLIC, 0x18000000 | tint);
         }

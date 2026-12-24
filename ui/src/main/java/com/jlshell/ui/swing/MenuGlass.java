@@ -56,7 +56,7 @@ public final class MenuGlass {
                 g.setTransform(new java.awt.geom.AffineTransform());
                 g.setClip(null);
                 g.setComposite(AlphaComposite.DstOver);
-                g.setColor(new Color(tint.getGreen() < 128 ? 0x4b5671 : 0xa3b1c9));
+                g.setColor(new Color(tint.getGreen() < 128 ? 0x33353a : 0xa3b1c9));
                 g.fillRect(0, 0, width, height);
             } finally {
                 g.dispose();
@@ -129,8 +129,8 @@ public final class MenuGlass {
             Graphics2D g = result.createGraphics();
             try {
                 int alpha = Math.min(14, Math.round(transparency * .5f));
-                Color top = green < 128 ? new Color(173, 200, 245, alpha) : new Color(255, 255, 255, alpha * 2);
-                Color bottom = green < 128 ? new Color(6, 12, 24, alpha) : new Color(255, 255, 255, 0);
+                Color top = green < 128 ? new Color(195, 197, 203, alpha) : new Color(255, 255, 255, alpha * 2);
+                Color bottom = green < 128 ? new Color(25, 26, 29, alpha) : new Color(255, 255, 255, 0);
                 g.setPaint(new GradientPaint(0, 0, top, 0, height, bottom));
                 g.fillRect(0, 0, width, height);
             } finally {

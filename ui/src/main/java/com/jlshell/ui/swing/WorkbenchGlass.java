@@ -76,14 +76,18 @@ final class WorkbenchGlass {
     // their relative contrast even when the slider approaches its upper limit.
     static Color surface(Color base, double transparency, double weight) {
         if (transparency <= 0) return base;
-        double amount = Math.min(1, transparency * weight / 20);
+        // The dark palette already separates the frame, panels and editor. Vary
+        // only alpha so that enabling glass doesn't turn charcoal into navy.
+        if (base.getGreen() < 128) {
+            return tint(base, GlassTransparency.darkSurfacePercent(transparency, GlassStyle.MAX_CHROME) * weight);
+        }
         double transmission = GlassTransparency.effectivePercent(transparency, GlassStyle.MAX_CHROME) * weight;
+        double amount = Math.min(1, transparency * weight / 20);
         int r = base.getRed(), g = base.getGreen(), b = base.getBlue();
-        boolean light = g >= 128;
         return tint(new Color(
-                (int) Math.round(r + amount * (light ? (255 - r) * .55 : -r * .39)),
-                (int) Math.round(g + amount * (light ? (255 - g) * .61 : -g * .32)),
-                (int) Math.round(b + amount * (light ? (255 - b) * .86 : -b * .18))), transmission);
+                (int) Math.round(r + amount * (255 - r) * .55),
+                (int) Math.round(g + amount * (255 - g) * .61),
+                (int) Math.round(b + amount * (255 - b) * .86)), transmission);
     }
 
     static Color tint(Color color, double transparency) {

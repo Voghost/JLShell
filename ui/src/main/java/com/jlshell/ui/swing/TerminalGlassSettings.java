@@ -214,7 +214,7 @@ public final class TerminalGlassSettings extends JPanel implements AutoCloseable
             // The OS owns the real backdrop. Simulate its diffusion over the local swatch.
             int strength = previewStyle().strength();
             int alpha = 52 + 58 * strength;
-            g.setColor(scheme.isLight() ? new Color(255, 255, 255, alpha + 26) : new Color(8, 12, 32, alpha));
+            g.setColor(scheme.isLight() ? new Color(255, 255, 255, alpha + 26) : new Color(37, 40, 44, alpha));
             g.fillRect(0, 0, w, h);
             int x = Math.min(148, w / 4), top = 30;
             int outer = previewTransparency();

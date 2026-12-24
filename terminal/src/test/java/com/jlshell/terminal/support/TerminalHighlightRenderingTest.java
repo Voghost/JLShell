@@ -77,7 +77,7 @@ class TerminalHighlightRenderingTest {
                 catch (java.io.IOException error) { throw new AssertionError(error); }
                 service.update(service.config().withSelectionStyle(TerminalSelectionStyle.INVERSE));
                 assertTrue(settings.useInverseSelectionColor());
-                assertTrue(count(paint(widget), Color.WHITE) > 2000);
+                assertTrue(count(paint(widget), TerminalColorScheme.dark().foreground()) > 2000);
                 assertEquals(TerminalSelectionStyle.INVERSE, new TerminalHighlightService(storage).config().selectionStyle());
                 service.update(service.config().withSelectionStyle(TerminalSelectionStyle.SCHEME));
                 assertTrue(count(paint(widget), TerminalColorScheme.dark().selectionBackground()) > 2000);

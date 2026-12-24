@@ -37,8 +37,8 @@ final class GeneralSettingsPreview extends SettingsPreview {
         FontMetrics fm = g.getFontMetrics();
         int bar = titleHeight(fm);
         Color text = new Color(light ? 0x1E1F22 : 0xD1D3DA);
-        Color muted = new Color(light ? 0x60646D : 0xA7ABB5);
-        g.setColor(light ? new Color(248, 250, 255, 236) : new Color(31, 33, 40, 236));
+        Color muted = new Color(light ? 0x60646D : 0x9FA2A8);
+        g.setColor(light ? new Color(248, 250, 255, 236) : new Color(0x25282C));
         g.fillRect(0, 0, width, height);
         dots(g, text, bar / 2);
         int x = 56, y = baseline(fm, bar / 2);
