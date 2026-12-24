@@ -1,7 +1,10 @@
+import hashlib
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from resume_beta import draft_asset, remove_staging, validate_run, validate_tree
+from resume_beta import download, draft_asset, remove_staging, validate_run, validate_tree
 
 
 class ResumeBetaTest(unittest.TestCase):
@@ -52,6 +55,18 @@ class ResumeBetaTest(unittest.TestCase):
     def test_version_must_match(self):
         with self.assertRaises(ValueError):
             validate_run(self.run, self.jobs, "0.3.7")
+
+    @patch("resume_beta.subprocess.run")
+    def test_actions_artifacts_and_release_assets_use_distinct_media_types(self, command):
+        def respond(args, stdout, check):
+            stdout.write(b"payload")
+
+        command.side_effect = respond
+        with tempfile.TemporaryDirectory() as tmp:
+            for endpoint, media in (("actions/artifacts/1/zip", "application/json"),
+                                    ("releases/assets/2", "application/octet-stream")):
+                download(endpoint, Path(tmp) / endpoint.split("/")[-1], hashlib.sha256(b"payload").hexdigest())
+                self.assertIn("Accept: " + media, command.call_args.args[0])
 
     @patch("resume_beta.api")
     def test_existing_tag_or_release_blocks_dispatch(self, api):
