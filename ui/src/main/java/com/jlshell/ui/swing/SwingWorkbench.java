@@ -143,8 +143,8 @@ public final class SwingWorkbench implements AutoCloseable {
                     g.setColor(SwingTheme.color("treeHover"));
                     g.fillRoundRect(4, bounds.y, Math.max(0, getWidth() - 8), bounds.height, 6, 6);
                 }
-                super.paintComponent(g);
             } finally { g.dispose(); }
+            super.paintComponent(graphics);
         }
     };
     private final JTextField search = new JTextField();
@@ -171,16 +171,20 @@ public final class SwingWorkbench implements AutoCloseable {
         }
     };
     private final JPanel headerMenus = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-    private final JPanel workspace = new IslandPanel(new CardLayout(), "canvas");
+    // The transparent tab strip shares the side panel tone. Each session paints its own canvas.
+    private final IslandPanel workspace = IslandPanel.workbench(new CardLayout(),
+            SystemInfo.isWindows ? "canvas" : "panel", "frame");
     private final JPanel welcome = new JPanel(new BorderLayout());
     private final JButton welcomeFolder = new JButton();
-    private final JPanel welcomeTools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
-    private final JPanel connectionSection = new IslandPanel(new BorderLayout(), "panel");
+    private final JPanel welcomeTools = SystemInfo.isWindows ? new WelcomeStrip(8)
+            : new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
+    private final JButton welcomeCreate = new JButton();
+    private final JPanel connectionSection = IslandPanel.workbench(new BorderLayout(), "panel", "frame");
     private boolean connectionsVisible = true;
     private double sidebarSplitRatio = -1;
     private String navigationBeforeFocus;
     private final ResizeSplitPane sidebarSections = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
-    private final JPanel programNavigation = new IslandPanel(new CardLayout(), "canvas");
+    private final JPanel programNavigation = IslandPanel.workbench(new CardLayout(), "canvas", "frame");
     private final JPanel programBody = new JPanel(new CardLayout());
     private final JPanel programWorkspace = new JPanel(new BorderLayout());
     private final JLabel programTitle = new JLabel();
@@ -194,7 +198,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel recent = new JPanel();
     private final JPanel favorites = new JPanel();
     private SwingStatusBar status;
-    private final JPanel mainToolbar = new JPanel(new BorderLayout()) {
+    private final JPanel mainToolbar = new WorkbenchBar(new BorderLayout()) {
         @Override protected void paintComponent(Graphics graphics) {
             if (SystemInfo.isWindows) WorkbenchGlass.paintSolidBar(this, graphics, true);
             else WorkbenchGlass.paintFrame(this, graphics, true);
@@ -203,8 +207,9 @@ public final class SwingWorkbench implements AutoCloseable {
     private final java.util.concurrent.CompletableFuture<Void> firstPaint = new java.util.concurrent.CompletableFuture<>();
     private final JPanel root = new JPanel(new BorderLayout()) {
         @Override protected void paintComponent(Graphics graphics) {
-            if (WorkbenchGlass.transparency(this) == 0) super.paintComponent(graphics);
-            else WorkbenchGlass.paintFrame(this, graphics, false);
+            // AWT may clear the content pane's opaque flag when switching native
+            // surfaces. Always cover the whole client area, including the rails.
+            WorkbenchGlass.paintFrame(this, graphics, false);
         }
 
         @Override protected void paintChildren(Graphics graphics) {
@@ -215,13 +220,13 @@ public final class SwingWorkbench implements AutoCloseable {
 
     public java.util.concurrent.CompletableFuture<Void> firstPaint() { return firstPaint; }
     private final ResizeSplitPane vertical = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
-    private final JPanel toolDock = new IslandPanel(new BorderLayout(), "canvas");
+    private final JPanel toolDock = IslandPanel.workbench(new BorderLayout(), "canvas", "frame");
     private final JPanel dockBody = new JPanel(new BorderLayout());
     private final JPanel bottomLeftSummary = new JPanel(new BorderLayout());
     private final JLabel bottomLeftTitle = new DockTitle("workspace.bottomLeftToolTitle");
     private final Map<ToolDockState.Anchor, JButton> toolCloseButtons = new EnumMap<>(ToolDockState.Anchor.class);
     private final JPanel rightDockContainer = new JPanel(new BorderLayout());
-    private final JPanel rightToolDock = new IslandPanel(new BorderLayout(), "canvas");
+    private final JPanel rightToolDock = IslandPanel.workbench(new BorderLayout(), "canvas", "frame");
     private final JPanel rightDockBody = new JPanel(new BorderLayout());
     private final JLabel rightDockTitle = new DockTitle("workspace.rightToolTitle");
     private final JButton toolConnection = new ChevronButton();
@@ -258,7 +263,7 @@ public final class SwingWorkbench implements AutoCloseable {
         protected void paintComponent(Graphics g) {
             Graphics2D copy=(Graphics2D)g.create();
             try { copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                copy.setColor(SwingTheme.color("railSelection"));copy.fillRoundRect(1,1,getWidth()-2,getHeight()-2,7,7);
+                copy.setColor(UIManager.getColor("Component.focusColor"));copy.fillRoundRect(1,1,getWidth()-2,getHeight()-2,7,7);
             } finally {copy.dispose();}
         }
     };
@@ -270,14 +275,14 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel bottomRightBody = new JPanel(new BorderLayout());
     private final JPanel bottomRightSummary = new JPanel(new BorderLayout());
     private final JLabel bottomRightTitle = new DockTitle("workspace.bottomRightToolTitle");
-    private final JPanel bottomRightDock = new IslandPanel(new BorderLayout(), "canvas");
+    private final JPanel bottomRightDock = IslandPanel.workbench(new BorderLayout(), "canvas", "frame");
     private final JSplitPane bottomSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private boolean layingOutTools;
     private final javax.swing.Timer saveLayoutTimer = new javax.swing.Timer(250, event -> persistToolLayout());
     private final JComponent dockPreview = new JComponent() {
         protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
-            try { g.setComposite(AlphaComposite.SrcOver.derive(.38f)); g.setColor(SwingTheme.color("railSelection")); g.fillRect(0, 0, getWidth(), getHeight());
+            try { g.setComposite(AlphaComposite.SrcOver.derive(.38f)); g.setColor(UIManager.getColor("Component.focusColor")); g.fillRect(0, 0, getWidth(), getHeight());
             } finally { g.dispose(); }
         }
     };
@@ -405,8 +410,7 @@ public final class SwingWorkbench implements AutoCloseable {
         frame.addWindowListener(new WindowAdapter() {
             public void windowClosing(WindowEvent event) { actions.quit().run(); }
         });
-        var icon = getClass().getResource("/icons/brand/jlshell.png");
-        if (icon != null) frame.setIconImage(new ImageIcon(icon).getImage());
+        frame.setIconImage(SwingBrandIcon.image());
         root.setBackground(SwingTheme.color("frame"));
         root.add(buildMainToolbar(), BorderLayout.NORTH);
         JPanel normalBody = new JPanel(new BorderLayout());
@@ -449,7 +453,13 @@ public final class SwingWorkbench implements AutoCloseable {
         mainSplit.setEnabled(false);
         mainSplit.addComponentListener(new ComponentAdapter() {
             @Override public void componentResized(ComponentEvent event) {
-                if (mainSplit.getRightComponent() != null && rightToolDock.isVisible()) updateRightDockWidth(true);
+                if (activeProgram == null && !layingOutTools && mainSplit.getRightComponent() == rightDockContainer
+                        && rightToolDock.isVisible()) {
+                    // resizeWeight 已维持正常宽度。拖动窗口时仅校正受限尺寸，避免重走切换工具的布局。
+                    layingOutTools = true;
+                    try { sizeRightDock(sidebarWidth, -1); }
+                    finally { layingOutTools = false; }
+                }
             }
         });
         horizontalDock.setOpaque(false);
@@ -491,6 +501,16 @@ public final class SwingWorkbench implements AutoCloseable {
                 .filter(java.util.Objects::nonNull).toList());
         normalBody.add(status, BorderLayout.SOUTH);
         frame.setContentPane(root);
+        if (SystemInfo.isWindows) {
+            frame.addPropertyChangeListener("graphicsConfiguration", event -> SwingUtilities.invokeLater(() -> {
+                if (!frame.isDisplayable()) return;
+                // Metrics for the same logical font can differ after moving between monitors.
+                for (Component part : List.of(mainToolbar, sidebar, welcome, status)) SwingTheme.invalidateMetrics(part);
+                updateTreeRowHeight();
+                frame.validate();
+                frame.repaint();
+            }));
+        }
         backdrop.setWindowBars(mainToolbar, status);
         WindowsWorkbenchBorder.install(frame);
         frame.setMinimumSize(new Dimension(640, 480));
@@ -728,7 +748,8 @@ public final class SwingWorkbench implements AutoCloseable {
         top.setOpaque(false);
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
-        header.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4));
+        header.setBorder(SystemInfo.isWindows ? BorderFactory.createEmptyBorder(4, 12, 2, 8)
+                : BorderFactory.createEmptyBorder(0, 10, 0, 4));
         JLabel heading = new JLabel(text("sidebar.connections"));
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
         heading.setHorizontalTextPosition(SwingConstants.LEFT);
@@ -738,13 +759,19 @@ public final class SwingWorkbench implements AutoCloseable {
         tools.setOpaque(false);
         tools.add(sidebarButton(WorkbenchIcon.Kind.ADD, "action.newConnection", actions.create()));
         tools.add(sidebarButton(WorkbenchIcon.Kind.FOCUS, "sidebar.focus", this::focusSelection));
-        tools.add(sidebarButton(WorkbenchIcon.Kind.EXPAND_ALL, "sidebar.expandAll", this::expandAll));
-        tools.add(sidebarButton(WorkbenchIcon.Kind.COLLAPSE_ALL, "sidebar.collapseAll", this::collapseAll));
+        if (!SystemInfo.isWindows) {
+            tools.add(sidebarButton(WorkbenchIcon.Kind.EXPAND_ALL, "sidebar.expandAll", this::expandAll));
+            tools.add(sidebarButton(WorkbenchIcon.Kind.COLLAPSE_ALL, "sidebar.collapseAll", this::collapseAll));
+        }
         JButton more = sidebarButton(WorkbenchIcon.Kind.MORE, "menu.main", () -> {});
         more.addActionListener(event -> {
-            var rows = List.of(
-                    new com.jlshell.ui.swing.idea.IdeaListPopup.Row(text("sidebar.sortBy"), null, null, "", null,
-                            true, sortRows(), null),
+            var rows = new ArrayList<IdeaListPopup.Row>();
+            rows.add(new IdeaListPopup.Row(text("sidebar.sortBy"), null, null, "", null, true, sortRows(), null));
+            if (SystemInfo.isWindows) {
+                rows.add(IdeaListPopup.Row.action(text("sidebar.expandAll"), new WorkbenchIcon(WorkbenchIcon.Kind.EXPAND_ALL), "", null, this::expandAll));
+                rows.add(IdeaListPopup.Row.action(text("sidebar.collapseAll"), new WorkbenchIcon(WorkbenchIcon.Kind.COLLAPSE_ALL), "", null, this::collapseAll));
+            }
+            Collections.addAll(rows,
                     com.jlshell.ui.swing.idea.IdeaListPopup.Row.action(text("sidebar.newFolder"), new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER), "", null, actions.folder()),
                     com.jlshell.ui.swing.idea.IdeaListPopup.Row.action(text("action.editConnection"), null, "", null, actions.edit()),
                     com.jlshell.ui.swing.idea.IdeaListPopup.Row.action(text("action.deleteConnection"), null, "", null, actions.delete()),
@@ -758,11 +785,16 @@ public final class SwingWorkbench implements AutoCloseable {
         header.add(tools, BorderLayout.EAST);
         top.add(header, BorderLayout.NORTH);
         WorkbenchControls.search(search, text("sidebar.search.prompt"));
+        if (SystemInfo.isWindows) {
+            search.putClientProperty("JComponent.roundRect", null);
+            IdeaFormStyle.apply(search);
+        }
         search.setName("connections.search");
         search.getAccessibleContext().setAccessibleName(text("sidebar.search.prompt"));
         JPanel searchBar = new JPanel(new BorderLayout());
         searchBar.setOpaque(false);
-        searchBar.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
+        searchBar.setBorder(SystemInfo.isWindows ? BorderFactory.createEmptyBorder(2, 12, 8, 12)
+                : BorderFactory.createEmptyBorder(2, 8, 4, 8));
         searchBar.add(search);
         search.getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"), "clearSearch");
         search.getActionMap().put("clearSearch", new AbstractAction() {
@@ -792,6 +824,10 @@ public final class SwingWorkbench implements AutoCloseable {
         tree.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
         tree.setCellRenderer(new DefaultTreeCellRenderer() {
             { putClientProperty("html.disable", true); setIconTextGap(6); }
+            @Override public void updateUI() {
+                super.updateUI();
+                if (SystemInfo.isWindows) setUI(new WindowsTreeLabelUI(tree));
+            }
             @Override public void setBounds(int x, int y, int width, int height) {
                 // CellRendererPane 给出节点缩进后的实际 x；限制标签宽度，让 JLabel 原生绘制省略号。
                 // 不改变树节点的名称、首选宽度及命中范围，缩放侧栏时也无需重建树模型。
@@ -799,9 +835,18 @@ public final class SwingWorkbench implements AutoCloseable {
                 super.setBounds(x, y, tree.getWidth() > 0 && x >= 0 ? Math.min(width, Math.max(0, available)) : width, height);
             }
             private final Icon folderIcon = new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER);
+            private final javax.swing.border.Border rowBorder = BorderFactory.createEmptyBorder(2, 0, 2, 4);
+            private SidebarItem renderedItem;
             private List<String> tags = List.of();
+            private Font badgeBase, badge;
 
-            private Font badgeFont() { return getFont().deriveFont(Math.max(10f, getFont().getSize2D() - 2)); }
+            private Font badgeFont() {
+                if (badgeBase != getFont()) {
+                    badgeBase = getFont();
+                    badge = badgeBase.deriveFont(Math.max(10f, badgeBase.getSize2D() - 2));
+                }
+                return badge;
+            }
             @Override public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
                 if (tags != null && !tags.isEmpty()) {
@@ -834,30 +879,36 @@ public final class SwingWorkbench implements AutoCloseable {
                     }
                 } finally { g.dispose(); }
             }
-            public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded,
+            @Override public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded,
                                                          boolean leaf, int row, boolean focus) {
-                super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus);
                 Object data = ((DefaultMutableTreeNode) value).getUserObject();
+                renderedItem = data instanceof SidebarItem item ? item : null;
+                // 默认渲染器会将节点转为字符串，直接传显示名可避免每帧格式化整个连接记录。
+                super.getTreeCellRendererComponent(tree, renderedItem == null ? "" : renderedItem.displayName(),
+                        selected, expanded, leaf, row, focus);
                 setFont(tree.getFont());
                 setBackgroundNonSelectionColor(null);
-                setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 4));
-                setText(""); setIcon(null); setToolTipText(null);
+                setBorder(rowBorder);
                 tags = List.of();
-                if (data instanceof SidebarItem item) {
-                    setText(item.displayName());
-                    StringBuilder tip = new StringBuilder("<html><div width='300'>").append(escapeTip(item.displayName()));
-                    if (item instanceof SidebarItem.ConnectionItem connection) {
-                        var os = systems.getOrDefault(connection.id(), ConnectionSystem.UNKNOWN);
-                        setIcon(connectionIcon(connection.id()));
-                        if (!os.label().isBlank()) tip.append(" · ").append(os.label());
-                        tip.append("<br>").append(escapeTip(connection.summary()));
-                        var profile = profilesById.get(connection.id());
-                        if (profile != null) tags = profile.tags();
-                        if (!tags.isEmpty()) tip.append("<br>#").append(escapeTip(String.join("  #", tags)));
-                    } else setIcon(folderIcon);
-                    setToolTipText(tip.append("</div></html>").toString());
-                }
+                if (renderedItem instanceof SidebarItem.ConnectionItem connection) {
+                    setIcon(connectionIcon(connection.id()));
+                    var profile = profilesById.get(connection.id());
+                    if (profile != null) tags = profile.tags();
+                } else setIcon(renderedItem == null ? null : folderIcon);
                 return this;
+            }
+
+            // JTree 收到悬停事件才查询当前行的提示。拖动侧栏时无需逐行拼 HTML 或重新注册提示监听器。
+            @Override public String getToolTipText() {
+                if (renderedItem == null) return null;
+                StringBuilder tip = new StringBuilder("<html><div width='300'>").append(escapeTip(renderedItem.displayName()));
+                if (renderedItem instanceof SidebarItem.ConnectionItem connection) {
+                    var os = systems.getOrDefault(connection.id(), ConnectionSystem.UNKNOWN);
+                    if (!os.label().isBlank()) tip.append(" · ").append(os.label());
+                    tip.append("<br>").append(escapeTip(connection.summary()));
+                    if (!tags.isEmpty()) tip.append("<br>#").append(escapeTip(String.join("  #", tags)));
+                }
+                return tip.append("</div></html>").toString();
             }
         });
         ToolTipManager.sharedInstance().registerComponent(tree);
@@ -930,11 +981,13 @@ public final class SwingWorkbench implements AutoCloseable {
         connectionSection.add(scroll, BorderLayout.CENTER);
         JPanel footer = new JPanel(new BorderLayout());
         footer.setOpaque(false);
-        footer.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+        footer.setBorder(SystemInfo.isWindows ? BorderFactory.createEmptyBorder(4, 12, 12, 12)
+                : BorderFactory.createEmptyBorder(4, 8, 8, 8));
         runButton.setName("workspace.connect");
         runButton.setText(text("action.connect"));
         runButton.setHorizontalAlignment(SwingConstants.LEFT);
         WorkbenchControls.action(runButton, false);
+        if (SystemInfo.isWindows) runButton.putClientProperty("JButton.buttonType", null);
         runButton.setMargin(new Insets(5, 10, 5, 10));
         runButton.setPreferredSize(new Dimension(0, 32));
         footer.add(runButton);
@@ -962,56 +1015,80 @@ public final class SwingWorkbench implements AutoCloseable {
         welcome.setOpaque(false);
         JPanel content = new JPanel(new BorderLayout(0, 24)); content.setOpaque(false);
         content.setName("welcome.content");
-        JPanel hero = new JPanel(new BorderLayout(0, 22)); hero.setOpaque(false);
-        JPanel brand = new JPanel(new BorderLayout(18, 0)); brand.setOpaque(false);
-        brand.add(new JLabel(new SwingBrandIcon(60)), BorderLayout.WEST);
+        boolean windows = SystemInfo.isWindows;
+        JPanel hero = new JPanel(new BorderLayout(0, windows ? 20 : 22)); hero.setOpaque(false);
+        JPanel brand = new JPanel(new BorderLayout(windows ? 12 : 18, 0)); brand.setOpaque(false);
+        brand.add(new JLabel(new SwingBrandIcon(windows ? 52 : 60)), BorderLayout.WEST);
         JPanel titles = new JPanel(); titles.setOpaque(false); titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
-        JLabel title = new JLabel(text("welcome.title")); title.setFont(title.getFont().deriveFont(Font.BOLD, 34f));
-        titles.add(title); titles.add(Box.createVerticalStrut(5));
+        JLabel title = new JLabel(text("welcome.title"));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, windows ? title.getFont().getSize2D() * 2 : 34f));
+        titles.add(title); titles.add(Box.createVerticalStrut(windows ? 0 : 5));
         titles.add(welcomeSectionLabel(text("welcome.subtitle")));
         brand.add(titles); hero.add(brand, BorderLayout.NORTH);
-        JPanel introduction = new JPanel(); introduction.setOpaque(false); introduction.setLayout(new BoxLayout(introduction, BoxLayout.Y_AXIS));
-        JLabel tagline = new JLabel(text("welcome.tagline")); tagline.setFont(tagline.getFont().deriveFont(Font.PLAIN,18f));
-        tagline.setAlignmentX(Component.LEFT_ALIGNMENT); introduction.add(tagline); introduction.add(Box.createVerticalStrut(20));
-        JPanel actionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0)); actionsRow.setOpaque(false);
-        actionsRow.setBorder(BorderFactory.createEmptyBorder(0,-10,0,0)); actionsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JButton create = new JButton(text("action.newConnection")); create.setName("welcome.create");
+        JButton create = welcomeCreate;
+        create.setText(text("action.newConnection")); create.setName("welcome.create");
         WorkbenchControls.action(create, true);
         create.setFont(create.getFont().deriveFont(Font.BOLD));
-        create.setMargin(new Insets(10, 22, 10, 22)); create.addActionListener(event -> actions.create().run()); actionsRow.add(create);
+        create.setMargin(windows ? new Insets(7, 16, 7, 16) : new Insets(10, 22, 10, 22));
+        create.addActionListener(event -> actions.create().run());
         welcomeFolder.setText(text("sidebar.newFolder"));
         welcomeFolder.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER));
         welcomeFolder.setName("welcome.folder");
         WorkbenchControls.action(welcomeFolder, false);
-        welcomeFolder.setMargin(new Insets(10, 16, 10, 16));
+        welcomeFolder.setMargin(windows ? new Insets(7, 14, 7, 14) : new Insets(10, 16, 10, 16));
         welcomeFolder.addActionListener(event -> actions.folder().run());
-        actionsRow.add(welcomeFolder);
-        introduction.add(actionsRow);
-        welcomeTools.setOpaque(false);
-        welcomeTools.setBorder(BorderFactory.createEmptyBorder(8, -10, 0, 0));
-        welcomeTools.setAlignmentX(Component.LEFT_ALIGNMENT);
-        welcomeTools.setVisible(false);
-        introduction.add(welcomeTools);
-        hero.add(introduction); content.add(hero, BorderLayout.NORTH);
+        if (windows) {
+            create.putClientProperty("JButton.buttonType", null);
+            welcomeFolder.putClientProperty("JButton.buttonType", null);
+            welcomeTools.add(create);
+            welcomeTools.add(welcomeFolder);
+            hero.add(welcomeTools);
+        } else {
+            JPanel introduction = new JPanel(); introduction.setOpaque(false); introduction.setLayout(new BoxLayout(introduction, BoxLayout.Y_AXIS));
+            JLabel tagline = new JLabel(text("welcome.tagline")); tagline.setFont(tagline.getFont().deriveFont(Font.PLAIN,18f));
+            tagline.setAlignmentX(Component.LEFT_ALIGNMENT); introduction.add(tagline); introduction.add(Box.createVerticalStrut(20));
+            JPanel actionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0)); actionsRow.setOpaque(false);
+            actionsRow.setBorder(BorderFactory.createEmptyBorder(0,-10,0,0)); actionsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+            actionsRow.add(create);
+            actionsRow.add(welcomeFolder);
+            introduction.add(actionsRow);
+            welcomeTools.setOpaque(false);
+            welcomeTools.setBorder(BorderFactory.createEmptyBorder(8, -10, 0, 0));
+            welcomeTools.setAlignmentX(Component.LEFT_ALIGNMENT);
+            welcomeTools.setVisible(false);
+            introduction.add(welcomeTools);
+            hero.add(introduction);
+        }
+        content.add(hero, BorderLayout.NORTH);
 
         JPanel lists = new JPanel(new GridLayout(1, 2, 18, 18)); lists.setOpaque(false);
         lists.add(welcomeList(text("welcome.recentConnections"), recent));
         lists.add(welcomeList(text("welcome.favorites"), favorites));
         content.add(lists);
         JPanel footer = new JPanel(new BorderLayout(0, 12)); footer.setOpaque(false);
-        JPanel shortcuts = new JPanel(new FlowLayout(FlowLayout.LEFT, 20, 0)); shortcuts.setOpaque(false);
-        shortcuts.setBorder(BorderFactory.createEmptyBorder(0,-20,0,0));
+        JPanel shortcuts = windows ? new WelcomeStrip(24) : new JPanel(new FlowLayout(FlowLayout.LEFT, 20, 0));
+        shortcuts.setOpaque(false);
+        if (!windows) shortcuts.setBorder(BorderFactory.createEmptyBorder(0,-20,0,0));
         String mod = com.formdev.flatlaf.util.SystemInfo.isMacOS ? "⌘" : "Ctrl";
         shortcuts.add(welcomeSectionLabel(text("welcome.help.newConnection").replace("{0}", mod)));
         shortcuts.add(welcomeSectionLabel(text("welcome.help.refreshConnections").replace("{0}", mod)));
-        footer.add(shortcuts); footer.add(welcomeSectionLabel(text("welcome.help.doubleClick")), BorderLayout.SOUTH);
+        footer.add(shortcuts);
+        if (windows) shortcuts.add(welcomeSectionLabel(text("welcome.help.doubleClick")));
+        else footer.add(welcomeSectionLabel(text("welcome.help.doubleClick")), BorderLayout.SOUTH);
         content.add(footer, BorderLayout.SOUTH);
 
         class Canvas extends JPanel implements Scrollable {
             Canvas() { super(null); setOpaque(false); add(content); }
-            private int contentWidth() { int available=getParent()==null?getWidth():getParent().getWidth(); return Math.min(840, Math.max(220, available-64)); }
+            private int contentWidth() {
+                int available = getParent() == null ? getWidth() : getParent().getWidth();
+                return Math.min(windows ? 760 : 840, Math.max(220, available - 64));
+            }
             private int contentHeight() {
                 boolean narrow = contentWidth() < 580;
+                if (windows) {
+                    ((WelcomeStrip) welcomeTools).measureAt(contentWidth());
+                    ((WelcomeStrip) shortcuts).measureAt(contentWidth());
+                }
                 ((GridLayout)lists.getLayout()).setColumns(narrow ? 1 : 2);
                 ((GridLayout)lists.getLayout()).setRows(narrow ? 2 : 1);
                 int fixed = hero.getPreferredSize().height + footer.getPreferredSize().height + 48;
@@ -1019,11 +1096,14 @@ public final class SwingWorkbench implements AutoCloseable {
                 // scroll the entire welcome page on shorter laptop displays.
                 int viewport = getParent() == null ? 0 : getParent().getHeight();
                 int listHeight = narrow ? 500 : viewport > 0 ? Math.clamp(viewport - fixed - 64, 220, 320) : 320;
+                // Stacked lists should each fit three 64px connections plus their header.
+                if (windows) listHeight = narrow ? 2 * 260 + 18 : Math.min(listHeight, 248);
                 return fixed + listHeight;
             }
             @Override public void doLayout() {
                 int width = contentWidth(), height = contentHeight();
-                content.setBounds(Math.max(20, (getWidth()-width)/2), Math.max(32, (getHeight()-height)/3), width, height);
+                int spare = getHeight() - height;
+                content.setBounds(Math.max(20, (getWidth()-width)/2), Math.max(32, windows ? spare * 2 / 5 : spare / 3), width, height);
                 content.doLayout();
             }
             @Override public Dimension getPreferredSize() { return new Dimension(0, contentHeight()+64); }
@@ -1049,7 +1129,8 @@ public final class SwingWorkbench implements AutoCloseable {
     private void updateWelcomeGlass(Map<String, Color> actionStyle) {
         welcomeFolder.putClientProperty(FlatClientProperties.STYLE, actionStyle);
         for (Component child : welcomeTools.getComponents()) {
-            if (child instanceof JButton button) button.putClientProperty(FlatClientProperties.STYLE, actionStyle);
+            if (child instanceof JButton button && button != welcomeCreate)
+                button.putClientProperty(FlatClientProperties.STYLE, actionStyle);
         }
     }
 
@@ -1072,7 +1153,8 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void setWelcomeTools(List<ProgramTool> tools) {
-        welcomeTools.removeAll();
+        int fixed = SystemInfo.isWindows ? 2 : 0;
+        while (welcomeTools.getComponentCount() > fixed) welcomeTools.remove(fixed);
         programOptions.clear();
         var shortcuts = new ArrayList<JToggleButton>();
         tools.stream().sorted(Comparator.comparingInt((ProgramTool tool) -> tool.options().order())
@@ -1083,9 +1165,10 @@ public final class SwingWorkbench implements AutoCloseable {
             var icon = programIcon(tool.id());
             JButton button = new JButton(title, icon);
             button.putClientProperty("html.disable", true);
-            button.putClientProperty("JButton.buttonType", "roundRect");
+            if (!SystemInfo.isWindows) button.putClientProperty("JButton.buttonType", "roundRect");
             button.putClientProperty(FlatClientProperties.STYLE, welcomeFolder.getClientProperty(FlatClientProperties.STYLE));
-            button.setMargin(new Insets(10, 16, 10, 16));
+            button.setMargin(welcomeFolder.getMargin());
+            button.setToolTipText(title);
             button.addActionListener(event -> open.run());
             welcomeTools.add(button);
             var shortcut = ProgramToolStripe.shortcut(icon);
@@ -1110,7 +1193,7 @@ public final class SwingWorkbench implements AutoCloseable {
             });
             shortcuts.add(shortcut);
         });
-        welcomeTools.setVisible(!tools.isEmpty());
+        welcomeTools.setVisible(SystemInfo.isWindows || !tools.isEmpty());
         programStripe.setShortcuts(shortcuts, text("workspace.plugins"));
         updateProgramStripe();
         welcome.revalidate();
@@ -1197,7 +1280,7 @@ public final class SwingWorkbench implements AutoCloseable {
         ((CardLayout) programBody.getLayout()).show(programBody, id);
         if (page.navigation() != null) showProgramNavigation(id);
         else if (optionsFor(navigationProgram).exclusive()) showProgramNavigation(null);
-        ((CardLayout) workspace.getLayout()).show(workspace, "program");
+        showWorkspace("program");
         updateProgramStripe();
         root.revalidate();
         root.repaint();
@@ -1251,7 +1334,7 @@ public final class SwingWorkbench implements AutoCloseable {
         activeProgram = null;
         updateSessionSelector();
         rightToolMaximized = restoreMaximizedTool && rightToolWindowVisible;
-        ((CardLayout) workspace.getLayout()).show(workspace, tabViews.isEmpty() ? "welcome" : "tabs");
+        showWorkspace(tabViews.isEmpty() ? "welcome" : "tabs");
         updateProgramStripe();
         syncToolWindow();
     }
@@ -1299,29 +1382,40 @@ public final class SwingWorkbench implements AutoCloseable {
         }
     }
 
+    private void showWorkspace(String name) {
+        if (SystemInfo.isWindows) workspace.setSurface("welcome".equals(name) ? "canvas" : "panel");
+        ((CardLayout) workspace.getLayout()).show(workspace, name);
+    }
+
     private JLabel welcomeSectionLabel(String value) {
         JLabel label = new JLabel(value); label.setFont(UIManager.getFont("Label.font").deriveFont(Font.PLAIN)); label.setForeground(SwingTheme.color("secondary"));
+        WindowsLabelUI.installCanvasLabel(label);
         label.putClientProperty("JLShell.secondaryForeground", true); return label;
     }
 
     private JPanel welcomeList(String title, JPanel rows) {
         JPanel card = new JPanel(new BorderLayout(0, 14)) {
+            private final WelcomeCardPainter background = new WelcomeCardPainter();
+
             @Override protected void paintComponent(Graphics graphics) {
                 Graphics2D g = (Graphics2D) graphics.create();
                 try {
                     boolean glass = WorkbenchGlass.transparency(this) > 0;
-                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                     if (glass) g.setComposite(AlphaComposite.SrcOver);
-                    g.setColor(WorkbenchGlass.tint(SwingTheme.color("formRaised"), glass ? 76 : 0));
-                    g.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 20, 20);
-                    g.setColor(glass ? WorkbenchGlass.tint(UIManager.getColor("Label.foreground"), 85)
-                            : SwingTheme.color("border"));
-                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 20, 20);
+                    // A fixed dark fill sinks below the canvas over a light desktop.
+                    boolean lift = glass && SystemInfo.isWindows && com.formdev.flatlaf.FlatLaf.isLafDark();
+                    Color ink = UIManager.getColor("Label.foreground");
+                    background.paint(g, getWidth(), getHeight(),
+                            lift ? WorkbenchGlass.tint(ink, 94) : WorkbenchGlass.tint(SwingTheme.color("formRaised"), glass ? 76 : 0),
+                            glass ? WorkbenchGlass.tint(ink, lift ? 89 : 85)
+                                    : SwingTheme.color("border"), SystemInfo.isWindows && !isPaintingForPrint());
                 } finally { g.dispose(); }
             }
         };
         card.setOpaque(false); card.setBorder(BorderFactory.createEmptyBorder(18,14,12,14));
-        JLabel heading = new JLabel(title); heading.setFont(heading.getFont().deriveFont(Font.BOLD,14f));
+        JLabel heading = new JLabel(title);
+        WindowsLabelUI.installCanvasLabel(heading);
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD, SystemInfo.isWindows ? heading.getFont().getSize2D() + 1 : 14f));
         heading.setBorder(BorderFactory.createEmptyBorder(0,4,0,0)); card.add(heading, BorderLayout.NORTH);
         rows.setLayout(new BoxLayout(rows,BoxLayout.Y_AXIS)); rows.setOpaque(false);
         JScrollPane scroll = welcomeScroll(rows);
@@ -1343,12 +1437,22 @@ public final class SwingWorkbench implements AutoCloseable {
         JPanel empty = new JPanel(new BorderLayout(0,12)); empty.setOpaque(false);
         empty.setBorder(BorderFactory.createEmptyBorder(32,8,24,8));
         JLabel symbol = new JLabel(new WorkbenchIcon(icon)); symbol.setHorizontalAlignment(SwingConstants.CENTER);
-        JLabel label = welcomeSectionLabel(text); label.setHorizontalAlignment(SwingConstants.CENTER);
+        JLabel label = SystemInfo.isWindows ? new JLabel(text) : welcomeSectionLabel(text);
+        if (SystemInfo.isWindows) WindowsLabelUI.installCanvasLabel(label);
+        label.setHorizontalAlignment(SwingConstants.CENTER);
         JPanel copy = new JPanel(new BorderLayout(0,10)); copy.setOpaque(false); copy.add(label, BorderLayout.NORTH);
         String hintText = text(icon == WorkbenchIcon.Kind.PIN ? "welcome.favoriteHint" : "welcome.recentHint");
-        JLabel hint = welcomeSectionLabel("<html><div style='text-align:center' width='220'>"+hintText+"</div></html>");
+        int hintWidth = SystemInfo.isWindows ? 164 : 220;
+        JLabel hint = welcomeSectionLabel("<html><div style='text-align:center' width='"+hintWidth+"'>"+hintText+"</div></html>");
         hint.setHorizontalAlignment(SwingConstants.CENTER);
         copy.add(hint); empty.add(symbol,BorderLayout.NORTH); empty.add(copy);
+        if (SystemInfo.isWindows) {
+            empty.setBorder(null);
+            JPanel centered = new JPanel(new GridBagLayout());
+            centered.setOpaque(false);
+            centered.add(empty);
+            return centered;
+        }
         empty.setMaximumSize(new Dimension(Integer.MAX_VALUE,190));
         return empty;
     }
@@ -1382,6 +1486,7 @@ public final class SwingWorkbench implements AutoCloseable {
             @Override public boolean contains(int x, int y) { return false; }
         }; details.setOpaque(false);
         JLabel title=new JLabel(name); title.setFont(title.getFont().deriveFont(Font.BOLD));
+        WindowsLabelUI.installCanvasLabel(title);
         title.putClientProperty("html.disable", true);
         var welcomeProfile = profilesById.get(id);
         String labels = welcomeProfile == null || welcomeProfile.tags().isEmpty() ? "" : "   ·   #" + String.join("  #", welcomeProfile.tags());
@@ -1730,7 +1835,7 @@ public final class SwingWorkbench implements AutoCloseable {
 
     public void addTab(Object id, String title, JComponent view, Runnable close, String connectionSummary) {
         tabConnectionSummaries.put(id, connectionSummary == null ? "" : connectionSummary);
-        JPanel host = new IslandPanel(new BorderLayout(), "canvas");
+        JPanel host = IslandPanel.workbench(new BorderLayout(), "canvas", "panel");
         host.setOpaque(false);
         host.add(view);
         tabViews.put(id, view); tabHosts.put(id, host); viewTabs.put(host, id);
@@ -1800,7 +1905,7 @@ public final class SwingWorkbench implements AutoCloseable {
         tabs.setTabComponentAt(tabs.indexOfComponent(host), header);
         syncToolWindow();
         updateSessionSelector();
-        if (activeProgram == null) ((CardLayout) workspace.getLayout()).show(workspace, "tabs");
+        if (activeProgram == null) showWorkspace("tabs");
     }
 
     private static boolean isPopupRequest(MouseEvent event) {
@@ -1832,7 +1937,7 @@ public final class SwingWorkbench implements AutoCloseable {
             try { closeable.close(); } catch (Exception error) { throw new IllegalStateException(error); }
         }
         updateSessionSelector();
-        if (tabViews.isEmpty() && activeProgram == null) ((CardLayout) workspace.getLayout()).show(workspace, "welcome");
+        if (tabViews.isEmpty() && activeProgram == null) showWorkspace("welcome");
     }
 
     public void ensureFiles(Object id) {
@@ -2424,7 +2529,8 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private void updateTreeRowHeight() {
         // 按实际字体度量行高，避免系统字体回退或用户放大字体后相邻行文字相互覆盖。
-        tree.setRowHeight(Math.max(24, tree.getFontMetrics(tree.getFont()).getHeight() + 8));
+        int line = tree.getFontMetrics(tree.getFont()).getHeight();
+        tree.setRowHeight(SystemInfo.isWindows ? Math.max(28, line + 10) : Math.max(24, line + 8));
     }
 
     private void clearConnectionSearch() {
@@ -2770,6 +2876,9 @@ public final class SwingWorkbench implements AutoCloseable {
                 if(generation!=dockDragGeneration||start==null||key.get()==null||start.distance(event.getLocationOnScreen())<8)return;
                 if(!dragging){
                     toolDragSource=component;toolDragCursor=component.getCursor();draggingToolKey=key.get();
+                    Component active = tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
+                    String title = active instanceof SwingSessionView session ? session.toolTitle(draggingToolKey) : "";
+                    toolDragFeedback.begin(title, toolIcon(draggingToolKey));
                     Toolkit.getDefaultToolkit().addAWTEventListener(toolDragEventListener,
                             AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK);
                     component.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
@@ -2788,14 +2897,18 @@ public final class SwingWorkbench implements AutoCloseable {
                 stripeDrop=stripe!=null;
                 target=dropGeometry().resolve(point,stripe);
                 if(target==null)clearStripeDrop();else index=updateStripeDrop(target.anchor(),screen);
-                Component active=tabViews.get(viewTabs.get(tabs.getSelectedComponent()));
-                String title=active instanceof SwingSessionView session?session.toolTitle(draggingToolKey):"";
                 String hint=text(target==null?"workspace.dragCancel":target.anchor()==ToolDockState.Anchor.RIGHT?"workspace.moveToolRight"
                         :target.anchor()==ToolDockState.Anchor.BOTTOM_LEFT?"workspace.moveToolBottomLeft":"workspace.moveToolBottomRight");
-                toolDragFeedback.show(screen,title,toolIcon(draggingToolKey),hint,target!=null&&target.anchor()==ToolDockState.Anchor.BOTTOM_LEFT);
-                dockPreview.setVisible(target!=null);
-                if(target!=null){dockPreview.setBounds(SwingUtilities.convertRectangle(workspaceCards,target.bounds(),frame.getLayeredPane()));
-                    frame.getLayeredPane().add(dockPreview,JLayeredPane.DRAG_LAYER);dockPreview.repaint();}
+                toolDragFeedback.move(screen, hint, target != null && target.anchor() == ToolDockState.Anchor.BOTTOM_LEFT);
+                if (target == null) {
+                    dockPreview.setVisible(false);
+                } else {
+                    var layer = frame.getLayeredPane();
+                    Rectangle bounds = SwingUtilities.convertRectangle(workspaceCards, target.bounds(), layer);
+                    if (!bounds.equals(dockPreview.getBounds())) dockPreview.setBounds(bounds);
+                    if (dockPreview.getParent() == null) layer.add(dockPreview, JLayeredPane.DRAG_LAYER);
+                    dockPreview.setVisible(true);
+                }
             }
             public void mouseReleased(MouseEvent event){
                 String tool=draggingToolKey;endToolDrag();
@@ -2830,7 +2943,10 @@ public final class SwingWorkbench implements AutoCloseable {
         toolDragFeedback.close();clearStripeDrop();
         if(draggedStripeButton!=null){draggedStripeButton.putClientProperty("jlshell.draggingTool",false);draggedStripeButton.repaint();}
         draggedStripeButton=null;draggingToolKey=null;
-        frame.getLayeredPane().remove(dockPreview); frame.getLayeredPane().repaint();
+        if (dockPreview.getParent() instanceof JLayeredPane layer) {
+            layer.remove(dockPreview);
+            layer.repaint(dockPreview.getBounds());
+        }
         if (toolDragSource != null) toolDragSource.setCursor(toolDragCursor);
         toolDragSource = null; toolDragCursor = null;
     }
@@ -2879,7 +2995,6 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void layoutRightDockWidth(boolean open) {
-        int railWidth = 0; // Stripes belong to the outer shell, outside all editor/tool splitters.
         if (open && rightToolMaximized) {
             if (rightDockContainer.getParent() != maximizedWorkspace) {
                 mainSplit.setRightComponent(null);
@@ -2913,19 +3028,8 @@ public final class SwingWorkbench implements AutoCloseable {
         } else if (mainSplit.getRightComponent() != null) mainSplit.setRightComponent(null);
         mainSplit.setDividerSize(open ? 4 : 0);
         mainSplit.setEnabled(open);
-        int availableToolWidth = Math.max(180, mainSplit.getWidth() - (sidebarVisible ? sidebarWidth : 0) - 240 - railWidth);
-        int contentWidth = open ? Math.min(availableToolWidth, Math.max(180, rightDockWidth - railWidth)) : 0;
-        // 关闭的是文件/插件内容区；导航轨道始终留在最右侧，供用户再次打开工具窗。
-        rightDockContainer.setPreferredSize(new Dimension(rightDockContainerWidth(contentWidth, railWidth), 0));
-        if (open && mainSplit.getWidth() > 0) {
-            int location = restoring && rightDockRestoreDivider >= 0 ? rightDockRestoreDivider
-                    : mainSplit.getWidth() - rightDockContainer.getPreferredSize().width - mainSplit.getDividerSize();
-            // 侧栏在铺满期间可能被拉宽；还原时给终端保留最小宽度，不能用旧的外层分隔位置挤窄侧栏。
-            int minimumLeft = workspace.getMinimumSize().width
-                    + (sidebarVisible ? restoreSidebarWidth + split.getDividerSize() : 0);
-            int maximumLeft = Math.max(240, mainSplit.getWidth() - 220);
-            mainSplit.setDividerLocation(Math.max(Math.min(minimumLeft, maximumLeft), Math.min(location, maximumLeft)));
-        }
+        if (open) sizeRightDock(restoreSidebarWidth, restoring ? rightDockRestoreDivider : -1);
+        else rightDockContainer.setPreferredSize(new Dimension(0, 0));
         if (restoring) split.setDividerLocation(sidebarVisible ? restoreSidebarWidth : 0);
         mainSplit.revalidate();
         horizontalDock.revalidate();
@@ -2938,6 +3042,23 @@ public final class SwingWorkbench implements AutoCloseable {
             split.setDividerLocation(sidebarVisible ? restoreSidebarWidth : 0);
             split.doLayout();
         }
+    }
+
+    private void sizeRightDock(int leftSidebarWidth, int restoreLocation) {
+        int railWidth = 0; // 导航轨道在工作区分隔条之外。
+        int width = mainSplit.getWidth();
+        int available = Math.max(180, width - (sidebarVisible ? leftSidebarWidth : 0) - 240 - railWidth);
+        int target = rightDockContainerWidth(Math.min(available, Math.max(180, rightDockWidth - railWidth)), railWidth);
+        if (!rightDockContainer.isPreferredSizeSet() || rightDockContainer.getPreferredSize().width != target) {
+            rightDockContainer.setPreferredSize(new Dimension(target, 0));
+        }
+        if (width <= 0) return;
+        int location = restoreLocation >= 0 ? restoreLocation : width - target - mainSplit.getDividerSize();
+        // 侧栏在铺满期间可能被拉宽；还原时给终端保留最小宽度，不能用旧的外层分隔位置挤窄侧栏。
+        int minimumLeft = workspace.getMinimumSize().width + (sidebarVisible ? leftSidebarWidth + split.getDividerSize() : 0);
+        int maximumLeft = Math.max(240, width - 220);
+        int divider = Math.max(Math.min(minimumLeft, maximumLeft), Math.min(location, maximumLeft));
+        if (mainSplit.getDividerLocation() != divider) mainSplit.setDividerLocation(divider);
     }
 
     private void updateMaximizeToolButton() {

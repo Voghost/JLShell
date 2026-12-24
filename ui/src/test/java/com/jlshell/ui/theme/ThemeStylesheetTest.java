@@ -6,6 +6,28 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ThemeStylesheetTest {
+    @Test void darkWorkbenchSeparatesFocusedAndInactiveSurfaces() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            SwingTheme.install(AppTheme.DARK, AccentColor.SKY.color(), null, 13);
+            var panel = SwingTheme.color("panel");
+            var canvas = SwingTheme.color("canvas");
+            var frame = SwingTheme.color("frame");
+            assertEquals(new java.awt.Color(0x191a1d), panel);
+            assertEquals(new java.awt.Color(0x1e1f22), canvas);
+            assertEquals(new java.awt.Color(0x25282c), frame);
+            assertEquals(panel, javax.swing.UIManager.getColor("Tree.background"));
+            assertEquals(canvas, com.jlshell.terminal.model.TerminalColorScheme.dark().background());
+            assertEquals(frame, SwingTheme.color("tabInactiveSelection"));
+            assertEquals(new java.awt.Color(0x33353a), javax.swing.UIManager.getColor("Tree.selectionInactiveBackground"));
+            var active = javax.swing.UIManager.getColor("Tree.selectionBackground");
+            assertTrue(active.getBlue() - active.getRed() > 50);
+            var rail = SwingTheme.color("railSelection");
+            assertTrue(rail.getBlue() - rail.getRed() < 20);
+            assertTrue(luminance(rail) > luminance(SwingTheme.color("railHover")));
+            assertTrue(luminance(SwingTheme.color("railHover")) > luminance(frame));
+        }).get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
     @Test void bothNativePalettesProvideReadableTextAndSharedColors() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             for (AppTheme theme : AppTheme.values()) {

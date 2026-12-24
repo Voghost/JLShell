@@ -24,7 +24,7 @@ class DesktopStartupSmokeTest {
     @TempDir Path temporary;
 
     @Test
-    void coldStartsWithResponsiveFxAndSwingThreadsAndClosesNormally() throws Exception {
+    void coldStartsWithResponsiveSwingThreadAndClosesNormally() throws Exception {
         Path log = temporary.resolve("startup.log");
         Process process = new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -38,12 +38,20 @@ class DesktopStartupSmokeTest {
         try {
             boolean exited = process.waitFor(40, TimeUnit.SECONDS);
             assertTrue(exited, () -> "Startup did not complete:\n" + read(log));
-            assertEquals(0, process.exitValue(), () -> read(log));
-            assertTrue(read(log).contains("DESKTOP_STARTUP_READY"), () -> read(log));
-            assertTrue(read(log).contains("operation=startup subject=desktop stage=total event=end outcome=workbench-first-paint"),
-                    () -> "Startup must measure actual Swing painting:\n" + read(log));
-            assertFalse(read(log).contains("JavaFX Application Thread"), () -> read(log));
-            assertTrue(read(log).contains("stage=database-schema#"), () -> read(log));
+            String output = read(log);
+            assertEquals(0, process.exitValue(), output);
+            assertTrue(output.contains("DESKTOP_STARTUP_READY"), output);
+            var timings = output.lines().filter(line -> line.contains("operation=startup subject=desktop ")
+                    && line.contains("event=end")).toList();
+            timings.forEach(System.out::println);
+            assertEquals(1, timings.stream().filter(line -> line.contains("stage=splash-first-frame#")).count(), output);
+            String splash = timings.stream().filter(line -> line.contains("stage=splash-first-frame#")).findFirst().orElseThrow();
+            assertTrue(splash.contains("outcome=success") && output.indexOf(splash) < output.indexOf("stage=app-context#"),
+                    () -> "Splash must paint before service initialization:\n" + output);
+            assertTrue(timings.stream().anyMatch(line -> line.contains("stage=total event=end outcome=workbench-first-paint")),
+                    () -> "Startup must measure actual Swing painting:\n" + output);
+            assertFalse(output.contains("JavaFX Application Thread"), output);
+            assertTrue(output.contains("stage=database-schema#"), output);
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
@@ -84,7 +92,7 @@ class DesktopStartupSmokeTest {
                             .anyMatch(window -> window.isShowing() && window instanceof javax.swing.JWindow)).get(1, TimeUnit.SECONDS);
                     JFrame frame = awt.get(1, TimeUnit.SECONDS);
                     if (splashClosed && frame != null && ++healthyPulses >= 3) {
-                        System.out.println("DESKTOP_STARTUP_READY: splash closed, FX/EDT responsive, tray ready");
+                        System.out.println("DESKTOP_STARTUP_READY: splash closed, EDT responsive, tray ready");
                         SwingUtilities.invokeLater(() -> frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
                         return;
                     }

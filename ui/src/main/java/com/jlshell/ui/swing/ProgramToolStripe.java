@@ -104,7 +104,7 @@ final class ProgramToolStripe extends JPanel {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setColor(SwingTheme.color(button.isSelected() ? "railSelection" : "treeHover"));
+            g.setColor(SwingTheme.color(button.isSelected() ? "railSelection" : "railHover"));
             g.fillRoundRect(1, 1, button.getWidth() - 2, button.getHeight() - 2, 8, 8);
         } finally { g.dispose(); }
     }

@@ -22,9 +22,12 @@ public final class JlShellDesktopApplication {
     private boolean fatalErrorShown;
 
     public static void main(String[] args) {
+        Launcher.main(args);
+    }
+
+    static void launch() {
         Thread.setDefaultUncaughtExceptionHandler(new UncaughtExceptionReporter(System.err,
                 (thread, error) -> log.error("Uncaught exception in thread [{}]", thread.getName(), error)));
-        Launcher.showStartupBeforeToolkit();
         StartupDiagnostics.logBeforeLaunch();
         new JlShellDesktopApplication().startApplication();
     }
@@ -152,7 +155,8 @@ public final class JlShellDesktopApplication {
     }
 
     private java.awt.Image loadAwtIcon() {
-        try (InputStream is = getClass().getResourceAsStream("/icons/brand/jlshell.png")) {
+        // The tray is tiny even on HiDPI displays. Avoid decoding the 1024px master on the EDT.
+        try (InputStream is = getClass().getResourceAsStream("/icons/app_icon_48.png")) {
             if (is != null) return ImageIO.read(is);
         } catch (Exception ignored) {}
         return fallbackAwtIcon(256);

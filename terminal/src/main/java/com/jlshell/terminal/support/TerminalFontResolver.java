@@ -3,12 +3,13 @@ package com.jlshell.terminal.support;
 import com.jlshell.core.model.FontProfile;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.util.Locale;
 import java.util.Set;
 
 /** Shared by the terminal renderer and its preview so CJK selection follows the same rules. */
 public final class TerminalFontResolver {
     private TerminalFontResolver() {}
-    private static final Set<String> AVAILABLE = Set.of(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+    private static final String AUTOMATIC_CHINESE_FAMILY = detectChineseFamily();
     public static boolean isChinese(int codePoint) {
         if (codePoint < 0x2E80) return false;
         Character.UnicodeBlock block = Character.UnicodeBlock.of(codePoint);
@@ -26,8 +27,16 @@ public final class TerminalFontResolver {
         return fallback.canDisplay(codePoint) ? fallback : new Font(Font.DIALOG, style, size);
     }
     public static String automaticChineseFamily() {
+        return AUTOMATIC_CHINESE_FAMILY;
+    }
+
+    private static String detectChineseFamily() {
+        // On zh-CN Windows the default enumeration returns 微软雅黑 for Microsoft YaHei.
+        // Use the English names only for matching our built-in list, never for a user's selection.
+        var locale = System.getProperty("os.name", "").startsWith("Windows") ? Locale.ENGLISH : Locale.getDefault();
+        var available = Set.of(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(locale));
         for (String family : new String[]{"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", "Droid Sans Fallback"})
-            if (AVAILABLE.contains(family)) return family;
+            if (available.contains(family)) return family;
         return Font.DIALOG;
     }
 }

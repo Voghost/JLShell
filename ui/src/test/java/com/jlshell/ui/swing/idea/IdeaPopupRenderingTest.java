@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseWheelEvent;
@@ -41,7 +43,9 @@ class IdeaPopupRenderingTest {
 
     @EnabledOnOs(OS.WINDOWS)
     @EnabledIfSystemProperty(named="jlshell.ui.smoke", matches="true")
-    @Test void windowsPopupExposesOwnerAtAllFourCornersAfterResize() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void windowsPopupExposesOwnerAtAllFourCornersAfterResize(boolean rejectAwtShape) throws Exception {
         var owner = SwingExecutors.supplyOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
             JFrame frame = new JFrame();
@@ -55,7 +59,12 @@ class IdeaPopupRenderingTest {
         }).get(10, TimeUnit.SECONDS);
         try {
             var popup = SwingExecutors.supplyOnEdtAsync(() -> {
-                JWindow window = new JWindow(owner);
+                JWindow window = new JWindow(owner) {
+                    @Override public void setShape(Shape shape) {
+                        if (rejectAwtShape && shape != null) throw new UnsupportedOperationException("Restricted desktop");
+                        super.setShape(shape);
+                    }
+                };
                 window.setType(Window.Type.POPUP);
                 boolean alpha = IdeaPopupWindow.configure(window, false);
                 JPanel content = new JPanel();
@@ -68,15 +77,17 @@ class IdeaPopupRenderingTest {
                 window.setVisible(true);
                 return window;
             }).get(10, TimeUnit.SECONDS);
-            org.junit.jupiter.api.Assumptions.assumeTrue(popup.getGraphicsConfiguration().getDevice()
-                    .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT));
+            org.junit.jupiter.api.Assumptions.assumeTrue(SystemInfo.isWindows_10_orLater);
             Robot robot = new Robot();
             for (int delta : new int[]{0, 40}) {
                 SwingUtilities.invokeAndWait(() -> popup.setSize(popup.getWidth() + delta, popup.getHeight() + delta));
                 robot.waitForIdle();
                 robot.delay(160);
                 Rectangle area = SwingExecutors.supplyOnEdtAsync(() -> {
-                    assertRounded(popup.getShape(), popup.getWidth(), popup.getHeight());
+                    assertTrue(popup.isOpaque());
+                    assertEquals(Boolean.TRUE, popup.getRootPane().getClientProperty(IdeaPopupWindow.SHAPED));
+                    if (rejectAwtShape) assertNull(popup.getShape());
+                    if (popup.getShape() != null) assertRounded(popup.getShape(), popup.getWidth(), popup.getHeight());
                     return popup.getBounds();
                 }).get(5, TimeUnit.SECONDS);
                 // Allow for native drop shadows. Only the owner has a bright green background.
@@ -164,11 +175,9 @@ class IdeaPopupRenderingTest {
                 if(SystemInfo.isWindows) {
                     assertTrue(window.isOpaque(),"Windows popup must retain an opaque surface for LCD text");
                     assertEquals(255,window.getBackground().getAlpha());
-                    if (window.getGraphicsConfiguration().getDevice()
-                            .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
-                        assertRounded(window.getShape(), window.getWidth(), window.getHeight());
+                    if (window.getShape() != null) assertRounded(window.getShape(), window.getWidth(), window.getHeight());
+                    if (SystemInfo.isWindows_10_orLater)
                         assertEquals(Boolean.TRUE, window.getRootPane().getClientProperty(IdeaPopupWindow.SHAPED));
-                    }
                     boolean cjkInstalled = java.util.Arrays.stream(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames())
                             .anyMatch(name -> name.equalsIgnoreCase("Microsoft YaHei UI") || name.equalsIgnoreCase("Microsoft YaHei") || name.equalsIgnoreCase("SimSun"));
                     if (cjkInstalled) assertEquals(-1,UIManager.getFont("defaultFont").canDisplayUpTo("Find 查找 Paste 复制"));

@@ -158,8 +158,10 @@ public final class SwingSettingsGeneralPage {
 
     private static JLabel label(I18nService i18n, String key) {
         var label = new JLabel(i18n.get(key));
-        var size = label.getPreferredSize();
-        label.setPreferredSize(new Dimension(Math.max(102, size.width), size.height));
+        SettingsStyle.followMetrics(label, () -> {
+            var size = label.getUI().getPreferredSize(label);
+            label.setPreferredSize(new Dimension(Math.max(102, size.width), size.height));
+        });
         return label;
     }
 
@@ -167,11 +169,12 @@ public final class SwingSettingsGeneralPage {
 
     private static JComponent sized(JComponent component, int width) {
         if (component instanceof JTextField text) text.setColumns(0);
-        if (component instanceof JSpinner || component instanceof JComboBox<?>) {
-            width += Math.max(0, component.getFont().getSize() - 14) * (width <= 100 ? 5 : 8);
-        }
-        int height = Math.max(30, component.getFontMetrics(component.getFont()).getHeight() + 12);
-        component.setPreferredSize(new Dimension(width, height));
+        SettingsStyle.followMetrics(component, () -> {
+            int extra = component instanceof JSpinner || component instanceof JComboBox<?>
+                    ? Math.max(0, component.getFont().getSize() - 14) * (width <= 100 ? 5 : 8) : 0;
+            int height = Math.max(30, component.getFontMetrics(component.getFont()).getHeight() + 12);
+            component.setPreferredSize(new Dimension(width + extra, height));
+        });
         return component;
     }
 

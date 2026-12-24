@@ -6,6 +6,26 @@ import java.awt.image.BufferedImage;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerminalGlyphGraphicsTest {
+    @Test void desktopOrientationContrastAndTranslucentFallbackPreserveOtherHints() {
+        var g = new BufferedImage(24, 24, BufferedImage.TYPE_INT_RGB).createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            var hints = java.util.Map.of(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HBGR,
+                    RenderingHints.KEY_TEXT_LCD_CONTRAST, 140);
+            RefreshableTerminalPanel.applyTextHints(g, true, false, hints);
+            assertSame(RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HBGR, g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING));
+            assertEquals(140, g.getRenderingHint(RenderingHints.KEY_TEXT_LCD_CONTRAST));
+            assertSame(RenderingHints.VALUE_FRACTIONALMETRICS_OFF, g.getRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS));
+            RefreshableTerminalPanel.applyTextHints(g, true, true, hints);
+            assertSame(RenderingHints.VALUE_TEXT_ANTIALIAS_ON, g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING));
+            RefreshableTerminalPanel.applyTextHints(g, true, false, java.util.Map.of(
+                    RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF,
+                    RenderingHints.KEY_TEXT_LCD_CONTRAST, 999));
+            assertSame(RenderingHints.VALUE_TEXT_ANTIALIAS_OFF, g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING));
+            assertSame(RenderingHints.VALUE_INTERPOLATION_BICUBIC, g.getRenderingHint(RenderingHints.KEY_INTERPOLATION));
+        } finally { g.dispose(); }
+    }
+
     @Test void batchedGlyphsKeepPixelsColorsFontStylesAndClipping() {
         for(int style:new int[]{Font.PLAIN,Font.BOLD,Font.ITALIC})for(double scale:new double[]{1,1.5,2})
             for(Object aa:new Object[]{RenderingHints.VALUE_TEXT_ANTIALIAS_ON,RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB})

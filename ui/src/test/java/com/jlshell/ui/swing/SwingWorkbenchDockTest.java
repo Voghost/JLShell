@@ -123,6 +123,8 @@ class SwingWorkbenchDockTest {
                 assertEquals("server", label.getText());
                 assertSame(ConnectionIcons.icon("database", ConnectionSystem.UNKNOWN), label.getIcon(),
                         "A live OS update must not replace a custom icon");
+                assertNull(label.getClientProperty(javax.swing.JComponent.TOOL_TIP_TEXT_KEY),
+                        "拖动时绘制连接行不应提前生成 HTML 提示");
                 assertTrue(label.getToolTipText().contains("&lt;data&gt;"));
                 assertTrue(label.getToolTipText().contains("Debian"));
             }

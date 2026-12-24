@@ -132,6 +132,11 @@ class SwingStatusBarTest {
                     bar.configureNotifications(true, desktop::set);
                     find(bar,"status.logs").doClick();
                     var popup = java.util.Arrays.stream(Window.getWindows()).filter(w -> w.isShowing() && "idea.contentPopup".equals(w.getName())).findFirst().orElseThrow();
+                    if (com.formdev.flatlaf.util.SystemInfo.isWindows_10_orLater) {
+                        var center = assertInstanceOf(JWindow.class, popup);
+                        assertTrue(center.isOpaque());
+                        assertEquals(Boolean.TRUE, center.getRootPane().getClientProperty("JLShell.shapedPopup"));
+                    }
                     JList<?> activities=findList(popup); assertEquals(1, activities.getModel().getSize());
                     var entry=(RecentApplicationLogs.Entry)activities.getModel().getElementAt(0);
                     assertEquals("已连接到开发服务器",entry.message());

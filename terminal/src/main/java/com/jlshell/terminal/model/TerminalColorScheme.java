@@ -36,6 +36,10 @@ public record TerminalColorScheme(
         double opacity
 ) {
 
+    // Preserve the stored name when updating the built-in palette.
+    private static final String DARK_NAME = "JLShell Bright";
+    private static final Color DARK_BACKGROUND = new Color(0x1e1f22);
+
     public TerminalColorScheme {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
@@ -85,16 +89,24 @@ public record TerminalColorScheme(
     public Color glassTint() {
         if (opacity >= 1) return background;
         Color base = glassBackground();
-        double transmission = GlassTransparency.effectivePercent((1 - opacity) * 100, GlassTransparency.MAX_TERMINAL);
+        double requested = (1 - opacity) * 100;
+        double transmission = isDefaultDark()
+                ? GlassTransparency.darkSurfacePercent(requested, GlassTransparency.MAX_TERMINAL)
+                : GlassTransparency.effectivePercent(requested, GlassTransparency.MAX_TERMINAL);
         int alpha = (int) Math.round(255 * (1 - transmission / 100));
         return new Color(base.getRed(), base.getGreen(), base.getBlue(), alpha);
     }
 
+    private boolean isDefaultDark() {
+        return DARK_NAME.equals(name) && DARK_BACKGROUND.equals(background);
+    }
+
     /** 仅用于毛玻璃合成的底色。 */
     public Color glassBackground() {
-        if (opacity >= 1 || isLight()) return background;
+        // The default charcoal palette uses transparency alone. Keep the tint of other schemes.
+        if (opacity >= 1 || isDefaultDark() || isLight()) return background;
         int r = background.getRed(), g = background.getGreen(), b = background.getBlue();
-        // 只压低三通道共有的灰度，最多取默认深色底的灰度，避免自定义主题过度偏蓝。
+        // 只压低三通道共有的灰度，最大取 25，避免自定义主题过度偏蓝。
         double neutral = Math.min(25, Math.min(r, Math.min(g, b))) * Math.min(1, (1 - opacity) / .25);
         return new Color(r - (int) Math.round(neutral * .68),
                 g - (int) Math.round(neutral * .48), b - (int) Math.round(neutral * .24));
@@ -108,32 +120,32 @@ public record TerminalColorScheme(
 
     public static TerminalColorScheme dark() {
         return new TerminalColorScheme(
-                "JLShell Bright",
-                new Color(0x19, 0x19, 0x19),
-                new Color(0xff, 0xff, 0xff),
-                new Color(0xff, 0xff, 0xff),
-                new Color(0xd8, 0xd8, 0xd8),
-                new Color(0xff, 0xff, 0xff),
-                new Color(0x33, 0xcc, 0xff),
-                new Color(0xff, 0xff, 0x00),
-                new Color(0x00, 0x00, 0x00),
-                // 16 ANSI colors — high-contrast terminal palette
-                new Color(0x00, 0x00, 0x00),
-                new Color(0xff, 0x30, 0x30),
-                new Color(0x00, 0xff, 0x00),
-                new Color(0xff, 0xff, 0x00),
-                new Color(0x00, 0x9d, 0xff),
-                new Color(0xff, 0x00, 0xff),
-                new Color(0x00, 0xff, 0xff),
-                new Color(0xf2, 0xf2, 0xf2),
-                new Color(0x80, 0x80, 0x80),
-                new Color(0xff, 0x55, 0x55),
-                new Color(0x55, 0xff, 0x55),
-                new Color(0xff, 0xff, 0x55),
-                new Color(0x55, 0xb6, 0xff),
-                new Color(0xff, 0x00, 0xff),
-                new Color(0x00, 0xff, 0xff),
-                new Color(0xff, 0xff, 0xff),
+                DARK_NAME,
+                DARK_BACKGROUND,
+                new Color(0xd1d2d5),
+                new Color(0xe8e9ec),
+                new Color(0x2e436e),
+                new Color(0xf5f6f8),
+                new Color(0x69a5ff),
+                new Color(0xf2c55c),
+                new Color(0x1e1f22),
+                // ANSI 0–15
+                new Color(0x141517),
+                new Color(0xf16c75),
+                new Color(0x6fbd82),
+                new Color(0xe6b661),
+                new Color(0x6e9fff),
+                new Color(0xc48ae8),
+                new Color(0x55c4c1),
+                new Color(0xc8cad0),
+                new Color(0x888d96),
+                new Color(0xff9690),
+                new Color(0x90d6aa),
+                new Color(0xffd580),
+                new Color(0x96baff),
+                new Color(0xdba9ff),
+                new Color(0x7addda),
+                new Color(0xf5f6f8),
                 1.0
         );
     }

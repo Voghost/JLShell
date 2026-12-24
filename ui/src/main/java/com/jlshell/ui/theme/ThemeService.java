@@ -205,11 +205,8 @@ public class ThemeService {
             }
         });
     }
-    public String uiFontFamily() { return appSettings.get("ui.font.family", null); }
-    public int uiFontSize() {
-        try { return Math.max(8, Math.min(24, Integer.parseInt(appSettings.get("ui.font.size", "13")))); }
-        catch (NumberFormatException invalid) { return 13; }
-    }
+    public String uiFontFamily() { return uiFont().family(); }
+    public int uiFontSize() { return uiFont().size(); }
 
     public ColorSchemeRegistry registry() {
         return registry;

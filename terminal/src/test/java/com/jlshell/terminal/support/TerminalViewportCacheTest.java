@@ -11,24 +11,34 @@ class TerminalViewportCacheTest {
     @Test void acceleratedSurfaceUsesTheMonitorScaleOnlyOnce() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
         SwingExecutors.runOnEdtAsync(() -> {
-            var configuration = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration();
-            var expected = configuration.createCompatibleVolatileImage(120, 60, java.awt.Transparency.OPAQUE);
-            var actual = configuration.createCompatibleVolatileImage(120, 60, java.awt.Transparency.OPAQUE);
-            var cache = new TerminalViewportCache();
-            try {
-                for (int position : new int[]{0, 2, 5, -3}) {
-                    expected.validate(configuration); actual.validate(configuration);
-                    var e = expected.createGraphics(); var a = actual.createGraphics();
-                    try {
-                        paint(e, position, 0);
-                        assertTrue(cache.paint(a, 120, 60, position, 0, g -> paint(g, position, 0)));
-                    } finally { e.dispose(); a.dispose(); }
-                    var reference = expected.getSnapshot(); var result = actual.getSnapshot();
-                    assertArrayEquals(reference.getRGB(0, 0, 120, 60, null, 0, 120),
-                            result.getRGB(0, 0, 120, 60, null, 0, 120));
-                }
-            } finally { cache.clear(); expected.flush(); actual.flush(); }
+            for (var screen : java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
+                checkSurface(screen.getDefaultConfiguration());
         }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static void checkSurface(java.awt.GraphicsConfiguration configuration) {
+        var expected = configuration.createCompatibleVolatileImage(120, 60, java.awt.Transparency.OPAQUE);
+        var actual = configuration.createCompatibleVolatileImage(120, 60, java.awt.Transparency.OPAQUE);
+        var cache = new TerminalViewportCache();
+        try {
+            for (int position : new int[]{0, 2, 5, -3}) {
+                expected.validate(configuration); actual.validate(configuration);
+                var e = expected.createGraphics(); var a = actual.createGraphics();
+                try {
+                    paint(e, position, 0);
+                    double scale = a.getTransform().getScaleX();
+                    boolean cached = cache.paint(a, 120, 60, position, 0, g -> paint(g, position, 0));
+                    assertEquals(scale == Math.rint(scale), cached);
+                    if (!cached) {
+                        assertEquals(0, cache.bytes());
+                        paint(a, position, 0);
+                    }
+                } finally { e.dispose(); a.dispose(); }
+                var reference = expected.getSnapshot(); var result = actual.getSnapshot();
+                assertArrayEquals(reference.getRGB(0, 0, 120, 60, null, 0, 120),
+                        result.getRGB(0, 0, 120, 60, null, 0, 120));
+            }
+        } finally { cache.clear(); expected.flush(); actual.flush(); }
     }
 
     @Test void releasesSurfaceAfterGestureStops() throws Exception {

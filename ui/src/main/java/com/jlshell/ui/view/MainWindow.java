@@ -685,11 +685,6 @@ public class MainWindow {
         if (swingWorkbench != null) swingWorkbench.thenAccept(view -> javax.swing.SwingUtilities.invokeLater(() -> action.accept(view)));
     }
 
-    private int swingFontSize() {
-        try { return Math.max(10, Math.min(40, Integer.parseInt(appSettingsService.get("ui.font.size", "13")))); }
-        catch (NumberFormatException ignored) { return 13; }
-    }
-
     private void publishSwingWelcome() {
         if (swingWorkbench == null) return;
         CompletableFuture.supplyAsync(() -> connectionProfileService.listRecentSessions(10), executor)

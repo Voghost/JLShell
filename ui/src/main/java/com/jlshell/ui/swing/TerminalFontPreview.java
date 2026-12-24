@@ -57,7 +57,7 @@ final class TerminalFontPreview extends SettingsPreview {
     }
 
     @Override void paintSample(Graphics2D g, int width, int height) {
-        g.setColor(scheme.isLight() ? new Color(255, 255, 255, 145) : new Color(8, 12, 32, 98));
+        g.setColor(scheme.isLight() ? new Color(255, 255, 255, 145) : new Color(37, 40, 44, 98));
         g.fillRect(0, 0, width, height);
         g.setColor(scheme.glassTint());
         g.fillRect(0, 0, width, height);

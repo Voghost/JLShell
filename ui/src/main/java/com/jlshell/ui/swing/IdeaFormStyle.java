@@ -15,6 +15,7 @@ final class IdeaFormStyle {
     private IdeaFormStyle() {}
 
     static void applyTree(Component component) {
+        if (component instanceof JLabel label) WindowsLabelUI.install(label, "frame");
         if (component instanceof JComboBox<?> || component instanceof javax.swing.text.JTextComponent
                 || component instanceof AbstractButton || component instanceof JSpinner) {
             JComponent control = (JComponent) component;
@@ -90,6 +91,9 @@ final class IdeaFormStyle {
             style.put("buttonStyle", "none"); style.put("padding", UIManager.getInsets("ComboBox.padding"));
             style.put("popupBackground",SwingTheme.color("popup"));
         } else if (component instanceof JTextComponent text) {
+            if (com.formdev.flatlaf.util.SystemInfo.isWindows && text instanceof JTextField field
+                    && field.getUI() != null && field.getUI().getClass() == com.formdev.flatlaf.ui.FlatTextFieldUI.class)
+                field.setUI(new WindowsGlassText.FieldUI());
             style.put("background", background); style.put("inactiveBackground", background);
             text.setMargin(UIManager.getInsets("TextField.margin"));
         } else if (!(component instanceof JScrollPane)) return;

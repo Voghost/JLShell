@@ -43,7 +43,8 @@ public final class SwingPreferencesDialog {
 
     private final JDialog dialog;
     private final TerminalBackdrop backdrop;
-    private final JPanel navigation = new IslandPanel(new BorderLayout(0, 10), "panel");
+    // Rounded clips disable LCD text even on opaque Windows peers. Cut out just the corners.
+    private final JPanel navigation = IslandPanel.workbench(new BorderLayout(0, 10), "panel", "frame");
     private final JTree tree = new JTree();
     private final JTextField search = new JTextField();
     private final JLabel breadcrumb = new JLabel();
@@ -98,7 +99,8 @@ public final class SwingPreferencesDialog {
         });
         dialog.setGlassPane(inputBlocker);
         inputBlocker.setVisible(false);
-        SwingDialogChrome.configure(dialog);
+        var header = SwingDialogChrome.configure(dialog);
+        backdrop.setWindowBars(header, null);
         navigation.setBorder(BorderFactory.createEmptyBorder(12, 10, 10, 10));
         search.setName("settings.search");
         WorkbenchControls.search(search, i18n.get("settings.search"));
@@ -109,6 +111,10 @@ public final class SwingPreferencesDialog {
         tree.setToggleClickCount(1);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.setCellRenderer(new DefaultTreeCellRenderer() {
+            @Override public void updateUI() {
+                super.updateUI();
+                if (com.formdev.flatlaf.util.SystemInfo.isWindows) setUI(new WindowsLabelUI(tree, "panel", 32));
+            }
             @Override public Component getTreeCellRendererComponent(JTree t, Object value, boolean selected,
                     boolean expanded, boolean leaf, int row, boolean focus) {
                 super.getTreeCellRendererComponent(t, value, selected, expanded, leaf, row, false);
@@ -153,7 +159,8 @@ public final class SwingPreferencesDialog {
         treeScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         navigation.add(treeScroll);
 
-        JPanel editor = new IslandPanel(new BorderLayout(), "canvas");
+        JPanel editor = IslandPanel.workbench(new BorderLayout(), "canvas", "frame");
+        WindowsLabelUI.installCanvasLabel(breadcrumb);
         breadcrumb.setName("settings.breadcrumb");
         breadcrumb.setBorder(BorderFactory.createEmptyBorder(13, 24, 13, 8));
         breadcrumb.setFont(breadcrumb.getFont().deriveFont(Font.BOLD, breadcrumb.getFont().getSize2D()+1));
@@ -255,6 +262,15 @@ public final class SwingPreferencesDialog {
         Rectangle screen = dialog.getGraphicsConfiguration().getBounds();
         dialog.setSize(Math.min(1060, screen.width - 80), Math.min(760, screen.height - 80));
         dialog.setLocationRelativeTo(owner);
+        if (com.formdev.flatlaf.util.SystemInfo.isWindows) {
+            dialog.addPropertyChangeListener("graphicsConfiguration", event -> SwingUtilities.invokeLater(() -> {
+                if (disposed || !dialog.isDisplayable()) return;
+                styleTreeSelection();
+                SwingTheme.invalidateMetrics(dialog);
+                dialog.validate();
+                dialog.repaint();
+            }));
+        }
         rebuildTree(initial);
     }
 
@@ -344,8 +360,7 @@ public final class SwingPreferencesDialog {
         if (page.nativeView() != null) {
             attachPage(page);
         } else {
-            JProgressBar progress = new JProgressBar();
-            progress.setIndeterminate(true);
+            JProgressBar progress = new SwingLoadingBar();
             progress.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
             contentHost.add(progress, BorderLayout.NORTH);
             contentHost.revalidate(); contentHost.repaint();

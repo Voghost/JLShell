@@ -12,7 +12,8 @@ class TerminalSchemeClassificationTest {
         assertTrue(TerminalColorScheme.light().isLight());
         assertFalse(TerminalColorScheme.dark().isLight());
         assertTrue(registry.findByName(TerminalColorScheme.light().name()).orElseThrow().isLight());
-        assertFalse(registry.findByName(TerminalColorScheme.dark().name()).orElseThrow().isLight());
+        // Late loading the stored palette must not change any of the startup fallback colors.
+        assertEquals(TerminalColorScheme.dark(), registry.findByName("JLShell Bright").orElseThrow());
         assertTrue(registry.isBuiltIn(TerminalColorScheme.light().name()));
     }
 }
