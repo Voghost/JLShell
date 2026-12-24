@@ -108,7 +108,7 @@ def worker_count(env):
     return int(raw)
 
 
-def upload_files(paths, make_bucket, target, public_base_url, workers):
+def upload_files(paths, make_bucket, target, public_base_url, workers, forbid_overwrite=False):
     for path in paths:
         if not path.is_file():
             raise SystemExit(f"Missing release asset: {path}")
@@ -119,6 +119,8 @@ def upload_files(paths, make_bucket, target, public_base_url, workers):
         try:
             # Each worker uses a separate OSS session. Bound memory when hashing large installers.
             headers = {"Content-Type": CONTENT_TYPES[path.suffix.lower()]}
+            if forbid_overwrite:
+                headers["x-oss-forbid-overwrite"] = "true"
             make_bucket().put_object_from_file(key, str(path), headers=headers)
             digest = hashlib.sha256()
             with path.open("rb") as stream:
@@ -167,7 +169,8 @@ def publish(oss2, env, workspace):
     assets = release_assets(artifacts, version)
     # The three OS-specific update entries refer to one physical JAR.
     paths = list(dict.fromkeys(artifacts / item[0] for item in assets))
-    uploaded = upload_files(paths, make_bucket, f"{prefix}/{version}", public_base_url, worker_count(env))
+    uploaded = upload_files(paths, make_bucket, f"{prefix}/{version}", public_base_url, worker_count(env),
+                            forbid_overwrite=bool(env.get("RELEASE_MAC_FALLBACK")))
     payload_assets = [
         {
             "os": os_name,
