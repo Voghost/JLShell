@@ -3,17 +3,24 @@ package com.jlshell.ui.swing.idea;
 import com.formdev.flatlaf.ui.FlatNativeWindowsLibrary;
 import com.formdev.flatlaf.util.SystemInfo;
 import com.jlshell.ui.swing.SwingTheme;
+import com.jlshell.ui.swing.WindowsWindowCorners;
 import javax.swing.JWindow;
+import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsDevice;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 
 /** Windows 保持不透明文字表面，在窗口边界裁出圆角；避免透明窗口使 LCD 文字退化。 */
-final class IdeaPopupWindow {
+final class IdeaPopupWindow extends ComponentAdapter {
     static final String SHAPED = "JLShell.shapedPopup";
     static final String NATIVE_BORDER = "JLShell.nativePopupBorder";
-    private IdeaPopupWindow() {}
+    private final JWindow window;
+    private GraphicsConfiguration screen;
+    private int width, height;
+
+    private IdeaPopupWindow(JWindow window) { this.window = window; }
 
     static boolean configure(JWindow window, boolean tooltip) {
         boolean alpha = !SystemInfo.isWindows && window.getGraphicsConfiguration().getDevice()
@@ -26,13 +33,10 @@ final class IdeaPopupWindow {
     /** 在 pack 后使用实际窗口大小。即使 DWM 接受圆角请求，远程桌面等环境也可能显示直角。 */
     static void decorate(JWindow window, boolean tooltip) {
         if (!SystemInfo.isWindows) return;
-        if (applyShape(window)) {
-            window.addComponentListener(new ComponentAdapter() {
-                @Override public void componentResized(ComponentEvent event) {
-                    applyShape(window);
-                }
-            });
-            window.addPropertyChangeListener("graphicsConfiguration", event -> applyShape(window));
+        var corners = new IdeaPopupWindow(window);
+        if (corners.applyShape()) {
+            window.addComponentListener(corners);
+            window.addPropertyChangeListener("graphicsConfiguration", event -> SwingUtilities.invokeLater(corners::applyShape));
             return;
         }
         if (!SystemInfo.isWindows_11_orLater || !FlatNativeWindowsLibrary.isLoaded()) return;
@@ -46,17 +50,29 @@ final class IdeaPopupWindow {
         }
     }
 
-    private static boolean applyShape(JWindow window) {
-        if (!window.isDisplayable() || window.getWidth() <= 0 || window.getHeight() <= 0) return false;
-        var device = window.getGraphicsConfiguration().getDevice();
-        if (!device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) return false;
-        try {
-            window.setShape(IdeaPopupSurface.outline(0, window.getWidth(), window.getHeight()));
-            window.getRootPane().putClientProperty(SHAPED, true);
-            return true;
-        } catch (UnsupportedOperationException ignored) {
-            // 部分显示驱动报告支持窗口裁剪，但创建区域时仍会拒绝。
-            return false;
+    @Override public void componentResized(ComponentEvent event) { applyShape(); }
+
+    private boolean applyShape() {
+        int w = window.getWidth(), h = window.getHeight();
+        if (!window.isDisplayable() || w <= 0 || h <= 0) return false;
+        var config = window.getGraphicsConfiguration();
+        // pack 和切屏都可能重复派发相同尺寸的 resize 事件。
+        if (screen == config && width == w && height == h) return true;
+        var shape = IdeaPopupSurface.outline(0, w, h);
+        boolean shaped = false;
+        if (config.getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
+            try {
+                window.setShape(shape);
+                shaped = true;
+            } catch (UnsupportedOperationException ignored) {
+                // 部分远程显示驱动报告可用，但拒绝实际裁剪。继续尝试 Win32 窗口区域。
+            }
         }
+        if (!shaped && !WindowsWindowCorners.roundPopup(window, (int) shape.getArcWidth())) return false;
+        width = w;
+        height = h;
+        screen = config;
+        window.getRootPane().putClientProperty(SHAPED, true);
+        return true;
     }
 }

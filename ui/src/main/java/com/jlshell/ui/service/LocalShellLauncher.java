@@ -1,6 +1,7 @@
 package com.jlshell.ui.service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -76,8 +77,9 @@ public class LocalShellLauncher {
 
     public CompletableFuture<TerminalViewHandle> launch(String displayName, TerminalViewRequest request) {
         TerminalViewRequest resolved = resolveRequest(request);
-        String[] command = detectShell();
-        Charset charset = isWindows() ? StandardCharsets.UTF_8 : null;
+        boolean windows = java.io.File.separatorChar == '\\';
+        String[] command = detectShell(windows, System.getenv("SHELL"));
+        Charset charset = windows ? StandardCharsets.UTF_8 : null;
         log.info("Launching local shell for '{}': {} with charset={}", displayName, java.util.Arrays.toString(command), charset);
         return createOnEdt(displayName, resolved, () -> new LocalShellTtyConnector(displayName, command,
                 resolved.shellRequest().terminalSize().columns(), resolved.shellRequest().terminalSize().rows(),
@@ -112,24 +114,31 @@ public class LocalShellLauncher {
         })).toArray(CompletableFuture<?>[]::new));
     }
 
-    private String[] detectShell() {
-        String shellEnv = System.getenv("SHELL");
-        if (shellEnv != null && !shellEnv.isBlank()) {
-            return new String[]{shellEnv, "-l"};
+    static String[] detectShell(boolean windows, String shellEnv) {
+        if (windows) {
+            if (shellEnv == null || shellEnv.isBlank()) return new String[]{"cmd.exe"};
+            String shell = shellEnv.strip();
+            if (shell.length() > 1 && shell.startsWith("\"") && shell.endsWith("\"")) {
+                shell = shell.substring(1, shell.length() - 1);
+                if (shell.isBlank()) return new String[]{"cmd.exe"};
+            }
+            // Windows PowerShell treats -l as a command. Only request login mode
+            // for Unix shells such as Git Bash, keeping the executable a single argument.
+            int separator = Math.max(shell.lastIndexOf('\\'), shell.lastIndexOf('/'));
+            String name = shell.substring(separator + 1).toLowerCase(Locale.ROOT);
+            if (name.endsWith(".exe")) name = name.substring(0, name.length() - 4);
+            return switch (name) {
+                case "bash", "sh", "zsh", "fish", "ksh", "dash" -> new String[]{shell, "-l"};
+                default -> new String[]{shell};
+            };
         }
-        if (isWindows()) {
-            return new String[]{"cmd.exe"};
-        }
+        if (shellEnv != null && !shellEnv.isBlank()) return new String[]{shellEnv, "-l"};
         for (String shell : List.of("/bin/zsh", "/bin/bash", "/bin/sh")) {
             if (new java.io.File(shell).exists()) {
                 return new String[]{shell, "-l"};
             }
         }
         return new String[]{"/bin/sh"};
-    }
-
-    private static boolean isWindows() {
-        return System.getProperty("os.name", "").toLowerCase().contains("win");
     }
 
     private CompletableFuture<TerminalViewHandle> createOnEdt(

@@ -9,6 +9,75 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowsRenderingTest {
+    @Test void monitorChangeInvalidatesNestedPreferredSizesWithoutReplacingUis() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var outer = new JPanel(new BorderLayout());
+            var row = Box.createHorizontalBox();
+            var metrics = new Dimension(120, 22);
+            JLabel label = new JLabel("连接列表") {
+                @Override public Dimension getPreferredSize() { return new Dimension(metrics); }
+            };
+            row.add(label);
+            outer.add(row);
+            var ui = label.getUI();
+            assertEquals(120, outer.getPreferredSize().width);
+            metrics.width = 148;
+            SwingTheme.invalidateMetrics(outer);
+            assertEquals(148, outer.getPreferredSize().width);
+            assertSame(ui, label.getUI());
+        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void settingsLabelsKeepNeutralEdgesAndScaleWithTheCurrentScreen() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var aa = RenderingHints.KEY_TEXT_ANTIALIASING;
+            var previous = UIManager.put(aa, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
+            try {
+                var root = new JRootPane();
+                root.putClientProperty(com.jlshell.terminal.support.RefreshableTerminalPanel.BACKDROP_ACTIVE, true);
+                WorkbenchGlass.setTransparency(root, 16);
+                var label = new JLabel("设置  SSH  192.0.2.1");
+                root.getContentPane().add(label);
+                label.setForeground(SwingTheme.color("secondary"));
+                SettingsStyle.controls(label);
+                assertEquals(SwingTheme.color("secondary"), label.getForeground());
+                label.setSize(256, 40);
+                for (var theme : new AppTheme[]{AppTheme.DARK, AppTheme.LIGHT}) {
+                    int size = theme == AppTheme.DARK ? 13 : 17;
+                    SwingTheme.install(theme, "#3574f0", null, size);
+                    SwingTheme.update(label);
+                    assertInstanceOf(WindowsLabelUI.class, label.getUI());
+                    assertEquals(size, label.getFont().getSize());
+                    label.setForeground(theme == AppTheme.DARK ? Color.WHITE : Color.BLACK);
+                    for (double scale : new double[]{1.25, 1, 1.5, 1.75, 2, 1.25}) {
+                        var image = new BufferedImage((int) (256 * scale), (int) (40 * scale), BufferedImage.TYPE_INT_ARGB);
+                        var g = image.createGraphics();
+                        try {
+                            g.scale(scale, scale);
+                            label.paint(g);
+                        } finally { g.dispose(); }
+                        int rightmost = 0;
+                        for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
+                            int rgb = image.getRGB(x, y);
+                            if ((rgb >>> 24) == 0) continue;
+                            assertEquals(rgb & 255, rgb >> 8 & 255);
+                            assertEquals(rgb & 255, rgb >> 16 & 255);
+                            rightmost = Math.max(rightmost, x);
+                        }
+                        double width = label.getFontMetrics(label.getFont()).stringWidth(label.getText()) * scale;
+                        assertEquals(width, rightmost, width * .15);
+                    }
+                }
+            } finally {
+                UIManager.put(aa, previous);
+                SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            }
+        });
+    }
+
     @Test void welcomeCardsRetainCornersAndAlphaAcrossLiveResizeAndThemeChanges() {
         var painter = new WelcomeCardPainter();
         for (double scale : new double[]{1, 1.25}) {

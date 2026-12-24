@@ -26,6 +26,34 @@ import java.util.concurrent.Executors;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SettingsPreviewTest {
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void generalSettingsRemeasureExistingControlsAfterChangingFonts() throws Exception {
+        Locale saved = Locale.getDefault();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+                var initial = new SwingSettingsGeneralPage.Values("zh_CN", "DARK", AccentColor.VIOLET,
+                        "", 13, 30, 60, false, "beta", "");
+                var page = SwingSettingsGeneralPage.create(initial, List.of(Font.MONOSPACED),
+                        new I18nService(Locale.CHINA), null, ignored -> {});
+                var picker = find(page, "settings-ui-font");
+                var before = picker.getPreferredSize();
+                try {
+                    SwingTheme.install(AppTheme.LIGHT, "#3574f0", Font.MONOSPACED, 24);
+                    SwingTheme.update(page);
+                    assertEquals(Font.MONOSPACED, picker.getFont().getFamily());
+                    assertTrue(picker.getPreferredSize().height >= picker.getFontMetrics(picker.getFont()).getHeight() + 12);
+                    assertTrue(picker.getPreferredSize().width > before.width);
+                } finally {
+                    SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+                    SwingTheme.update(page);
+                }
+                assertEquals(before, picker.getPreferredSize());
+            });
+        } finally { Locale.setDefault(saved); }
+    }
+
     @Test void generalPreviewUsesTheDraftWithoutChangingTheApplication() throws Exception {
         Locale saved = Locale.getDefault();
         try {

@@ -113,6 +113,7 @@ final class TerminalBackdrop {
             // Windows can't change the peer decoration after setVisible. Keep the FlatLaf
             // caption and resize handles instead of disposing windows with live sessions.
             try {
+                if (SystemInfo.isWindows_11_orLater) WindowsWindowBackdrop.configurePainter(System.getProperties());
                 setUndecorated(true);
                 window.setBackground(new Color(0, true));
                 root.setWindowDecorationStyle(window instanceof JFrame ? JRootPane.FRAME : JRootPane.PLAIN_DIALOG);
@@ -135,8 +136,12 @@ final class TerminalBackdrop {
     }
 
     void setWindowBars(JComponent header, JComponent status) {
-        if (layeredCapable && window instanceof JFrame frame) {
-            layers = new WindowsWorkbenchLayers(frame, header, status);
+        if (layeredCapable) {
+            // FlatLaf's fallback square border would inset both the content and glass pane.
+            if (root.getBorder() == null || root.getBorder() instanceof javax.swing.plaf.UIResource) {
+                root.setBorder(BorderFactory.createEmptyBorder());
+            }
+            layers = new WindowsWorkbenchLayers(window, header, status);
         }
     }
 

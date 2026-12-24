@@ -11,7 +11,10 @@ import com.jlshell.ui.theme.AccentColor;
 import com.jlshell.ui.theme.AppTheme;
 import com.jlshell.ui.theme.GlassStyle;
 import com.jlshell.ui.theme.ThemeService;
+import com.sun.jna.Function;
 import com.sun.jna.Native;
+import com.sun.jna.NativeLibrary;
+import com.sun.jna.platform.win32.GDI32;
 import com.sun.jna.platform.win32.User32;
 import com.sun.jna.platform.win32.WinDef.DWORD;
 import com.sun.jna.platform.win32.WinDef.HWND;
@@ -150,6 +153,9 @@ public final class WindowsWorkbenchProbe {
                     UIManager.get(RenderingHints.KEY_TEXT_ANTIALIASING), UIManager.get(RenderingHints.KEY_TEXT_LCD_CONTRAST));
             log("font=%s sampleWidth=%d missingGlyphIndex=%d rowHeight=%d", font,
                     tree.getFontMetrics(font).stringWidth(SAMPLE), font.canDisplayUpTo(SAMPLE), tree.getRowHeight());
+            log("transparentPainter forcesw=%s forceopt=%s",
+                    System.getProperty("sun.java2d.twp.forcesw", "default"),
+                    System.getProperty("sun.java2d.twp.forceopt", "default"));
             return null;
         });
         capture(robot, "initial");
@@ -181,7 +187,8 @@ public final class WindowsWorkbenchProbe {
             if (!frame.isUndecorated()) return null;
             if (!resize) return ((BorderLayout) frame.getContentPane().getLayout()).getLayoutComponent(BorderLayout.NORTH);
             return Arrays.stream(frame.getLayeredPane().getComponents()).filter(c -> c.isShowing()
-                    && c.getCursor().getType() == Cursor.S_RESIZE_CURSOR && c.getWidth() > 100)
+                    && (c.getCursor().getType() == Cursor.S_RESIZE_CURSOR
+                        || c.getCursor().getType() == Cursor.SE_RESIZE_CURSOR) && c.getWidth() > 100)
                     .findFirst().orElseThrow(() -> new IllegalStateException("Missing resize handle"));
         });
         Point anchor = edt(() -> {
@@ -298,7 +305,7 @@ public final class WindowsWorkbenchProbe {
     }
 
     private record Area(Rectangle logical, Rectangle physical, Rectangle text, Rectangle menu, String mode,
-                        double scale, boolean validMode) {}
+                        double scale, boolean validMode, String corners) {}
 
     private Area checkedArea() throws Exception {
         if (!frame.isActive() || !frame.isShowing() || !background.isShowing() || !background.isOpaque()
@@ -313,7 +320,8 @@ public final class WindowsWorkbenchProbe {
         Rectangle area = new Rectangle(content.getLocationOnScreen(), content.getSize()).intersection(workArea);
         area.grow(-3, -3);
         Rectangle physical = tx.createTransformedShape(area).getBounds();
-        if (area.isEmpty() || !nativeRect(foreground).contains(physical) || !nativeRect(backing).contains(physical))
+        Rectangle bounds = nativeRect(foreground);
+        if (area.isEmpty() || !bounds.contains(physical) || !nativeRect(backing).contains(physical))
             throw new IllegalComponentStateException("Test windows do not cover the capture area");
         Set<HWND> layers = new HashSet<>();
         for (Window w : Window.getWindows()) if (w.isShowing()
@@ -328,6 +336,13 @@ public final class WindowsWorkbenchProbe {
         boolean active = Boolean.TRUE.equals(root.getClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE));
         String mode = compatibility ? "win10-solid" : active ? "glass" : glass ? "solid-fallback" : "solid";
         boolean validMode = active != frame.isOpaque() && (!active || (!compatibility && glass));
+        String corners = "unchecked";
+        if (compatibility) {
+            corners = nativeCorners(foreground, bounds.width, bounds.height);
+            boolean rounded = (frame.getExtendedState() & Frame.MAXIMIZED_BOTH) == 0
+                    && gc.getDevice().getFullScreenWindow() != frame;
+            validMode &= corners.equals(rounded ? "rounded" : "square");
+        }
         var row = tree.getRowBounds(0);
         Point origin = tree.getLocationOnScreen();
         row.translate(origin.x - area.x + 24, origin.y - area.y);
@@ -338,7 +353,34 @@ public final class WindowsWorkbenchProbe {
             menu.translate(-area.x, -area.y);
         }
         return new Area(area, physical, tx.createTransformedShape(row).getBounds(),
-                tx.createTransformedShape(menu).getBounds(), mode, tx.getScaleX(), validMode);
+                tx.createTransformedShape(menu).getBounds(), mode, tx.getScaleX(), validMode, corners);
+    }
+
+    // 截图会避开四角，实色窗口也可能仅设置了 HWND 的区域。直接核对设备像素中的四角和四条边。
+    private static String nativeCorners(HWND hwnd, int width, int height) {
+        var region = GDI32.INSTANCE.CreateRectRgn(0, 0, 0, 0);
+        if (region == null) throw new IllegalStateException("Unable to allocate a test region");
+        try {
+            var read = NativeLibrary.getInstance("user32").getFunction("GetWindowRgn", Function.ALT_CONVENTION);
+            if (read.invokeInt(new Object[]{hwnd, region}) == 0) return "square";
+            var gdi = NativeLibrary.getInstance("gdi32");
+            var bounds = new RECT();
+            gdi.getFunction("GetRgnBox", Function.ALT_CONVENTION).invokeInt(new Object[]{region, bounds});
+            if (bounds.left != 0 || bounds.top != 0 || bounds.right != width || bounds.bottom != height)
+                return "stale";
+            var contains = gdi.getFunction("PtInRegion", Function.ALT_CONVENTION);
+            int visible = 0;
+            for (int x : new int[]{0, width - 1}) {
+                if (contains.invokeInt(new Object[]{region, x, height / 2}) == 0) return "clipped";
+                for (int y : new int[]{0, height - 1}) {
+                    if (contains.invokeInt(new Object[]{region, width / 2, y}) == 0) return "clipped";
+                    if (contains.invokeInt(new Object[]{region, x, y}) != 0) visible++;
+                }
+            }
+            return visible == 0 ? "rounded" : visible == 4 ? "square" : "asymmetric";
+        } finally {
+            GDI32.INSTANCE.DeleteObject(region);
+        }
     }
 
     private static HWND hwnd(Window w) { return new HWND(Native.getWindowPointer(w)); }
@@ -430,8 +472,9 @@ public final class WindowsWorkbenchProbe {
                 || edges == 0 || (!area.menu().isEmpty() && menuEdges == 0)) failed = true;
         String file = (glass ? "glass-" : "solid-") + phase + ".png";
         log("phase=%s actual=%s pixels=%dx%d exposedGreen=%d textColorEdges=%d textMidtones=%d "
-                        + "menuVisible=%s menuColorEdges=%d menuMidtones=%d file=%s",
-                phase, area.mode(), w, h, leaks, colored, edges, !area.menu().isEmpty(), menuColored, menuEdges, file);
+                        + "menuVisible=%s menuColorEdges=%d menuMidtones=%d corners=%s file=%s",
+                phase, area.mode(), w, h, leaks, colored, edges, !area.menu().isEmpty(), menuColored, menuEdges,
+                area.corners(), file);
         ImageIO.write(image, "png", output.resolve(file).toFile());
     }
 
@@ -446,20 +489,27 @@ public final class WindowsWorkbenchProbe {
         var divider = edt(() -> ((BasicSplitPaneUI) split.getUI()).getDivider());
         int origin = edt(divider::getX);
         double[] samples = new double[60];
+        long began = System.nanoTime();
         drag(divider, MouseEvent.MOUSE_PRESSED, origin);
-        int distance = 0;
+        int distance = 0, previous = origin, changes = 0;
         for (int i = 0; i < samples.length; i++) {
             long start = System.nanoTime();
             int x = drag(divider, MouseEvent.MOUSE_DRAGGED, origin + 4 * Math.min(i + 1, 59 - i));
             samples[i] = elapsed(start);
+            if (x != previous) changes++;
+            previous = x;
             distance = Math.max(distance, x - origin);
             Thread.sleep(Math.max(0, 16 - (long) samples[i]));
         }
         drag(divider, MouseEvent.MOUSE_RELEASED, origin);
+        int end = edt(divider::getX);
+        if (end != previous) changes++;
         Arrays.sort(samples);
-        log("dragSamples=60 travelPx=%d edtMedianMs=%.2f edtP95Ms=%.2f edtMaxMs=%.2f",
-                distance, samples[29], samples[56], samples[59]);
+        log("dragSamples=60 travelPx=%d edtMedianMs=%.2f edtP95Ms=%.2f edtMaxMs=%.2f "
+                        + "updates=%d totalMs=%.1f startX=%d endX=%d",
+                distance, samples[29], samples[56], samples[59], changes, elapsed(began), origin, end);
         if (distance < 1) throw new IllegalStateException("Sidebar divider did not move");
+        if (end != origin) throw new IllegalStateException("Sidebar divider missed its original position");
     }
 
     private static int drag(Component target, int type, int x) throws Exception {

@@ -44,7 +44,7 @@ public final class SwingTheme {
         Font previous = UIManager.getFont("defaultFont");
         if (!registered) {
             FlatLaf.registerCustomDefaultsSource("com.jlshell.ui.swing.theme");
-            if (!WindowsFrameMode.useSolidFrame()) WindowsWindowCorners.followOwnedDialogs();
+            WindowsWindowCorners.followOwnedDialogs();
             registered = true;
         }
         // Windows/Linux 使用同一套主题化标题栏；macOS 保留系统窗口按钮。
@@ -125,6 +125,16 @@ public final class SwingTheme {
         update(component, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 
+    // A monitor change updates FontMetrics but nested layout managers can still
+    // have the old preferred widths. Discard layout caches without reinstalling UIs.
+    static void invalidateMetrics(Component component) {
+        if (component instanceof JediTermWidget) return;
+        if (component instanceof Container parent) {
+            for (Component child : parent.getComponents()) invalidateMetrics(child);
+        }
+        component.invalidate();
+    }
+
     static void update(Component component, Set<Component> updated) {
         // 保留 JediTerm 的自绘终端面板和滚动条 UI；终端配色由会话的配色监听器更新。
         if (component instanceof JediTermWidget || !updated.add(component)) return;
@@ -135,7 +145,10 @@ public final class SwingTheme {
                 jc.putClientProperty("jlshell.fontScale", original.getSize2D() / Math.max(1, previous.getSize2D()));
                 jc.putClientProperty("jlshell.fontStyle", original.getStyle());
             }
+            var previousUI = jc.getUI();
             jc.updateUI();
+            if (jc instanceof javax.swing.JLabel label && previousUI instanceof WindowsLabelUI windowsUI)
+                windowsUI.reinstall(label);
             if (Boolean.TRUE.equals(jc.getClientProperty("jlshell.ideaForm"))) IdeaFormStyle.apply(jc);
             if (Boolean.TRUE.equals(jc.getClientProperty("JLShell.primaryAction"))) {
                 jc.setBackground(UIManager.getColor("Component.focusColor")); jc.setForeground(Color.WHITE);

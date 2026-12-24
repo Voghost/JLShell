@@ -66,8 +66,19 @@ final class SettingsStyle {
         c.fill = GridBagConstraints.HORIZONTAL;
         rule.add(new JSeparator(), c);
         header.add(rule);
-        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, header.getPreferredSize().height));
+        followMetrics(label, () -> header.setMaximumSize(new Dimension(Integer.MAX_VALUE, header.getPreferredSize().height)));
         return header;
+    }
+
+    // These dimensions are explicit, so invalidating a layout alone cannot refresh them.
+    static void followMetrics(JComponent control, Runnable measure) {
+        measure.run();
+        if (!com.formdev.flatlaf.util.SystemInfo.isWindows) return;
+        java.beans.PropertyChangeListener resize = event -> {
+            if (control.getFont() != null && control.getUI() != null) measure.run();
+        };
+        control.addPropertyChangeListener("font", resize);
+        control.addPropertyChangeListener("graphicsConfiguration", resize);
     }
 
     static <T extends JComponent> T secondary(T text) {
@@ -89,6 +100,7 @@ final class SettingsStyle {
             return;
         }
         if (root instanceof JList<?> || root instanceof JTable || root instanceof JTree) return;
+        if (root instanceof JLabel label) WindowsLabelUI.installCanvasLabel(label);
         if (root instanceof JButton button) {
             String type = (String) button.getClientProperty("JButton.buttonType");
             if ("toolBarButton".equals(type) || "borderless".equals(type)) return;

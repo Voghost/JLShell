@@ -48,6 +48,8 @@ final class WindowHeaderSupport {
             root.addPropertyChangeListener("UI", e -> LookAndFeel.installBorder(root, "RootPane.border"));
         }
         root.putClientProperty(WindowsFrameMode.class, Boolean.TRUE);
+        // A rounded HWND does not require a translucent frame or a native caption.
+        WindowsWindowCorners.install(window);
     }
 
     static void installDragSupport(Window window, JComponent header) {
@@ -64,17 +66,36 @@ final class WindowHeaderSupport {
         // Move the window in Swing only when the platform doesn't provide a native caption.
         MouseAdapter movement = new MouseAdapter() {
             private Point screenPoint;
-            public void mousePressed(MouseEvent event) {
-                if (SwingUtilities.isLeftMouseButton(event)) screenPoint = event.getLocationOnScreen();
+            private WindowsCaptionDrag drag;
+
+            @Override public void mousePressed(MouseEvent event) {
+                if (!SwingUtilities.isLeftMouseButton(event)) return;
+                screenPoint = event.getLocationOnScreen();
+                drag = null;
+                if (SystemInfo.isWindows_10_orLater && window.isShowing()) {
+                    try {
+                        drag = WindowsCaptionDrag.begin(window, SwingUtilities.convertPoint(header, event.getPoint(), window));
+                    } catch (RuntimeException | LinkageError unavailable) {
+                        // Keep Swing movement available on restricted desktops.
+                    }
+                }
             }
-            public void mouseDragged(MouseEvent event) {
+
+            @Override public void mouseDragged(MouseEvent event) {
                 if (screenPoint == null || window instanceof JFrame frame && frame.getExtendedState() != JFrame.NORMAL) return;
                 Point next = event.getLocationOnScreen();
-                if (next.equals(screenPoint)) return;
-                window.setLocation(window.getX() + next.x - screenPoint.x, window.getY() + next.y - screenPoint.y);
+                if (drag != null) {
+                    if (!drag.move(next)) drag = null;
+                } else if (!next.equals(screenPoint)) {
+                    window.setLocation(window.getX() + next.x - screenPoint.x, window.getY() + next.y - screenPoint.y);
+                }
                 screenPoint = next;
             }
-            public void mouseReleased(MouseEvent event) { screenPoint = null; }
+
+            @Override public void mouseReleased(MouseEvent event) {
+                screenPoint = null;
+                drag = null;
+            }
         };
         header.addMouseListener(movement); header.addMouseMotionListener(movement);
     }

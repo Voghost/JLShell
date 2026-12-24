@@ -110,7 +110,7 @@ final class WorkbenchGlass {
         paintFrame(target, graphics, titleBar, transparency(target));
     }
 
-    // The native material on Windows stops at the two workbench bars.
+    // The opaque bars cover the edges of the Windows material at fractional DPI.
     static void paintSolidBar(JComponent target, Graphics graphics, boolean titleBar) {
         paintFrame(target, graphics, titleBar, 0);
     }

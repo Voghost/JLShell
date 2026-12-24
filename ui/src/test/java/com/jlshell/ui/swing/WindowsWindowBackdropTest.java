@@ -9,6 +9,23 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowsWindowBackdropTest {
+    @Test void transparentPainterRespectsRuntimeOverridesAndLeavesOpaquePipelineAlone() {
+        var defaults = new java.util.Properties();
+        WindowsWindowBackdrop.configurePainter(defaults);
+        assertEquals("true", defaults.getProperty("sun.java2d.twp.forcesw"));
+        assertNull(defaults.getProperty("sun.java2d.d3d"));
+
+        var optOut = new java.util.Properties();
+        optOut.setProperty("sun.java2d.twp.forcesw", "false");
+        WindowsWindowBackdrop.configurePainter(optOut);
+        assertEquals("false", optOut.getProperty("sun.java2d.twp.forcesw"));
+
+        var accelerated = new java.util.Properties();
+        accelerated.setProperty("sun.java2d.twp.forceopt", "true");
+        WindowsWindowBackdrop.configurePainter(accelerated);
+        assertNull(accelerated.getProperty("sun.java2d.twp.forcesw"));
+    }
+
     @Test void sendsAlignedAccentPolicyAndFallsBackWhenAcrylicIsUnavailable() {
         var handle = Pointer.createConstant(42);
         var states = new ArrayList<Integer>();
@@ -19,7 +36,7 @@ class WindowsWindowBackdropTest {
             var policy = data.getPointer(Native.POINTER_SIZE);
             int state = policy.getInt(0);
             states.add(state);
-            if (state == 4) assertEquals(0x40221F1E, policy.getInt(8));
+            if (state == 4) assertEquals(0xA420160B, policy.getInt(8));
             return state == 3;
         };
         assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.STANDARD));
@@ -43,7 +60,10 @@ class WindowsWindowBackdropTest {
             return policy.getInt(0) == 4;
         };
         assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.SOFT));
+        assertTrue(WindowsWindowBackdrop.enable(api, handle, true, GlassStyle.SOFT));
+        assertTrue(WindowsWindowBackdrop.enable(api, handle, false, GlassStyle.STRONG));
         assertTrue(WindowsWindowBackdrop.enable(api, handle, true, GlassStyle.STRONG));
-        assertEquals(List.of(3, 0, 4, 0x18221F1E, 4, 0x96FFFFFF), states);
+        assertEquals(List.of(3, 0, 4, 0x18221F1E, 3, 0, 4, 0x18FFFFFF,
+                4, 0xC020160B, 4, 0x96FFFFFF), states);
     }
 }

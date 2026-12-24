@@ -14,7 +14,7 @@ import java.awt.geom.RoundRectangle2D;
 final class IslandPanel extends JPanel {
     private static final int RADIUS = 8;
     private static final Path2D CUTOUT = corner();
-    private final String color;
+    private String color;
     private final String surround;
 
     IslandPanel(LayoutManager layout, String color) {
@@ -30,6 +30,12 @@ final class IslandPanel extends JPanel {
         this.color = color;
         this.surround = surround;
         setOpaque(false);
+    }
+
+    void setSurface(String color) {
+        if (color.equals(this.color)) return;
+        this.color = color;
+        repaint();
     }
 
     private static Path2D corner() {
