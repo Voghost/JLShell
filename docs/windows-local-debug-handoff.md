@@ -1,20 +1,67 @@
 # JLShell Windows 本机调试交接
 
-这次优先处理 **Windows 11 开启毛玻璃后连续缩放卡顿**。其次检查最小化再最大化瞬间的漏底、中文和数字的清晰度，以及分屏和终端持续输出时的流畅度。Windows 10 低配置虚拟机需继续自动切换到实色窗口。先在同一台机器上留下可重复的改动前数据。
+- **Git 仓库**　[github.com/Voghost/JLShell](https://github.com/Voghost/JLShell)
+- **HTTPS 克隆地址**　`https://github.com/Voghost/JLShell.git`
+- **包含本次优化的分支**　[feature/file-preview-plugin](https://github.com/Voghost/JLShell/tree/feature/file-preview-plugin)
+- **Windows 本机任务**　优先定位 Win11 毛玻璃窗口连续缩放卡顿，复查最小化再最大化时的漏底、中文和数字渲染、分屏拖动和终端持续输出。保留 Win10 低配置机器的自动实色兼容。
 
-## 接手代码
+## Windows 首次接手
 
-桌面仓库为 `Voghost/JLShell`，共同开发分支为 `feature/file-preview-plugin`。在独立的桌面仓库根目录工作，先读 `AGENTS.md` 和 [桌面界面规范](desktop-design.md)。桌面使用 **Java 25、Maven 3.9+、Swing 和 FlatLaf**。AI Agent 和数据库插件在其他仓库，本次交接只涉及桌面宿主。
+在 Windows 本地磁盘的项目父目录中打开 PowerShell。安装 Git for Windows 后执行下面的命令。请显式指定交接分支，仓库默认打开的是 `main`。已有离线克隆时直接看下方的「已从 NAS 克隆」。
+
+```powershell
+git clone --branch feature/file-preview-plugin https://github.com/Voghost/JLShell.git JLShell-Windows
+if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
+Set-Location .\JLShell-Windows
+git status -sb
+git merge-base --is-ancestor 4a54e9a HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Missing Windows handoff commits' }
+```
+
+在 Windows 的 ChatGPT Agent 中打开刚克隆的 `JLShell-Windows` 目录，把这段话发给它：
+
+> 请先读 AGENTS.md 和 docs/windows-local-debug-handoff.md，核对 Git 分支与本地改动。你负责桌面宿主的 Windows 专项优化。在本机用隔离数据跑实色与毛玻璃基线，再定位连续缩放掉帧、最小化后最大化漏底和字体问题。保留 Win10 自动兼容、上下实色栏、边框、圆角和中间毛玻璃。每次只改变一个因素，给出同机前后数据、截图和仍未验证的场景。不要改动正式版数据或发布版本。
+
+### Windows 专项开发范围
+
+先读 [桌面界面规范](desktop-design.md)。桌面使用 **Java 25、Maven 3.9+、Swing 和 FlatLaf**。Windows 专有逻辑优先放在现有平台判断和 `Windows*` 实现内。改动共用的 Swing、终端或启动路径时，检查 macOS 和 Linux 的默认行为是否受影响。AI Agent 和数据库插件由独立仓库维护。
+
+先在交接提交上复测。为避免与其他机器同时改写共同分支，建议在 Windows 本地从 `origin/develop` 创建 `feature/windows-performance`，合入交接代码后再改动。下面的操作仅用于工作区干净、尚未创建该分支的情况。若 Windows 已有开发分支或本地修改，先核对并保留已有工作。
+
+```powershell
+git fetch origin
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+if (git status --porcelain) { throw 'Local changes found' }
+git switch --no-track -c feature/windows-performance origin/develop
+if ($LASTEXITCODE -ne 0) { throw 'Check existing branches' }
+git merge --no-edit origin/feature/file-preview-plugin
+if ($LASTEXITCODE -ne 0) { throw 'Review the merge before continuing' }
+```
+
+本地合并可能需要配置 Git 提交身份。后续通过 PR 合回 `develop`，避免强推。这里的 `feature/windows-performance` 是建议的开发分支名，首次下载请用上方的交接分支。
+
+### 已从 NAS 克隆
+
+在原有 `JLShell-Windows` 根目录执行 `git status -sb` 和 `git remote -v`。若只有指向离线文件的 `handoff`，保留它并添加 GitHub。已有 `origin` 时先核对地址，跳过添加命令。
+
+```powershell
+git remote add origin https://github.com/Voghost/JLShell.git
+git fetch origin
+git log --oneline --left-right HEAD...origin/feature/file-preview-plugin
+```
+
+确认工作区干净、当前在 `feature/file-preview-plugin` 且没有本地独有提交时，可执行 `git merge --ff-only origin/feature/file-preview-plugin` 更新交接文档。若已经开始修改代码，保留当前分支和修改，先用 `git show origin/feature/file-preview-plugin:docs/windows-local-debug-handoff.md` 读取最新说明。
+
+### 交接基线与离线备用
 
 | Git 提交 | 内容 |
 | --- | --- |
 | `c1cc758` | 0.3.5 修复基线，与交接时的 develop 合并点 `c64bada` 文件树一致 |
 | `c79c5d1` | Windows 启动、文字、窗口、交互动画和终端尺寸更新优化及测试 |
 | `a4afe4b` | Windows 本地探针、打包、报告校验与运行说明 |
+| [`4a54e9a`](https://github.com/Voghost/JLShell/commit/4a54e9a58e4fd2cd14160a3a105a03b583825a8f) | 首版交接文档，NAS 离线包的最后一个提交 |
 
-共享目录中的 `08ebf680df` 是预览包标识。请用上表的 Git 提交核对源码。此次代码通过离线 Git 包交接，公开远端的同名分支可能仍是旧代码。
-
-在 Windows 上将 `JLShell-Windows-08ebf680df.bundle` 复制到本地磁盘，在该文件所在目录打开 PowerShell。下面的命令会创建一个新目录。已有工作目录时换个目录名，保留原来的改动。
+共享目录中的 `08ebf680df` 是预览包标识。无法访问 GitHub 时，可将 `JLShell-Windows-08ebf680df.bundle` 复制到本地磁盘后，在该文件所在目录执行以下命令。离线包包含完整的本轮优化与测试代码。首次 Maven 构建仍需下载依赖或使用已有缓存。
 
 ```powershell
 git clone --origin handoff --branch feature/file-preview-plugin --single-branch .\JLShell-Windows-08ebf680df.bundle JLShell-Windows
@@ -22,15 +69,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
 Set-Location .\JLShell-Windows
 git status -sb
 git log -3 --oneline
-git merge-base --is-ancestor a4afe4b HEAD
+git merge-base --is-ancestor 4a54e9a HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Wrong revision' }
 ```
-
-在 ChatGPT Agent 中打开刚克隆的 `JLShell-Windows` 目录。可以直接把这段话发给它：
-
-> 请先读 AGENTS.md 和 docs/windows-local-debug-handoff.md，确认当前提交包含 a4afe4b。在本机用隔离数据跑实色与毛玻璃基线，再复现连续缩放卡顿、最小化后最大化以及字体问题。优先定位开销最大的调用，保留 Win10 自动兼容、实色标题栏与状态栏、边框、圆角和中间毛玻璃。每次只改变一个因素，给出同机前后数据、截图及仍未验证的场景。不要动正式版数据或发布版本。
-
-克隆后的 `handoff` 指向本地文件，只用于读取。需要与原仓库比较时，可单独添加 `git remote add origin https://github.com/Voghost/JLShell.git` 并执行 `git fetch origin develop`。两个工作区并行开发时，先核对两端提交，保留双方改动，避免强推。
 
 ## 从源码启动
 
