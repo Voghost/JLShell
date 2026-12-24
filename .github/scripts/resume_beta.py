@@ -102,8 +102,10 @@ def draft_asset(run_id, version, sha):
 
 
 def download(path, dest, digest):
+    # Release assets need the binary media type. Actions redirects a JSON API request to its ZIP.
+    accept = "application/octet-stream" if path.startswith("releases/assets/") else "application/json"
     with dest.open("xb") as output:
-        subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
+        subprocess.run(["gh", "api", "-H", f"Accept: {accept}",
                         f"repos/{REPO}/{path}"], stdout=output, check=True)
     check_hash(dest, digest)
 
