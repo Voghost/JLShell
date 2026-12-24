@@ -255,10 +255,7 @@ public class MainWindow {
                                 .ifPresent(d -> openProgramWorkbench(d, null));
                     })));
             view.setMenuBar(SwingMenuBridge.create(this::buildMenuBar));
-            view.setMenuProvider(reply -> reply.accept(buildMenuBar()), Map.of(
-                    "plugins", () -> openPreferences(owner, PreferencesDialog.TAB_PLUGINS),
-                    "account", () -> openPreferences(owner, PreferencesDialog.TAB_ACCOUNT),
-                    "shortcuts", () -> openPreferences(owner, PreferencesDialog.TAB_SHORTCUTS)));
+            view.setMenuProvider(reply -> reply.accept(buildMenuBar()));
             registrations.add(viewModel.statusMessageProperty().subscribe(value -> UiThread.run(() -> view.setStatus(value))));
             registrations.add(workspaceTabs.selectionProperty().subscribe(page -> UiThread.run(() -> { view.selectTab(page, false); updateWindowTitle(); com.jlshell.plugin.loader.HostExtensionRegistry.activeSession(selectedApiSessionId()); })));
             registrations.add(themeService.onThemeChanged(theme -> UiThread.run(() -> {
@@ -322,22 +319,35 @@ public class MainWindow {
     }
 
     private void refreshProgramWorkbenches(SwingWorkbench view) {
-        var tools = new java.util.LinkedHashMap<String, Runnable>();
         var plugins = workbenchPlugins();
         Set<String> enabled = plugins.stream().map(ProgramPluginDescriptor::id).collect(Collectors.toSet());
         view.retainProgramWorkspaces(enabled);
-        plugins.forEach(plugin -> tools.put(plugin.instance().displayName(i18nService.getLocale()), () -> openProgramWorkbench(plugin, null)));
-        view.setWelcomeTools(tools);
+        view.setWelcomeTools(plugins.stream().map(plugin -> new SwingWorkbench.ProgramTool(plugin.id(),
+                plugin.instance().displayName(i18nService.getLocale()), plugin.workbench(),
+                () -> openProgramWorkbench(plugin, null))).toList());
     }
 
     private List<Item> sidebarContextMenu(SidebarItem item) {
         var items = new ArrayList<>(sidebarTreeView.contextMenuFor(item));
+        if (item == null) {
+            items.add(SwingMenuBridge.separator());
+            items.add(action("action.refresh", this::loadConnections));
+        }
         if (item instanceof SidebarItem.ConnectionItem connection && connection.connectionType() == ConnectionType.SSH) {
-            workbenchPlugins().forEach(plugin -> items.add(SwingMenuBridge.action(
-                    i18nService.get("welcome.addToProgramWorkbench", plugin.instance().displayName(i18nService.getLocale())),
-                    () -> openProgramWorkbench(plugin, connection.id()))));
+            workbenchPlugins().stream().filter(plugin -> plugin.workbench().acceptsSsh())
+                    .forEach(plugin -> items.add(SwingMenuBridge.action(
+                            i18nService.get("welcome.addToProgramWorkbench", plugin.instance().displayName(i18nService.getLocale())),
+                            () -> openProgramWorkbench(plugin, connection.id()))));
         }
         return items;
+    }
+
+    private void copyAddress(String value) {
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(value), null);
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showError(i18nService.get("sidebar.copy.failed"));
+        }
     }
 
     private void openProgramWorkbench(ProgramPluginDescriptor plugin, String connectionId) {
@@ -360,7 +370,11 @@ public class MainWindow {
                     };
                     content.putClientProperty("jlshell.openNativeCli.v1", openCli);
                 }
-                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()), content, navigation.get());
+                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()),
+                        content, navigation.get(), workspaceTabs::add, page -> {
+                            workspaceTabs.remove(page);
+                            afterWorkspaceTabRemoved();
+                        });
             } catch (RuntimeException | LinkageError error) {
                 log.warn("Could not open Program workbench {}", plugin.id(), error);
             }
@@ -435,12 +449,16 @@ public class MainWindow {
         if (connections.isEmpty()) connections.add(SwingMenuBridge.disabled(i18nService.get("menu.connections.empty")));
         SwingWorkbench workbench = swingWorkbench == null ? null : swingWorkbench.getNow(null);
         boolean focused = workbench != null && workbench.canFocusTerminal() ? workbench.isTerminalFocusMode() : focusMode;
+        var dark = SwingMenuBridge.checked(i18nService.get("theme.dark"), themeService.currentTheme() == AppTheme.DARK,
+                () -> themeService.setTheme(AppTheme.DARK));
+        var light = SwingMenuBridge.checked(i18nService.get("theme.light"), themeService.currentTheme() == AppTheme.LIGHT,
+                () -> themeService.setTheme(AppTheme.LIGHT));
+        var theme = SwingMenuBridge.submenu(i18nService.get("settings.quick.theme"), List.of(dark, light));
         var view = List.of(action("sidebar.toggle", this::toggleSidebar),
                 SwingMenuBridge.checked(i18nService.get("terminal.statusBar.toggle"), Boolean.parseBoolean(appSettingsService.get(TerminalWorkspaceView.STATUS_BAR_VISIBLE_KEY, "true")),
                         () -> setTerminalStatusBarVisible(!Boolean.parseBoolean(appSettingsService.get(TerminalWorkspaceView.STATUS_BAR_VISIBLE_KEY, "true")))),
                 SwingMenuBridge.checked(i18nService.get("focusMode.toggle"), focused, this::toggleFocusMode), SwingMenuBridge.separator(),
-                SwingMenuBridge.checked(i18nService.get("theme.dark"), themeService.currentTheme() == AppTheme.DARK, () -> themeService.setTheme(AppTheme.DARK)),
-                SwingMenuBridge.checked(i18nService.get("theme.light"), themeService.currentTheme() == AppTheme.LIGHT, () -> themeService.setTheme(AppTheme.LIGHT)),
+                dark, light,
                 SwingMenuBridge.separator(), action("workspace.restoreLayout", () -> withSwing(SwingWorkbench::restoreDefaultLayout)));
         var help = List.of(action("menu.help.checkUpdates", () -> checkForUpdates(dialogOwner)), action("menu.help.about", () -> openAbout(dialogOwner)));
         return List.of(SwingMenuBridge.submenu(i18nService.get("menu.file"), files),
@@ -448,8 +466,25 @@ public class MainWindow {
                 SwingMenuBridge.submenu(i18nService.get("menu.account"), accountMenu()),
                 SwingMenuBridge.submenu(i18nService.get("menu.view"), view),
                 SwingMenuBridge.submenu(i18nService.get("workspace.plugins"), pluginMenu()),
-                SwingMenuBridge.submenu(i18nService.get("menu.settings"), List.of(action("action.preferences", () -> openPreferences(dialogOwner)))),
+                SwingMenuBridge.submenu(i18nService.get("menu.settings"), settingsMenu(theme)),
                 SwingMenuBridge.submenu(i18nService.get("menu.help"), help));
+    }
+
+    private List<Item> settingsMenu(Item theme) {
+        return List.of(action("action.preferences", () -> openPreferences(dialogOwner)),
+                SwingMenuBridge.separator(), theme,
+                preference("settings.quick.glass", PreferencesDialog.TAB_GLASS),
+                preference("settings.quick.terminal", PreferencesDialog.TAB_TERMINAL),
+                preference("settings.quick.shortcuts", PreferencesDialog.TAB_SHORTCUTS),
+                SwingMenuBridge.separator(),
+                preference("settings.quick.account", PreferencesDialog.TAB_ACCOUNT),
+                preference("settings.quick.plugins", PreferencesDialog.TAB_PLUGINS),
+                preference("settings.quick.import", PreferencesDialog.TAB_IMPORT),
+                preference("settings.quick.api", PreferencesDialog.TAB_API));
+    }
+
+    private Item preference(String key, int tab) {
+        return action(key, () -> openPreferences(dialogOwner, tab));
     }
 
     private Item action(String key, Runnable action) {
@@ -569,6 +604,7 @@ public class MainWindow {
         if(id!=null) com.jlshell.plugin.loader.HostExtensionRegistry.unbind(id);
         workspaceTabs.remove(tab); withSwing(view -> view.removeTab(tab)); updateWindowTitle(); }
     private void closeTab(WorkspacePage tab) {
+        if (tab instanceof ProgramTab plugin) { plugin.requestClose(); return; }
         if (!closingTabs.add(tab)) return;
         CompletableFuture<Void> closed;
         if (tab instanceof SessionWorkspaceTab session) closed = session.closeWorkspace();
@@ -649,11 +685,6 @@ public class MainWindow {
         if (swingWorkbench != null) swingWorkbench.thenAccept(view -> javax.swing.SwingUtilities.invokeLater(() -> action.accept(view)));
     }
 
-    private int swingFontSize() {
-        try { return Math.max(10, Math.min(40, Integer.parseInt(appSettingsService.get("ui.font.size", "13")))); }
-        catch (NumberFormatException ignored) { return 13; }
-    }
-
     private void publishSwingWelcome() {
         if (swingWorkbench == null) return;
         CompletableFuture.supplyAsync(() -> connectionProfileService.listRecentSessions(10), executor)
@@ -676,12 +707,10 @@ public class MainWindow {
                 if (key != null) bindings.put(key, () -> dispatchSwingAction(action));
             }
         });
-        String preferencesShortcut = ShortcutConverter.toDisplayText(shortcutRegistry.getEffectivePrimary("app.preferences"));
         String focusShortcut = ShortcutConverter.toDisplayText(shortcutRegistry.getEffectivePrimary("app.focusMode"));
         withSwing(view -> {
             view.setTerminalFocusShortcut(focusShortcut);
             view.setShortcuts(bindings);
-            view.setPreferenceShortcut(preferencesShortcut);
         });
     }
 
@@ -846,7 +875,8 @@ public class MainWindow {
             Map<String, ConnectionSystem> systems = Map.of();
             try { systems = systemHistory.lookup(profiles); }
             catch (RuntimeException ignored) { log.debug("OS icon history unavailable"); }
-            return new ConnectionTreeSnapshot(folders, profiles, collapsedFolders, systems);
+            String orderKey = "ui.sidebar.order." + sidebarExpansionCacheKey(projectId);
+            return new ConnectionTreeSnapshot(folders, profiles, collapsedFolders, systems, orderKey, appSettingsService.get(orderKey, ""));
         }, executor).whenComplete((entry, throwable) -> UiThread.run(() -> {
             if (!Objects.equals(projectId, activeProjectId)) {
                 return;
@@ -857,7 +887,10 @@ public class MainWindow {
             }
             cachedProfiles = entry.profiles();
             publishSwingProjects();
-            withSwing(view -> view.updateConnections(entry.folders(), entry.profiles(), entry.collapsedFolderIds(), entry.systems()));
+            withSwing(view -> {
+                view.restoreSidebarOrder(entry.orderKey(), entry.order());
+                view.updateConnections(entry.folders(), entry.profiles(), entry.collapsedFolderIds(), entry.systems());
+            });
             publishSwingWelcome();
             viewModel.replaceConnections(entry.profiles());
             sidebarTreeView.populate(entry.folders(), entry.profiles(), entry.collapsedFolderIds());
@@ -1525,7 +1558,7 @@ public class MainWindow {
     }
 
     private record DeletePreview(List<String> connNames, List<String> folderNames, List<String> folderConnNames) {}
-    private record ConnectionTreeSnapshot(List<FolderProfile> folders, List<ConnectionProfile> profiles, Set<String> collapsedFolderIds, Map<String, ConnectionSystem> systems) {}
+    private record ConnectionTreeSnapshot(List<FolderProfile> folders, List<ConnectionProfile> profiles, Set<String> collapsedFolderIds, Map<String, ConnectionSystem> systems, String orderKey, String order) {}
     private record RoutedSshSession(com.jlshell.core.session.SshSession session, AutoCloseable routeLease) {}
     private void configureSidebarModel(Object stage) {
         sidebarTreeView = new SidebarTreeView(i18nService, maxFolderDepth);
@@ -1590,6 +1623,7 @@ public class MainWindow {
                     if (error != null) showError(i18nService.get("status.connectionSaveFailed", error.getMessage()));
                     else loadConnections();
                 })));
+        sidebarTreeView.setOnCopyAddress(this::copyAddress);
         sidebarTreeView.setOnImportShare(folderId -> pasteSharedConnection(stage, folderId));
         sidebarTreeView.setOnNewSubFolder((parentId, parentDepth) -> createSubFolder(stage, parentId));
         sidebarTreeView.setOnRenameFolder((folderId, currentName) -> renameFolder(stage, folderId, currentName));

@@ -44,7 +44,6 @@ class LauncherUiSmokeTest {
         }
         public static void main(String[] args) {
             try {
-                // 与 Launcher 正式路径相同，先等待本机窗口首次绘制，再允许 FX 初始化。
                 Launcher.showStartupBeforeToolkit();
                 Rectangle bounds = edt(() -> {
                     Window splash = java.util.Arrays.stream(Window.getWindows())
@@ -53,12 +52,19 @@ class LauncherUiSmokeTest {
                 });
                 Robot robot = new Robot(); robot.delay(180);
                 BufferedImage screen = robot.createScreenCapture(bounds);
-                int dark = 0;
+                int dark = 0, title = 0;
                 for (int y = 15; y < screen.getHeight() - 15; y++) for (int x = 15; x < screen.getWidth() - 15; x++) {
                     Color pixel = new Color(screen.getRGB(x, y));
-                    if (pixel.getRed() < 80 && pixel.getGreen() < 100 && pixel.getBlue() < 130 && pixel.getBlue() > pixel.getGreen() + 8 && pixel.getGreen() > pixel.getRed() + 5) dark++;
+                    // Allow for display color profiles around the #25282c to #191a1d gradient.
+                    int red = pixel.getRed(), green = pixel.getGreen(), blue = pixel.getBlue();
+                    if (red >= 18 && red <= 45 && Math.abs(green - red - 2) <= 5
+                            && Math.abs(blue - red - 5) <= 6) dark++;
+                    if (x >= 132 && x < 330 && y >= 48 && y < 100
+                            && red > 200 && green > 200 && blue > 200) title++;
                 }
-                assertTrue(dark > (screen.getWidth() - 30) * (screen.getHeight() - 30) * .8, "Native splash must show the blue artwork, not a white backing surface or an obscuring editor");
+                assertTrue(dark > (screen.getWidth() - 30) * (screen.getHeight() - 30) * .8,
+                        "Native splash must show the charcoal background");
+                assertTrue(title > 250, "The first frame must include the JLShell title");
                 Path output = Path.of("..", "ui", "target", "review", "startup-native-first-frame.png");
                 Files.createDirectories(output.getParent()); ImageIO.write(screen, "png", output.toFile());
                 Thread observer = new Thread(() -> {
@@ -77,7 +83,7 @@ class LauncherUiSmokeTest {
                     } catch (Throwable failure) { failure.printStackTrace(); System.exit(2); }
                 }, "startup-observer");
                 observer.setDaemon(true); observer.start();
-                Launcher.main(args);
+                JlShellDesktopApplication.launch();
             } catch (Throwable failure) { failure.printStackTrace(); System.exit(2); }
         }
     }

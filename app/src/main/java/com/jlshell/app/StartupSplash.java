@@ -1,6 +1,5 @@
 package com.jlshell.app;
 
-import com.jlshell.ui.swing.SwingBrandIcon;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.RoundRectangle2D;
@@ -9,7 +8,10 @@ import java.util.concurrent.CompletableFuture;
 
 /** 独立于服务初始化的 Swing 启动窗口；所有窗口状态由 EDT 持有。 */
 public final class StartupSplash {
-    private static final Color BACKGROUND = new Color(14, 24, 41);
+    // The splash is painted before FlatLaf starts. Match the dark panel and frame.
+    private static final Color BACKGROUND = new Color(0x191a1d);
+    private static final Color FRAME = new Color(0x25282c);
+    private static final int TRACK_X = 40, TRACK_Y = 264, TRACK_WIDTH = 440, TRACK_HEIGHT = 3;
     private final CompletableFuture<Void> firstFrame = new CompletableFuture<>();
     private JWindow window;
     private Timer animation;
@@ -31,23 +33,24 @@ public final class StartupSplash {
                 window.setAlwaysOnTop(true);
                 window.setSize(520, 300);
                 window.setLocationRelativeTo(null);
-                window.setContentPane(new Artwork());
+                var artwork = new Artwork();
+                window.setContentPane(artwork);
                 if (window.getGraphicsConfiguration().getDevice()
                         .isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSPARENT)) {
                     window.setShape(new RoundRectangle2D.Double(0, 0, 520, 300, 24, 24));
                 }
-                animation = new Timer(32, event -> window.repaint());
+                // The progress strip is the only animated area. Let Swing coalesce missed ticks.
+                animation = new Timer(16, event -> artwork.repaint(TRACK_X, TRACK_Y, TRACK_WIDTH, TRACK_HEIGHT));
                 window.setVisible(true);
-                animation.start();
+                firstFrame.thenRun(animation::start);
             } catch (Throwable error) {
-                if (animation != null) animation.stop();
-                if (window != null) { window.dispose(); window = null; }
+                dispose();
                 firstFrame.completeExceptionally(error);
             }
         });
     }
 
-    /** 只在 Launcher 主线程等待；不能从 FX/EDT 等待它。 */
+    /** Completed on the EDT after the first paint has been submitted to the toolkit. */
     CompletableFuture<Void> firstFrame() { return firstFrame; }
 
     public void updateStatus(String chinese, String english) {
@@ -59,16 +62,22 @@ public final class StartupSplash {
             closed = true;
             if (!firstFrame.isDone()) firstFrame.completeExceptionally(
                     new java.util.concurrent.CancellationException("Splash closed before first frame"));
-            if (animation != null) animation.stop();
-            if (window != null) { window.dispose(); window = null; }
+            dispose();
         });
+    }
+
+    private void dispose() {
+        if (animation != null) { animation.stop(); animation = null; }
+        if (window != null) { window.dispose(); window = null; }
     }
 
     private static boolean zh() { return Locale.getDefault().getLanguage().equals("zh"); }
 
     private final class Artwork extends JPanel {
         private final long started = System.nanoTime();
-        private final SwingBrandIcon icon = new SwingBrandIcon(80);
+        // Enough source pixels for an 80px mark at 300% scale. Keep the 1024px master off this path.
+        private final Image icon = new ImageIcon(StartupSplash.class.getResource("/icons/app_icon_256.png")).getImage();
+        private boolean firstPaintQueued;
         Artwork() {
             setBackground(BACKGROUND);
             setPreferredSize(new Dimension(520, 300));
@@ -78,43 +87,54 @@ public final class StartupSplash {
             try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g.setPaint(new GradientPaint(0, 0, new Color(25, 42, 66), 520, 300, new Color(14, 24, 41)));
+                g.setPaint(new GradientPaint(0, 0, FRAME, 520, 300, BACKGROUND));
                 g.fillRect(0, 0, getWidth(), getHeight());
-                // 安静的终端网格：只做背景秩序，不与品牌争夺注意力。
-                g.setColor(new Color(142, 171, 201, 12));
-                for (int x = 336; x < 520; x += 24) g.drawLine(x, 0, x, 214);
-                for (int y = 22; y < 215; y += 24) g.drawLine(336, y, 520, y);
-                icon.paintIcon(this, g, 34, 50);
-                g.setColor(new Color(241, 246, 251));
-                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 38));
-                g.drawString("JLShell", 132, 91);
-                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
-                g.setColor(new Color(150, 176, 201));
-                g.drawString("SSH / SFTP CLIENT", 134, 117);
-                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 19));
-                g.setColor(new Color(220, 230, 241));
-                g.drawString(zh() ? "连接远程，自在掌控。" : "Your servers. Within reach.", 40, 183);
-                g.setColor(new Color(123, 150, 178));
-                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
-                g.drawString(status + "…", 40, 244);
-                String version = StartupSplash.class.getPackage().getImplementationVersion();
-                String label = version == null ? "DEVELOPMENT" : "v" + version;
-                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 10));
-                g.drawString(label, 480 - g.getFontMetrics().stringWidth(label), 244);
-                g.setColor(new Color(45, 65, 87));
-                g.fillRoundRect(40, 264, 440, 3, 3, 3);
-                g.setClip(40, 264, 440, 3);
-                int offset = (int) (((System.nanoTime() - started) / 1_000_000L % 2100) * 550 / 2100) - 110;
-                g.setPaint(new GradientPaint(40 + offset, 0, new Color(65, 106, 159), 150 + offset, 0, new Color(104, 175, 191)));
-                g.fillRoundRect(40 + offset, 264, 110, 3, 3, 3);
+                if (g.hitClip(0, 0, getWidth(), TRACK_Y)) paintBranding(g);
+                if (g.hitClip(TRACK_X, TRACK_Y, TRACK_WIDTH, TRACK_HEIGHT)) paintProgress(g);
             } finally { g.dispose(); }
-            if (!firstFrame.isDone() && isShowing()) {
-                // 下一次 EDT 任务执行时，本轮窗口绘制已结束；提交到原生显示管线后再启动 FX。
+            if (!firstPaintQueued && !firstFrame.isDone() && isShowing()) {
+                firstPaintQueued = true;
                 SwingUtilities.invokeLater(() -> {
                     Toolkit.getDefaultToolkit().sync();
                     firstFrame.complete(null);
                 });
             }
+        }
+
+        private void paintBranding(Graphics2D g) {
+            // 安静的终端网格：只做背景秩序，不与品牌争夺注意力。
+            g.setColor(new Color(195, 197, 203, 12));
+            for (int x = 336; x < 520; x += 24) g.drawLine(x, 0, x, 214);
+            for (int y = 22; y < 215; y += 24) g.drawLine(336, y, 520, y);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.drawImage(icon, 34, 50, 80, 80, this);
+            g.setColor(new Color(0xf5f6f8));
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 38));
+            g.drawString("JLShell", 132, 91);
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            g.setColor(new Color(0xc3c5cb));
+            g.drawString("SSH / SFTP CLIENT", 134, 117);
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 19));
+            g.setColor(new Color(0xd1d3da));
+            g.drawString(zh() ? "连接远程，自在掌控。" : "Your servers. Within reach.", 40, 183);
+            g.setColor(new Color(0x9fa2a8));
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            g.drawString(status + "…", 40, 244);
+            String version = StartupSplash.class.getPackage().getImplementationVersion();
+            String label = version == null ? "DEVELOPMENT" : "v" + version;
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 10));
+            g.drawString(label, 480 - g.getFontMetrics().stringWidth(label), 244);
+        }
+
+        private void paintProgress(Graphics2D g) {
+            g.clipRect(TRACK_X, TRACK_Y, TRACK_WIDTH, TRACK_HEIGHT);
+            g.setColor(new Color(0x393b40));
+            g.fillRoundRect(TRACK_X, TRACK_Y, TRACK_WIDTH, TRACK_HEIGHT, 3, 3);
+            int length = 110;
+            long elapsed = (System.nanoTime() - started) / 1_000_000L;
+            int x = TRACK_X + (int) ((elapsed % 2100) * (TRACK_WIDTH + length) / 2100) - length;
+            g.setPaint(new GradientPaint(x, 0, new Color(0x3574f0), x + length, 0, new Color(0x86b2ff)));
+            g.fillRoundRect(x, TRACK_Y, length, TRACK_HEIGHT, 3, 3);
         }
     }
 }

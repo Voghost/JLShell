@@ -46,7 +46,7 @@ python3 .github/scripts/verify_file_preview.py plugins/plugin-file-preview/targe
 
 GitHub Actions 在涉及本插件的 PR 中验证 Java 21 兼容性，归档独立插件和 SHA-256 文件。官网上架使用单独的审核流程。
 
-安装文件为 `plugins/plugin-file-preview/target/plugin-file-preview-1.1.0-fat.jar`，将它放入
+安装文件为 `plugins/plugin-file-preview/target/plugin-file-preview-1.1.1-fat.jar`，将它放入
 `~/.jlshell/program-plugins/com.jlshell.file-preview/` 后重启宿主。
 不要安装不带 `-fat` 的普通 JAR。依赖均放在插件包内，公共 SDK 使用 provided。
 

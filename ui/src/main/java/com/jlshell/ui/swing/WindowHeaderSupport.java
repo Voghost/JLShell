@@ -32,7 +32,29 @@ final class WindowHeaderSupport {
                 && !(window instanceof Dialog dialog && dialog.isUndecorated());
     }
 
+    // A decorated Win32 peer can repaint its own non-client area over the integrated
+    // header on menu activation. Use one opaque client area, including the resize edges.
+    static void installSolidFrame(Window window) {
+        if (window.isDisplayable()) return;
+        JRootPane root = ((RootPaneContainer) window).getRootPane();
+        if (root.getClientProperty(WindowsFrameMode.class) != null) return;
+        if (window instanceof JFrame frame) frame.setUndecorated(true);
+        else ((JDialog) window).setUndecorated(true);
+        root.setWindowDecorationStyle(window instanceof JFrame ? JRootPane.FRAME : JRootPane.PLAIN_DIALOG);
+        // FlatLaf installs both automatically only if its native library is unavailable.
+        if (FlatNativeWindowBorder.isSupported()) {
+            new WindowsFrameResizer(root);
+            LookAndFeel.installBorder(root, "RootPane.border");
+            root.addPropertyChangeListener("UI", e -> LookAndFeel.installBorder(root, "RootPane.border"));
+        }
+        root.putClientProperty(WindowsFrameMode.class, Boolean.TRUE);
+        // A rounded HWND does not require a translucent frame or a native caption.
+        WindowsWindowCorners.install(window);
+    }
+
     static void installDragSupport(Window window, JComponent header) {
+        if (WindowsFrameMode.useSolidFrame()) installSolidFrame(window);
+        else WindowsWindowCorners.install(window);
         // Returning null lets FlatLaf inspect children: toolbar buttons keep their mouse input,
         // while empty header space is a native caption (HTCAPTION on Windows).
         header.putClientProperty(FlatClientProperties.COMPONENT_TITLE_BAR_CAPTION,
@@ -44,16 +66,36 @@ final class WindowHeaderSupport {
         // Move the window in Swing only when the platform doesn't provide a native caption.
         MouseAdapter movement = new MouseAdapter() {
             private Point screenPoint;
-            public void mousePressed(MouseEvent event) {
-                if (SwingUtilities.isLeftMouseButton(event)) screenPoint = event.getLocationOnScreen();
+            private WindowsCaptionDrag drag;
+
+            @Override public void mousePressed(MouseEvent event) {
+                if (!SwingUtilities.isLeftMouseButton(event)) return;
+                screenPoint = event.getLocationOnScreen();
+                drag = null;
+                if (SystemInfo.isWindows_10_orLater && window.isShowing()) {
+                    try {
+                        drag = WindowsCaptionDrag.begin(window, SwingUtilities.convertPoint(header, event.getPoint(), window));
+                    } catch (RuntimeException | LinkageError unavailable) {
+                        // Keep Swing movement available on restricted desktops.
+                    }
+                }
             }
-            public void mouseDragged(MouseEvent event) {
+
+            @Override public void mouseDragged(MouseEvent event) {
                 if (screenPoint == null || window instanceof JFrame frame && frame.getExtendedState() != JFrame.NORMAL) return;
                 Point next = event.getLocationOnScreen();
-                window.setLocation(window.getX() + next.x - screenPoint.x, window.getY() + next.y - screenPoint.y);
+                if (drag != null) {
+                    if (!drag.move(next)) drag = null;
+                } else if (!next.equals(screenPoint)) {
+                    window.setLocation(window.getX() + next.x - screenPoint.x, window.getY() + next.y - screenPoint.y);
+                }
                 screenPoint = next;
             }
-            public void mouseReleased(MouseEvent event) { screenPoint = null; }
+
+            @Override public void mouseReleased(MouseEvent event) {
+                screenPoint = null;
+                drag = null;
+            }
         };
         header.addMouseListener(movement); header.addMouseMotionListener(movement);
     }

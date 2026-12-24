@@ -8,6 +8,7 @@ import java.awt.HeadlessException;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Window;
+import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
@@ -79,6 +80,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
     private final TerminalScrollAnimation scrolling = new TerminalScrollAnimation();
     private final javax.swing.Timer scrollTimer = new javax.swing.Timer(7, event -> advanceScroll());
     private final java.util.function.LongSupplier scrollClock;
+    private final TerminalResizeCoalescer resizeCoalescer;
     private final TerminalWheelInput wheelInput;
     private double zoomWheelRemainder;
     private com.jediterm.terminal.model.TerminalLine scrollAnchor;
@@ -173,6 +175,7 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         this.i18n = i18n;
         this.wheelInput = wheelInput;
         this.scrollClock = scrollClock;
+        resizeCoalescer = isWindows() ? new TerminalResizeCoalescer(scrollClock, super::processComponentEvent) : null;
         scrollTimer.setCoalesce(true);
         getVerticalScrollModel().addChangeListener(event -> scrollModelChanged());
         if (jlshellSettings != null && jlshellSettings.highlights() != null)
@@ -303,7 +306,19 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         super.scrollArea(top, size, dy);
     }
 
+    @Override protected void processComponentEvent(ComponentEvent event) {
+        // Keep Swing layout and paint synchronous. Only pace resize notifications to
+        // JediTerm, which reflows history on the same executor that handles keystrokes.
+        if (resizeCoalescer != null && event.getID() == ComponentEvent.COMPONENT_RESIZED
+                && SwingUtilities.isEventDispatchThread()) {
+            resizeCoalescer.resize(event);
+        } else {
+            super.processComponentEvent(event);
+        }
+    }
+
     @Override public void dispose() {
+        if (resizeCoalescer != null) resizeCoalescer.close();
         stopScrolling();
         viewportCache.clear();
         if (scrollDiagnostics != null) scrollDiagnostics.close();
@@ -636,40 +651,36 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         repaint();
     }
 
-    /**
-     * 覆写 JediTerm 默认的抗锯齿设置，提升文字渲染清晰度。
-     *
-     * JediTerm 默认只设 KEY_TEXT_ANTIALIASING = ON（灰度 AA），
-     * 在 SwingNode 嵌入场景下文字会显得"隔了一层纱"。
-     *
-     * 改进：
-     * - Windows: 使用 LCD 子像素抗锯齿（HGRB），显著提升文字锐度
-     * - macOS/Linux: 灰度 AA（macOS 的 SwingNode 不支持 LCD AA）
-     * - 启用 KEY_RENDERING = QUALITY，避免几何缩放模糊
-     * - 启用 KEY_FRACTIONALMETRICS = ON，让字符定位更精确
-     */
     @Override
     protected void setupAntialiasing(Graphics graphics) {
-        if (graphics instanceof Graphics2D gfx) {
-            Object aaMode;
-            Object fractionalMetrics;
-            if (isWindows()) {
-                // Windows SwingNode 支持 LCD 子像素渲染；关闭 fractional metrics
-                // 让等宽终端字形落在整像素网格上，更接近 MobaXterm 的清透锐利感。
-                aaMode = RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB;
-                fractionalMetrics = RenderingHints.VALUE_FRACTIONALMETRICS_OFF;
-            } else {
-                // macOS/Linux SwingNode 用灰度 AA（LCD AA 在 macOS 上无效）
-                aaMode = RenderingHints.VALUE_TEXT_ANTIALIAS_ON;
-                fractionalMetrics = RenderingHints.VALUE_FRACTIONALMETRICS_ON;
+        if (!(graphics instanceof Graphics2D gfx)) return;
+        boolean windows = isWindows();
+        Object hints = windows ? getToolkit().getDesktopProperty("awt.font.desktophints") : null;
+        var root = windows ? getRootPane() : null;
+        boolean layered = root != null && Boolean.TRUE.equals(root.getClientProperty(BACKDROP_ACTIVE));
+        applyTextHints(gfx, windows, layered, hints instanceof Map<?, ?> map ? map : Map.of());
+    }
+
+    static void applyTextHints(Graphics2D gfx, boolean windows, boolean layered, Map<?, ?> hints) {
+        // Keep cell advances integral on Windows. LCD direction and contrast are
+        // display preferences, and LCD glyphs require an opaque background.
+        Object mode = RenderingHints.VALUE_TEXT_ANTIALIAS_ON;
+        if (windows) {
+            Object desktopMode = hints.get(RenderingHints.KEY_TEXT_ANTIALIASING);
+            if (desktopMode != null && RenderingHints.KEY_TEXT_ANTIALIASING.isCompatibleValue(desktopMode)) {
+                if (!layered || desktopMode == RenderingHints.VALUE_TEXT_ANTIALIAS_OFF) mode = desktopMode;
+            } else if (!layered) {
+                mode = RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB;
             }
-            gfx.setRenderingHints(Map.of(
-                    RenderingHints.KEY_TEXT_ANTIALIASING, aaMode,
-                    RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY,
-                    RenderingHints.KEY_FRACTIONALMETRICS, fractionalMetrics,
-                    RenderingHints.KEY_TEXT_LCD_CONTRAST, 180
-            ));
+            Object contrast = hints.get(RenderingHints.KEY_TEXT_LCD_CONTRAST);
+            if (!layered && contrast != null && RenderingHints.KEY_TEXT_LCD_CONTRAST.isCompatibleValue(contrast)) {
+                gfx.setRenderingHint(RenderingHints.KEY_TEXT_LCD_CONTRAST, contrast);
+            }
         }
+        gfx.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, mode);
+        gfx.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, windows
+                ? RenderingHints.VALUE_FRACTIONALMETRICS_OFF : RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+        gfx.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
     }
 
     @Override

@@ -97,6 +97,11 @@ class SwingSftpBrowserTest {
                     SwingTheme.update(owner);
                     owner.validate();
                     for (var table : List.of(left, right)) {
+                        var pathHost = named(browser, table.getName().replace(".table", ".path")).getParent();
+                        assertEquals(28, pathHost.getHeight());
+                        for (var part : ((Container) pathHost.getComponent(0)).getComponents()) {
+                            if (part.isShowing()) assertEquals(pathHost.getHeight(), 2 * part.getY() + part.getHeight());
+                        }
                         var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, table);
                         assertFalse(scroll.getHorizontalScrollBar().isShowing());
                         assertFalse(scroll.getViewport().isOpaque());
@@ -394,6 +399,7 @@ class SwingSftpBrowserTest {
             });
             await(remote::isShowing);
             edt(() -> {
+                assertEquals(28, remote.getHeight());
                 assertEquals("/home", remote.getSelectedText());
                 remote.setText("/another");
                 remote.postActionEvent();

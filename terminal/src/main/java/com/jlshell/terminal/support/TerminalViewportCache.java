@@ -65,8 +65,7 @@ final class TerminalViewportCache {
                     && configuration.getDefaultTransform().getScaleY() == scale
                     ? configuration.createCompatibleVolatileImage(width, height,
                             tint == null ? Transparency.OPAQUE : Transparency.TRANSLUCENT)
-                    : new BufferedImage((int)(width * scale), (int)(height * scale),
-                            tint == null ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB_PRE);
+                    : new BufferedImage((int)(width * scale), (int)(height * scale), bufferType(configuration, tint));
             this.tint = tint;
             this.configuration = configuration;
             this.width = width; this.height = height; this.scale = scale;
@@ -115,6 +114,13 @@ final class TerminalViewportCache {
         }
         release.restart();
         return true;
+    }
+
+    private static int bufferType(GraphicsConfiguration target, Color tint) {
+        // A Swing back buffer may still have alpha after acrylic is disabled.
+        // An RGB cache would enable LCD glyphs that direct ARGB painting cannot use.
+        boolean alpha = tint != null || (target != null && target.getColorModel().hasAlpha());
+        return alpha ? BufferedImage.TYPE_INT_ARGB_PRE : BufferedImage.TYPE_INT_RGB;
     }
 
     void clear() {

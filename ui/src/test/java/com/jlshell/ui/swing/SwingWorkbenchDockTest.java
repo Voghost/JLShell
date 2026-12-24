@@ -123,6 +123,8 @@ class SwingWorkbenchDockTest {
                 assertEquals("server", label.getText());
                 assertSame(ConnectionIcons.icon("database", ConnectionSystem.UNKNOWN), label.getIcon(),
                         "A live OS update must not replace a custom icon");
+                assertNull(label.getClientProperty(javax.swing.JComponent.TOOL_TIP_TEXT_KEY),
+                        "拖动时绘制连接行不应提前生成 HTML 提示");
                 assertTrue(label.getToolTipText().contains("&lt;data&gt;"));
                 assertTrue(label.getToolTipText().contains("Debian"));
             }
@@ -138,7 +140,7 @@ class SwingWorkbenchDockTest {
             var actions = new SwingWorkbench.Actions(noop, noop, noop, noop, noop, noop, noop, noop, noop,
                     connection -> fail("no implicit connect"), items -> selected.set(items.isEmpty() ? null : items.getFirst().id()),
                     project -> {}, folders -> {}, tab -> {}, (tab, position) -> {}, (items, folder) -> {},
-                    (item, reply) -> requested.set(item.id()), (tab, reply) -> {});
+                    (item, reply) -> requested.set(item == null ? "background" : item.id()), (tab, reply) -> {});
             try (var view = new SwingWorkbench(actions, Map.of())) {
                 var profiles = List.of("a", "b").stream().map(id -> new com.jlshell.ui.model.ConnectionProfile(
                         id, id, "example.invalid", 22, "user", null, null, null, null, false, null,
@@ -164,8 +166,9 @@ class SwingWorkbenchDockTest {
                 requested.set(null);
                 tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(),
                         0, x, y + bounds.height, 1, true, MouseEvent.BUTTON3));
-                assertNull(requested.get());
-                assertEquals("b", selected.get());
+                assertEquals("background", requested.get());
+                assertNull(selected.get());
+                assertTrue(tree.isSelectionEmpty());
                 field.setText("#hidden");
                 view.updateConnections(List.of(), profiles, java.util.Set.of());
                 assertEquals(0, tree.getRowCount());

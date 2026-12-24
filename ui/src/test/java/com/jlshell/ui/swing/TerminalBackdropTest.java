@@ -43,6 +43,9 @@ class TerminalBackdropTest {
                 var panel = new TerminalGlassSettings(draft, new GlassStyle(outer.get(), 22, GlassStyle.STANDARD),
                         new I18nService(Locale.CHINA),
                         (opacity, style) -> { draft.set(draft.get().withOpacity(opacity)); outer.set(style.chromeTransparency()); });
+                int defaultChrome = GlassStyle.DEFAULT.chromeTransparency();
+                int defaultTerminal = ThemeService.DEFAULT_TERMINAL_TRANSPARENCY;
+                double defaultOpacity = (100 - defaultTerminal) / 100d;
                 var previews = new ArrayList<Integer>();
                 panel.addPropertyChangeListener("glass.preview", event -> previews.add((Integer) event.getNewValue()));
                 assertEquals(0, panel.previewTransparency());
@@ -54,11 +57,11 @@ class TerminalBackdropTest {
                 toggle.doClick();
                 assertTrue(slider.isEnabled());
                 assertTrue(chrome.isEnabled());
-                assertEquals(.73, draft.get().opacity());
+                assertEquals(defaultOpacity, draft.get().opacity());
                 assertEquals(44, outer.get());
                 chrome.setValue(0);
                 assertEquals(0, outer.get());
-                assertEquals(.73, draft.get().opacity());
+                assertEquals(defaultOpacity, draft.get().opacity());
                 slider.setValue(95);
                 assertEquals(.05, draft.get().opacity());
                 assertEquals(0, outer.get());
@@ -72,26 +75,26 @@ class TerminalBackdropTest {
                 draft.set(TerminalColorScheme.light().withOpacity(.05));
                 var reset = (JButton) find(panel, "terminal.glass.reset");
                 reset.doClick();
-                assertEquals(TerminalColorScheme.light().withOpacity(.73), draft.get());
-                assertEquals(24, outer.get());
-                assertEquals(24, chrome.getValue());
-                assertEquals(27, slider.getValue());
+                assertEquals(TerminalColorScheme.light().withOpacity(defaultOpacity), draft.get());
+                assertEquals(defaultChrome, outer.get());
+                assertEquals(defaultChrome, chrome.getValue());
+                assertEquals(defaultTerminal, slider.getValue());
                 chrome.setValue(40);
                 reset.doClick();
-                assertEquals(24, chrome.getValue());
-                assertEquals(24, outer.get());
-                assertEquals(List.of(44, 0, 85, 0, 85, 24, 40, 24), previews);
+                assertEquals(defaultChrome, chrome.getValue());
+                assertEquals(defaultChrome, outer.get());
+                assertEquals(List.of(44, 0, 85, 0, 85, defaultChrome, 40, defaultChrome), previews);
                 var menu = (JSlider) find(panel, "terminal.glass.menu");
                 var strong = (JToggleButton) find(panel, "terminal.glass.strong");
                 menu.setValue(0);
                 strong.doClick();
-                assertEquals(new GlassStyle(24, 0, GlassStyle.STRONG), panel.previewStyle());
-                assertEquals(.73, draft.get().opacity());
+                assertEquals(new GlassStyle(defaultChrome, 0, GlassStyle.STRONG), panel.previewStyle());
+                assertEquals(defaultOpacity, draft.get().opacity());
                 toggle.doClick();
                 assertFalse(menu.isEnabled());
                 assertFalse(strong.isEnabled());
                 toggle.doClick();
-                assertEquals(new GlassStyle(24, 0, GlassStyle.STRONG), panel.previewStyle());
+                assertEquals(new GlassStyle(defaultChrome, 0, GlassStyle.STRONG), panel.previewStyle());
                 reset.doClick();
                 assertEquals(GlassStyle.DEFAULT, panel.previewStyle());
                 var popup = ((JComponent) find(panel, "terminal.glass.preview")).getComponentPopupMenu();
@@ -140,13 +143,14 @@ class TerminalBackdropTest {
                     ((JSpinner) find(page, "settings-terminal-size")).setValue(14d);
                     list.setSelectedIndex(0);
                     assertEquals(TerminalColorScheme.dark().withOpacity(.36), draft.get());
-                    assertEquals(.73, service.activeColorScheme().opacity());
+                    assertEquals(ThemeService.DEFAULT_TERMINAL_OPACITY, service.activeColorScheme().opacity());
                 }
             });
         } finally { Locale.setDefault(saved); }
     }
 
     @Test void nativeBackdropCanBeRemovedAfterRenamingTheWindow() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var frame = new AtomicReference<JFrame>();
         var ready = new CompletableFuture<Void>();
         try {
@@ -172,6 +176,7 @@ class TerminalBackdropTest {
     }
 
     @Test void dialogRestoresMaterialAfterBeingHiddenAndRespectsDisabling() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var dialog = new AtomicReference<JDialog>();
         var effect = new AtomicReference<TerminalBackdrop>();
         var shown = new CompletableFuture<Void>();
@@ -220,6 +225,7 @@ class TerminalBackdropTest {
     }
 
     @Test void previewDialogFollowsHostWithoutChangingEditorBackground() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var owner = new AtomicReference<JFrame>();
         var ready = new CompletableFuture<Void>();
         var closed = new CompletableFuture<Void>();

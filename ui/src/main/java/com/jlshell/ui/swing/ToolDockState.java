@@ -7,6 +7,7 @@ import java.util.Map;
 
 /** Versioned workspace preferences; plugin IDs are stable across sessions and page ordering. */
 final class ToolDockState {
+    static final int MONITOR_HEIGHT = 72;
     enum Anchor { RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
     static final String SETTING = "ui.workspace.toolLayout";
     final Map<String, Anchor> positions = new LinkedHashMap<>();
@@ -36,7 +37,7 @@ final class ToolDockState {
             String[] fields = value.split("\\|");
             if ((!fields[0].equals("1") && !fields[0].equals("2")) || fields.length < 4) return result;
             result.sidebar = bounded(fields[1], 180, 1200);
-            result.height = bounded(fields[2], 96, 1200);
+            result.height = bounded(fields[2], MONITOR_HEIGHT, 1200);
             result.width = bounded(fields[3], 180, 1600);
             for (int i = 4; i < fields.length; i++) {
                 if (fields[i].startsWith("width=") || fields[i].startsWith("height=")) {
@@ -45,7 +46,7 @@ final class ToolDockState {
                     String tool = readKey(pair[0]);
                     if (tool == null) throw new IllegalArgumentException("Invalid tool size key");
                     (horizontal ? result.widths : result.heights).put(tool,
-                            bounded(pair[1], horizontal ? 180 : 96, horizontal ? 1600 : 1200));
+                            bounded(pair[1], horizontal ? 180 : MONITOR_HEIGHT, horizontal ? 1600 : 1200));
                     continue;
                 }
                 if (fields[i].startsWith("split=")) { result.bottomPercent = bounded(fields[i].substring(6), 15, 85); continue; }
@@ -76,6 +77,8 @@ final class ToolDockState {
 
     int preferredSize(String tool, com.jlshell.plugin.api.host.HostExtensions.ViewOptions options,
                       java.awt.Component content, boolean horizontal, int chrome) {
+        if (!horizontal && "monitor".equals(tool))
+            return Math.max(MONITOR_HEIGHT, heights.getOrDefault(tool, MONITOR_HEIGHT));
         int preferred = 0, minimum = 0;
         if (tool != null && tool.startsWith("plugin:")) {
             if (content != null && content.isPreferredSizeSet())

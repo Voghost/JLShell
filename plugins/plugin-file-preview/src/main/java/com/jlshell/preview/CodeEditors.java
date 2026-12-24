@@ -131,7 +131,8 @@ final class CodeEditors {
             Theme palette = Theme.load(input, editor.getFont());
             palette.bgColor = background;
             palette.caretColor = UIManager.getColor("TextArea.foreground");
-            palette.selectionBG = color("popupSelection", "TextArea.selectionBackground");
+            Color selection = UIManager.getColor("JLShell.textSelection");
+            palette.selectionBG = selection != null ? selection : color("popupSelection", "TextArea.selectionBackground");
             palette.selectionFG = palette.caretColor;
             palette.useSelectionFG = true;
             palette.currentLineHighlight = color("formRaised", "Panel.background");

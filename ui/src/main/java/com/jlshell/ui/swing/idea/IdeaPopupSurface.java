@@ -121,7 +121,7 @@ final class IdeaPopupSurface extends JPanel {
     @Override protected void paintChildren(Graphics graphics) {
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            // Windows 由 DWM 裁剪外轮廓，文字内容只保留矩形 clip，保持 LCD 渲染条件。
+            // Windows 由窗口区域裁剪外轮廓，文字内容只保留矩形 clip，保持 LCD 渲染条件。
             if (opaqueWindowsSurface()) g.clipRect(1, 1, getWidth() - 2, getHeight() - 2);
             else g.clip(innerShape(bodyShape(g), borderWidth(g)));
             super.paintChildren(g);
@@ -136,7 +136,8 @@ final class IdeaPopupSurface extends JPanel {
             g.setColor(SwingTheme.color(borderKey));
             // 对应 RectanglePainter2D.DRAW 的 INSIDE 分支：一次填充外/内轮廓之差。
             // 坐标与线宽按 PaintUtil.alignToInt 对齐设备像素，分数缩放也不产生半像素亮边。
-            if (opaqueWindowsSurface()) {
+            if (opaqueWindowsSurface() && (getRootPane() == null
+                    || !Boolean.TRUE.equals(getRootPane().getClientProperty(IdeaPopupWindow.SHAPED)))) {
                 g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
                 return;
             }
@@ -157,7 +158,11 @@ final class IdeaPopupSurface extends JPanel {
         double x = Math.round(margin * scale) / scale;
         double right = Math.round((getWidth() - margin) * scale) / scale;
         double bottom = Math.round((getHeight() - margin) * scale) / scale;
-        return new RoundRectangle2D.Double(x, x, right - x, bottom - x, RADIUS * 2, RADIUS * 2);
+        return outline(x, right - x, bottom - x);
+    }
+
+    static RoundRectangle2D.Double outline(double inset, double width, double height) {
+        return new RoundRectangle2D.Double(inset, inset, width, height, RADIUS * 2, RADIUS * 2);
     }
 
     private static RoundRectangle2D.Double innerShape(RoundRectangle2D.Double outer, double width) {

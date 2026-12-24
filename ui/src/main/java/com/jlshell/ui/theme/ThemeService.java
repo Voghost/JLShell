@@ -35,8 +35,17 @@ public class ThemeService {
 
     private final ColorSchemeRegistry registry;
     public static final int MIN_TERMINAL_OPACITY_PERCENT = 100 - GlassTransparency.MAX_TERMINAL;
-    public static final int DEFAULT_TERMINAL_TRANSPARENCY = 27;
-    public static final double DEFAULT_TERMINAL_OPACITY = (100 - DEFAULT_TERMINAL_TRANSPARENCY) / 100d;
+    public static final int DEFAULT_TERMINAL_TRANSPARENCY = defaultTerminalTransparency(GlassStyle.WINDOWS);
+    // Layered HWNDs cannot use the opaque Java2D LCD text pipeline. Opt in on Windows.
+    public static final double DEFAULT_TERMINAL_OPACITY = initialOpacity(GlassStyle.WINDOWS);
+
+    static int defaultTerminalTransparency(boolean windows) {
+        return windows ? 15 : 27;
+    }
+
+    static double initialOpacity(boolean windows) {
+        return windows ? 1d : (100 - defaultTerminalTransparency(windows)) / 100d;
+    }
     private static final String BACKGROUND_OPACITY = "terminal.background.opacity";
     private long schemeRevision;
 
@@ -196,11 +205,8 @@ public class ThemeService {
             }
         });
     }
-    public String uiFontFamily() { return appSettings.get("ui.font.family", null); }
-    public int uiFontSize() {
-        try { return Math.max(8, Math.min(24, Integer.parseInt(appSettings.get("ui.font.size", "13")))); }
-        catch (NumberFormatException invalid) { return 13; }
-    }
+    public String uiFontFamily() { return uiFont().family(); }
+    public int uiFontSize() { return uiFont().size(); }
 
     public ColorSchemeRegistry registry() {
         return registry;

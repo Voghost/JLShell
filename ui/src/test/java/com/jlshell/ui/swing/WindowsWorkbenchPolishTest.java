@@ -115,17 +115,28 @@ class WindowsWorkbenchPolishTest {
     @Test void splitterRetainsResizeCursorDuringDragAndAfterThemeUpdate() throws Exception {
         SwingExecutors.runOnEdtAsync(() -> {
             SwingTheme.install(AppTheme.DARK,"#3574f0",null,13);
-            JFrame frame=new JFrame();
+            class CursorFrame extends JFrame {
+                int updates;
+                @Override public void setCursor(Cursor cursor) { updates++; super.setCursor(cursor); }
+            }
+            var frame = new CursorFrame();
             try {
                 ResizeSplitPane split=new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JPanel(),new JPanel());
+                split.setContinuousLayout(true);
                 split.setDividerSize(6);frame.add(split);frame.setSize(500,300);frame.setVisible(true);split.setDividerLocation(200);frame.validate();
                 var divider=((BasicSplitPaneUI)split.getUI()).getDivider();
                 divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_ENTERED,0,0,0));
                 assertEquals(Cursor.E_RESIZE_CURSOR,frame.getCursor().getType());
+                int before = frame.updates;
                 divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_PRESSED,2,2,MouseEvent.BUTTON1));
+                for (int x = 201; x <= 250; x++) {
+                    divider.dispatchEvent(mouse(divider, MouseEvent.MOUSE_DRAGGED, x + 2 - divider.getX(), 2, 0));
+                }
+                assertEquals(before, frame.updates, "拖动期间不应对同一光标反复调用原生更新");
                 divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_EXITED,-10,2,0));
                 assertEquals(Cursor.E_RESIZE_CURSOR,frame.getCursor().getType());
-                divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_RELEASED,-10,2,MouseEvent.BUTTON1));
+                divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_RELEASED,272-divider.getX(),2,MouseEvent.BUTTON1));
+                assertEquals(270, split.getDividerLocation(), "松手时应准确落在最终坐标");
                 assertEquals(Cursor.DEFAULT_CURSOR,frame.getCursor().getType());
                 split.updateUI();divider=((BasicSplitPaneUI)split.getUI()).getDivider();
                 divider.dispatchEvent(mouse(divider,MouseEvent.MOUSE_ENTERED,0,0,0));

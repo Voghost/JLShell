@@ -22,7 +22,8 @@ record PluginPackageDescriptor(
         String description,
         String author,
         String minHostVersion,
-        String maxHostVersion
+        String maxHostVersion,
+        WorkbenchOptions workbench
 ) {
     static final String PATH = "META-INF/jlshell-plugin.json";
     private static final Pattern ID_PATTERN = Pattern.compile(
@@ -55,7 +56,8 @@ record PluginPackageDescriptor(
                     requiredString(root, "description"),
                     requiredString(root, "author"),
                     optionalString(root, "minHostVersion"),
-                    optionalString(root, "maxHostVersion"));
+                    optionalString(root, "maxHostVersion"),
+                    WorkbenchOptions.parse(root.get("workbench")));
             descriptor.validate();
             return descriptor;
         } catch (IOException e) {

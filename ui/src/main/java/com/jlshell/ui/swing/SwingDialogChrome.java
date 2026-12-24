@@ -19,8 +19,24 @@ final class SwingDialogChrome {
         return new JPanel(new BorderLayout()) {
             @Override protected void paintComponent(Graphics g) {
                 WorkbenchGlass.paintFrame(this, g, false);
+                if (hasWindowLayers(this) && WorkbenchGlass.active(getRootPane())) {
+                    WindowsWorkbenchBorder.paintDialogMargins(g, getWidth(), getHeight());
+                }
+            }
+
+            @Override protected void paintChildren(Graphics g) {
+                super.paintChildren(g);
+                // Preferences owns its glass pane for blocking input during Apply.
+                if (hasWindowLayers(this)) {
+                    WindowsWorkbenchBorder.paintOutline(g, getWidth(), getHeight(), Frame.NORMAL, false);
+                }
             }
         };
+    }
+
+    private static boolean hasWindowLayers(JComponent component) {
+        var root = component.getRootPane();
+        return SystemInfo.isWindows && root != null && root.getClientProperty(WindowsWorkbenchLayers.class) != null;
     }
 
     static void configurePreview(JDialog dialog) {
@@ -37,8 +53,7 @@ final class SwingDialogChrome {
                 && host.getRootPane().getClientProperty(WorkbenchGlass.STYLE) != null
                 && body instanceof JComponent page) {
             followOwner(dialog, host.getRootPane(), page);
-        }
-        configure(dialog);
+        } else configure(dialog);
         return body;
     }
 
@@ -49,6 +64,8 @@ final class SwingDialogChrome {
         dialog.setContentPane(glassContent());
         dialog.add(page, BorderLayout.CENTER);
         PluginGlass.attach(page);
+        var header = configure(dialog);
+        backdrop.setWindowBars(header, null);
         Runnable refresh = () -> {
             WorkbenchGlass.setStyle(dialog.getRootPane(), WorkbenchGlass.style(owner));
             backdrop.update(WorkbenchGlass.active(owner), !com.formdev.flatlaf.FlatLaf.isLafDark());
@@ -94,7 +111,9 @@ final class SwingDialogChrome {
         }
         JPanel header = new JPanel(new BorderLayout(8, 0)) {
             protected void paintComponent(Graphics g) {
-                if (pane.getClientProperty(WorkbenchGlass.STYLE) != null) {
+                if (hasWindowLayers(this)) {
+                    WorkbenchGlass.paintSolidBar(this, g, true);
+                } else if (pane.getClientProperty(WorkbenchGlass.STYLE) != null) {
                     WorkbenchGlass.paintFrame(this, g, true);
                 } else {
                     g.setColor(SwingTheme.color("frame"));
@@ -116,8 +135,25 @@ final class SwingDialogChrome {
         header.add(buttons, SystemInfo.isMacOS ? BorderLayout.WEST : BorderLayout.EAST);
         if (!SystemInfo.isMacOS) pane.putClientProperty(FlatClientProperties.TITLE_BAR_HEIGHT, 34);
         WindowHeaderSupport.installDragSupport(dialog, header);
+        if (SystemInfo.isWindows && dialog.isUndecorated()) {
+            hideDuplicateCaption(pane);
+            pane.addPropertyChangeListener("UI", event -> hideDuplicateCaption(pane));
+        }
         dialog.add(header, BorderLayout.NORTH);
         return header;
+    }
+
+    // FlatLaf 3.5 applies TITLE_BAR_SHOW_TITLE only to FRAME. In a PLAIN_DIALOG
+    // its title is still visible next to Close, in addition to our own header.
+    private static void hideDuplicateCaption(JRootPane pane) {
+        if (pane.getWindowDecorationStyle() != JRootPane.PLAIN_DIALOG) return;
+        for (Component component : pane.getLayeredPane().getComponents()) {
+            if (component instanceof com.formdev.flatlaf.ui.FlatTitlePane caption) {
+                for (Component child : caption.getComponents()) {
+                    if (child instanceof JLabel) child.setVisible(false);
+                }
+            }
+        }
     }
 
     static Window owner() {

@@ -15,7 +15,10 @@ class MenuGlassTest {
     @Test void menuMixLiftsTheDefaultAndKeepsBothSliderEndpoints() {
         assertEquals(0f, MenuGlass.mix(0));
         assertEquals(.8f, MenuGlass.mix(GlassStyle.MAX_MENU));
-        assertEquals(.455f, MenuGlass.mix(GlassStyle.DEFAULT.menuTransparency()), .001f);
+        // Windows defaults to 12%, other platforms to 22%. Exercise both values on every host.
+        assertEquals(.271875f, MenuGlass.mix(12), .00001f);
+        assertEquals(.455f, MenuGlass.mix(22), .001f);
+        assertEquals(com.formdev.flatlaf.util.SystemInfo.isWindows ? 12 : 22, GlassStyle.DEFAULT.menuTransparency());
         for (int value = 1; value <= GlassStyle.MAX_MENU; value++) {
             assertTrue(MenuGlass.mix(value) > MenuGlass.mix(value - 1));
         }

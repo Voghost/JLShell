@@ -9,6 +9,9 @@ final class SwingWrappingLabel extends JTextArea {
     SwingWrappingLabel(String text){
         super(text);setEditable(false);setFocusable(false);setLineWrap(true);setWrapStyleWord(true);setOpaque(false);setBorder(null);
     }
+    @Override protected void paintComponent(Graphics g) {
+        super.paintComponent(WindowsGlassText.wrap(this, g, SwingTheme.color("frame")));
+    }
     @Override public Dimension getMinimumSize(){return new Dimension(0,getFontMetrics(getFont()).getHeight());}
     @Override public Dimension getPreferredSize(){
         if(getUI()==null)return super.getPreferredSize();

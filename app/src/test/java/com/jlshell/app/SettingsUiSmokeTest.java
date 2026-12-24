@@ -448,6 +448,11 @@ class SettingsUiSmokeTest {
                     @SuppressWarnings("unchecked") var menus = (java.util.List<com.jlshell.ui.swing.SwingMenuBridge.Item>) build.invoke(main);
                     var viewMenu = menus.stream().filter(menu -> "视图".equals(menu.text())).findFirst().orElseThrow();
                     assertTrue(viewMenu.children().stream().anyMatch(item -> "恢复默认布局".equals(item.text()) && item.action() != null));
+                    var settings = menus.stream().filter(menu -> "设置".equals(menu.text())).findFirst().orElseThrow();
+                    assertEquals(java.util.List.of("偏好设置...", "主题…", "透明与毛玻璃…", "终端字体与配色…", "快捷键…",
+                                    "账号与同步…", "插件…", "导入连接…", "外部 API…"),
+                            settings.children().stream().filter(item -> item.kind() != 1).map(item -> item.text()).toList());
+                    assertEquals(2, settings.children().get(2).children().size());
                     var pluginMenu = menus.stream().filter(menu -> "插件".equals(menu.text())).findFirst().orElseThrow();
                     assertEquals("打开插件面板", pluginMenu.children().get(0).text());
                     assertTrue(pluginMenu.children().get(0).disabled());
@@ -478,6 +483,7 @@ class SettingsUiSmokeTest {
             assertNotNull(popup);
             IdeaListPopup menu = popup;
             edt(() -> {
+                assertNotNull(UIManager.getColor("JLShell.textSelection"));
                 @SuppressWarnings("unchecked") JList<IdeaListPopup.Row> list = (JList<IdeaListPopup.Row>) named(menu, "popup.list");
                 int settingsIndex = -1, themeIndex = -1;
                 for (int index = 0; index < list.getModel().getSize(); index++) {

@@ -6,6 +6,7 @@ import com.jlshell.plugin.api.lifecycle.Registration;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.model.TerminalHighlightConfig;
 import com.jlshell.terminal.model.TerminalRuntimeSettings;
+import com.jlshell.terminal.model.TerminalSelectionStyle;
 import com.jlshell.terminal.service.ColorSchemeRegistry;
 import com.jlshell.ui.dialog.ColorSchemeEditDialog;
 import com.jlshell.ui.dialog.TerminalHighlightEditor;
@@ -47,6 +48,8 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         this.pendingScheme = pendingScheme;
         fontPreview = new TerminalFontPreview(initial.font(), pendingScheme.get(), false);
         palettePreview = new TerminalFontPreview(initial.font(), pendingScheme.get(), true);
+        fontPreview.setSelectionStyle(initial.highlights().selectionStyle());
+        palettePreview.setSelectionStyle(initial.highlights().selectionStyle());
         this.draft = initial; this.changed = changed; this.i18n = i18n; this.themes = themes;
         this.registry = themes.registry(); this.allSchemes = new ArrayList<>(colors);
         setName("settings.terminalForm");
@@ -110,7 +113,8 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         body.add(section("preferences.terminal.colorsSection", "preferences.terminal.colorsSection.description", palette));
         body.add(Box.createVerticalStrut(24));
         body.add(section("highlight.title", "highlight.description", TerminalHighlightEditor.create(initial.highlights(), i18n, highlights -> {
-            draft = new Values(draft.font(), draft.scrollback(), highlights); publish();
+            draft = new Values(draft.font(), draft.scrollback(), highlights.withSelectionStyle(draft.highlights().selectionStyle()));
+            publish();
         })));
         add(SettingsStyle.scroll(body));
         SettingsStyle.controls(body);
@@ -144,6 +148,20 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         ligatures.setName("settings-terminal-ligatures");
         JSpinner scrollback = new JSpinner(new SpinnerNumberModel(initial.scrollback(), TerminalRuntimeSettings.MIN_SCROLLBACK_LINES, TerminalRuntimeSettings.MAX_SCROLLBACK_LINES, 500));
         scrollback.setName("settings-terminal-scrollback");
+        var styles = TerminalSelectionStyle.values();
+        var selection = new JComboBox<>(java.util.Arrays.stream(styles)
+                .map(style -> i18n.get("preferences.terminal.selection." + style.name().toLowerCase(Locale.ROOT)))
+                .toArray(String[]::new));
+        selection.setName("settings-terminal-selection");
+        selection.setSelectedIndex(initial.highlights().selectionStyle().ordinal());
+        selection.addActionListener(event -> {
+            if (selection.getSelectedIndex() < 0) return;
+            var style = styles[selection.getSelectedIndex()];
+            draft = new Values(draft.font(), draft.scrollback(), draft.highlights().withSelectionStyle(style));
+            fontPreview.setSelectionStyle(style);
+            palettePreview.setSelectionStyle(style);
+            publish();
+        });
         Runnable sync = () -> {
             String chineseFamily = (String) chinese.getSelectedItem();
             FontProfile profile = new FontProfile((String) family.getSelectedItem(), ((Number) size.getValue()).doubleValue(),
@@ -157,8 +175,8 @@ public final class SwingTerminalSettingsPage extends JPanel implements AutoClose
         size.addChangeListener(event -> sync.run()); spacing.addChangeListener(event -> sync.run());
         ligatures.addActionListener(event -> sync.run()); scrollback.addChangeListener(event -> sync.run());
         JPanel fields = new JPanel(new GridBagLayout()); fields.setOpaque(false);
-        JComponent[] controls = {family, chinese, size, spacing, ligatures, scrollback};
-        String[] labels = {"preferences.terminal.fontFamily", "preferences.terminal.chineseFontFamily", "preferences.terminal.fontSize", "preferences.terminal.lineSpacing", null, "preferences.terminal.scrollbackLines"};
+        JComponent[] controls = {family, chinese, size, spacing, ligatures, scrollback, selection};
+        String[] labels = {"preferences.terminal.fontFamily", "preferences.terminal.chineseFontFamily", "preferences.terminal.fontSize", "preferences.terminal.lineSpacing", null, "preferences.terminal.scrollbackLines", "preferences.terminal.selection"};
         for (int index = 0; index < controls.length; index++) {
             GridBagConstraints c = new GridBagConstraints(); c.gridy = index; c.gridx = 0; c.anchor = GridBagConstraints.WEST; c.insets = new Insets(5, 0, 5, 12);
             fields.add(new JLabel(labels[index] == null ? "" : i18n.get(labels[index])), c);

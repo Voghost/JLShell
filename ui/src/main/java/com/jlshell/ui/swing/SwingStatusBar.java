@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing;
 
+import com.formdev.flatlaf.util.SystemInfo;
 import com.jlshell.core.support.RecentApplicationLogs;
 import javax.swing.*;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
@@ -14,7 +15,7 @@ import java.util.function.Supplier;
 import java.util.function.Function;
 
 /** Compact status line. Details are lightweight popups above it, never extra layout rows. EDT only. */
-final class SwingStatusBar extends JPanel implements AutoCloseable {
+final class SwingStatusBar extends WorkbenchBar implements AutoCloseable {
     record SessionInfo(String name, String address, boolean local, String state, Instant connectedAt, String terminal, String encoding) {}
     record TransferItem(String title, SftpDownloadLocation location, boolean active) {
         @Override public String toString() { return title; }
@@ -54,7 +55,7 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
 
     SwingStatusBar(Function<String,String> text, RecentApplicationLogs logs) {
         super(new BorderLayout(4,0)); this.text = text; this.logs = logs;
-        setName("workbench.statusBar"); setBorder(BorderFactory.createEmptyBorder(3,7,3,7)); setOpaque(false);
+        setName("workbench.statusBar"); setBorder(BorderFactory.createEmptyBorder(3,7,3,7)); setOpaque(SystemInfo.isWindows);
         latest.setName("status.logs");
         latest.setIcon(new WorkbenchIcon(WorkbenchIcon.Kind.BELL));
         latest.getAccessibleContext().setAccessibleName(text.apply("statusbar.recentLogs")); latest.setHorizontalAlignment(SwingConstants.LEFT);
@@ -88,6 +89,11 @@ final class SwingStatusBar extends JPanel implements AutoCloseable {
         });
         refresh();
     }
+    @Override protected void paintComponent(Graphics graphics) {
+        if (SystemInfo.isWindows) WorkbenchGlass.paintSolidBar(this, graphics, false);
+        else super.paintComponent(graphics);
+    }
+
     // Same geometry as the former JLabel with (3,12,3,12) insets, at every UI font size.
     @Override public Dimension getPreferredSize() { return new Dimension(0,getFontMetrics(UIManager.getFont("Label.font")).getHeight()+6); }
     @Override public void addNotify() { super.addNotify(); if (!closed) timer.start(); }

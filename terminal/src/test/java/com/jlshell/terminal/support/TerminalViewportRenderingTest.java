@@ -80,9 +80,16 @@ class TerminalViewportRenderingTest {
                             panel.paintComponent(a);
                             if (i == 5) {
                                 var cache = (TerminalViewportCache) cacheField.get(panel);
-                                if (scale == 0) assertInstanceOf(java.awt.image.VolatileImage.class, surfaceField.get(cache));
+                                double deviceScale = a.getTransform().getScaleX();
+                                if (deviceScale != Math.rint(deviceScale)) {
+                                    // Fractional device coordinates must repaint, never resample cached text.
+                                    assertNull(surfaceField.get(cache));
+                                    assertEquals(0, cache.blitFrames());
+                                } else {
+                                    if (scale == 0) assertInstanceOf(java.awt.image.VolatileImage.class, surfaceField.get(cache));
+                                    assertTrue(cache.blitFrames() > 0);
+                                }
                                 assertEquals(glass, panel.backdropTint() != null);
-                                assertTrue(cache.blitFrames() > 0);
                             }
                             original.invoke(panel, e);
                         } catch (ReflectiveOperationException error) { throw new AssertionError(error); }

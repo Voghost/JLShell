@@ -2,6 +2,7 @@ package com.jlshell.ui.swing;
 
 import com.jlshell.core.model.FontProfile;
 import com.jlshell.terminal.model.TerminalColorScheme;
+import com.jlshell.terminal.model.TerminalSelectionStyle;
 import com.jlshell.terminal.support.TerminalFontResolver;
 import javax.swing.UIManager;
 import java.awt.*;
@@ -12,6 +13,7 @@ import java.util.Map;
 final class TerminalFontPreview extends SettingsPreview {
     private final boolean palette;
     private TerminalColorScheme scheme;
+    private TerminalSelectionStyle selectionStyle = TerminalSelectionStyle.SOFT;
     private FontProfile profile;
     private Font latin, chinese;
     private int lineHeight;
@@ -25,6 +27,11 @@ final class TerminalFontPreview extends SettingsPreview {
 
     void update(TerminalColorScheme scheme) {
         this.scheme = scheme;
+        repaint();
+    }
+
+    void setSelectionStyle(TerminalSelectionStyle style) {
+        selectionStyle = style;
         repaint();
     }
 
@@ -50,7 +57,7 @@ final class TerminalFontPreview extends SettingsPreview {
     }
 
     @Override void paintSample(Graphics2D g, int width, int height) {
-        g.setColor(scheme.isLight() ? new Color(255, 255, 255, 145) : new Color(8, 12, 32, 98));
+        g.setColor(scheme.isLight() ? new Color(255, 255, 255, 145) : new Color(37, 40, 44, 98));
         g.fillRect(0, 0, width, height);
         g.setColor(scheme.glassTint());
         g.fillRect(0, 0, width, height);
@@ -79,7 +86,12 @@ final class TerminalFontPreview extends SettingsPreview {
         int y = baseline(g.getFontMetrics(), top + lineHeight / 2);
         String prompt = columns >= 22 ? "demo@web-01" : "~";
         int x = fragment(g, prompt, scheme.green(), 14, y);
-        fragment(g, " $ ls", scheme.foreground(), x, y);
+        x = fragment(g, " $ ", scheme.foreground(), x, y);
+        String command = columns >= 22 ? "ls -la" : "ls";
+        var colors = selectionStyle.colors(scheme);
+        g.setColor(colors.background());
+        g.fillRect(x, top, g.getFontMetrics().stringWidth(command), lineHeight);
+        fragment(g, command, colors.foreground(), x, y);
         y += lineHeight;
         if (palette || lines >= 4) {
             x = fragment(g, "src/  ", scheme.blue(), 14, y);

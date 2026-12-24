@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing.idea;
 
+import com.formdev.flatlaf.util.SystemInfo;
 import javax.swing.*;
 import java.awt.*;
 
@@ -14,7 +15,8 @@ public final class IdeaTooltipPopupFactory extends PopupFactory {
         }
         if (!(contents instanceof JToolTip tip)) return delegate.getPopup(owner, contents, x, y);
         GraphicsConfiguration configuration = owner == null ? null : owner.getGraphicsConfiguration();
-        if (configuration == null || !configuration.getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT))
+        if (configuration == null || !SystemInfo.isWindows
+                && !configuration.getDevice().isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT))
             return delegate.getPopup(owner, contents, x, y);
         Window parent = SwingUtilities.getWindowAncestor(owner);
         JWindow window = new JWindow(parent, configuration);

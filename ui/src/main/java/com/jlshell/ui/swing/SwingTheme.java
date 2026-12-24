@@ -44,16 +44,27 @@ public final class SwingTheme {
         Font previous = UIManager.getFont("defaultFont");
         if (!registered) {
             FlatLaf.registerCustomDefaultsSource("com.jlshell.ui.swing.theme");
+            WindowsWindowCorners.followOwnedDialogs();
             registered = true;
         }
         // Windows/Linux 使用同一套主题化标题栏；macOS 保留系统窗口按钮。
         if (com.formdev.flatlaf.util.SystemInfo.isMacOS) System.setProperty("apple.laf.useScreenMenuBar", "true");
-        FlatLaf.setUseNativeWindowDecorations(true);
+        FlatLaf.setUseNativeWindowDecorations(!WindowsFrameMode.useSolidFrame());
         // Resolve the accent before FlatLaf derives component defaults, including inactive selections.
         FlatLaf laf = theme == AppTheme.DARK ? new FlatDarkLaf() : new FlatLightLaf();
         laf.setExtraDefaults(Map.of("@accentColor", accent));
         if (!FlatLaf.setup(laf)) {
             throw new IllegalStateException("Unable to install Swing look and feel");
+        }
+        if (com.formdev.flatlaf.util.SystemInfo.isWindows
+                && java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints") instanceof Map<?, ?> hints) {
+            // Let Windows choose ClearType orientation and contrast, including on a cold opaque start.
+            var defaults = UIManager.getLookAndFeelDefaults();
+            for (var key : java.util.List.of(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                    java.awt.RenderingHints.KEY_TEXT_LCD_CONTRAST)) {
+                Object value = hints.get(key);
+                if (value != null && key.isCompatibleValue(value)) defaults.put(key, value);
+            }
         }
         javax.swing.PopupFactory.setSharedInstance(new com.jlshell.ui.swing.idea.IdeaTooltipPopupFactory(
                 javax.swing.PopupFactory.getSharedInstance()));
@@ -62,25 +73,23 @@ public final class SwingTheme {
         toolTips.setInitialDelay(1200);
         toolTips.setDismissDelay(4000);
         toolTips.setReshowDelay(500);
-        Font base = UIManager.getFont("defaultFont");
-        // 保留 FlatLaf 的系统字体与 Unicode 复合字体回退；重新按 family 构造物理字体会丢失 CJK 回退。
-        Font uiFont = family == null || family.isBlank() || "System".equalsIgnoreCase(family)
-                ? base.deriveFont(Font.PLAIN, (float) size)
-                : com.formdev.flatlaf.util.FontUtils.getCompositeFont(family, Font.PLAIN, size);
+        Font uiFont = resolveFont(family, size);
+        // FlatLaf 的 ActiveFont 随 defaultFont 派生。不要把上一个主题的全部字体固化在开发者默认值里。
         UIManager.put("defaultFont", new javax.swing.plaf.FontUIResource(uiFont));
-        // FlatLaf 的各控件字体可能已解析缓存，不能只更新 defaultFont 后期待它们自动派生。
-        Font selectedFont = UIManager.getFont("defaultFont");
-        var fontKeys = UIManager.getDefaults().keySet().stream()
-                .filter(key -> key instanceof String name && name.toLowerCase(java.util.Locale.ROOT).endsWith("font"))
-                .toList();
-        for (Object key : fontKeys) {
-            Object value = UIManager.get(key);
-            if (value instanceof Font font) UIManager.put(key, new javax.swing.plaf.FontUIResource(selectedFont.deriveFont(font.getStyle())));
-        }
-        UIManager.put("JLShell.previousFont", previous == null ? base : previous);
+        UIManager.put("JLShell.previousFont", previous == null ? uiFont : previous);
         installedTheme = theme; installedAccent = accent;
         installedFamily = java.util.Objects.toString(family, ""); installedSize = size;
         revision++;
+    }
+
+    static Font resolveFont(String family, int size) {
+        if (family != null && !family.isBlank() && !"System".equalsIgnoreCase(family)) {
+            return com.formdev.flatlaf.util.FontUtils.getCompositeFont(family, Font.PLAIN, size);
+        }
+        // Read the unmodified system composite font, even when switching back from a custom family.
+        Font base = UIManager.getLookAndFeelDefaults().getFont("defaultFont");
+        if (base == null) base = UIManager.getFont("Label.font");
+        return base.deriveFont(Font.PLAIN, (float) size);
     }
 
     public static Color color(String key) {
@@ -116,6 +125,16 @@ public final class SwingTheme {
         update(component, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 
+    // A monitor change updates FontMetrics but nested layout managers can still
+    // have the old preferred widths. Discard layout caches without reinstalling UIs.
+    static void invalidateMetrics(Component component) {
+        if (component instanceof JediTermWidget) return;
+        if (component instanceof Container parent) {
+            for (Component child : parent.getComponents()) invalidateMetrics(child);
+        }
+        component.invalidate();
+    }
+
     static void update(Component component, Set<Component> updated) {
         // 保留 JediTerm 的自绘终端面板和滚动条 UI；终端配色由会话的配色监听器更新。
         if (component instanceof JediTermWidget || !updated.add(component)) return;
@@ -126,7 +145,10 @@ public final class SwingTheme {
                 jc.putClientProperty("jlshell.fontScale", original.getSize2D() / Math.max(1, previous.getSize2D()));
                 jc.putClientProperty("jlshell.fontStyle", original.getStyle());
             }
+            var previousUI = jc.getUI();
             jc.updateUI();
+            if (jc instanceof javax.swing.JLabel label && previousUI instanceof WindowsLabelUI windowsUI)
+                windowsUI.reinstall(label);
             if (Boolean.TRUE.equals(jc.getClientProperty("jlshell.ideaForm"))) IdeaFormStyle.apply(jc);
             if (Boolean.TRUE.equals(jc.getClientProperty("JLShell.primaryAction"))) {
                 jc.setBackground(UIManager.getColor("Component.focusColor")); jc.setForeground(Color.WHITE);
