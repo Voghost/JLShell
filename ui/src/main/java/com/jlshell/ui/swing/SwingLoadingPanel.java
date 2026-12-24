@@ -25,8 +25,7 @@ final class SwingLoadingPanel extends JPanel {
         subtitle.setForeground(SwingTheme.color("secondary"));
         subtitle.putClientProperty("JLShell.secondaryForeground", true);
         subtitle.setAlignmentX(CENTER_ALIGNMENT);
-        JProgressBar progress = new JProgressBar();
-        progress.setIndeterminate(true);
+        JProgressBar progress = new SwingLoadingBar();
         progress.setBorderPainted(false);
         progress.setPreferredSize(new Dimension(160, 3));
         progress.setMaximumSize(new Dimension(160, 3));

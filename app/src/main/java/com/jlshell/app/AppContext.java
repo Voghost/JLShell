@@ -135,7 +135,7 @@ public class AppContext implements AutoCloseable {
 
             ThemeService themeService = timing.call("theme-preferences", () -> new ThemeService(appSettingsService, colorSchemeRegistry, executor));
             pluginFonts = timing.call("plugin-fonts", () -> new com.jlshell.ui.service.HostPluginFonts(fontProfileService, themeService));
-            prepareSwingTheme(themeService, appSettingsService, timing);
+            prepareSwingTheme(themeService, timing);
 
             var sshTiming = timing.step("ssh-sftp-services");
             // 5. SSH / SFTP
@@ -316,20 +316,16 @@ public class AppContext implements AutoCloseable {
         return mainWindow;
     }
 
-    private static void prepareSwingTheme(ThemeService themes, AppSettingsService settings,
-                                          com.jlshell.core.support.PerformanceTrace timing) {
+    private static void prepareSwingTheme(ThemeService themes, com.jlshell.core.support.PerformanceTrace timing) {
         // 主题偏好已就绪：EDT 初始化 LAF，同时启动线程继续装配服务与插件。
         // 不等待 EDT；窗口创建时 install() 会确认实际配置，并在预加载失败时重试。
         var theme = themes.currentTheme();
-        String accent = themes.accentColor().color(), family = settings.get("ui.font.family", null);
-        int parsed;
-        try { parsed = Math.max(10, Math.min(40, Integer.parseInt(settings.get("ui.font.size", "13")))); }
-        catch (NumberFormatException invalid) { parsed = 13; }
-        int size = parsed;
+        String accent = themes.accentColor().color();
+        var font = themes.uiFont();
         var queue = timing.step("swing-theme-edt-queue");
         com.jlshell.terminal.support.SwingExecutors.runOnEdtAsync(() -> {
                     queue.close();
-                    timing.run("swing-theme-install", () -> com.jlshell.ui.swing.SwingTheme.install(theme, accent, family, size));
+                    timing.run("swing-theme-install", () -> com.jlshell.ui.swing.SwingTheme.install(theme, accent, font.family(), font.size()));
                 })
                 .exceptionally(error -> {
                     log.warn("Swing theme preparation failed; retrying when the window opens", error);

@@ -96,12 +96,9 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         var initial = source.getTerminalWorkspaceView();
         var future = SwingExecutors.supplyOnEdtAsync(() -> {
             var view = new SwingSessionView(model, themes, i18n.get("workspace.monitoring"), initial,
-                    i18n.get("terminal.appearanceSettings"), i18n);
+                    i18n.get("terminal.appearanceSettings"), i18n, source.getConnectionProfile().summary());
             view.statusName = source.getConnectionProfile().displayName();
-            view.statusAddress = source.getConnectionProfile().summary();
             view.localSession = source.getConnectionProfile().connectionType() == com.jlshell.core.model.ConnectionType.LOCAL_SHELL;
-            view.terminalBody.removeAll();
-            view.terminalBody.add(new SwingLoadingPanel(i18n.get("workspace.connecting"), view.statusAddress, WorkbenchIcon.Kind.SSH));
             return view;
         });
         NativeTerminalHost host = new NativeTerminalHost() {
@@ -137,6 +134,12 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
 
     SwingSessionView(WorkspaceTabs model, ThemeService themes, String monitoringTitle,
                      TerminalWorkspaceView terminalView, String terminalSettingsLabel, I18nService i18n) {
+        this(model, themes, monitoringTitle, terminalView, terminalSettingsLabel, i18n, "");
+    }
+
+    private SwingSessionView(WorkspaceTabs model, ThemeService themes, String monitoringTitle,
+                             TerminalWorkspaceView terminalView, String terminalSettingsLabel, I18nService i18n,
+                             String statusAddress) {
         super(new BorderLayout());
         this.i18n = i18n;
         this.model = model;
@@ -144,7 +147,8 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         this.terminalView = terminalView;
         this.terminalSettingsLabel = terminalSettingsLabel;
 
-        terminalBody.add(new SwingLoadingPanel(i18n.get("workspace.connecting"), "", WorkbenchIcon.Kind.SSH));
+        this.statusAddress = statusAddress;
+        terminalBody.add(new SwingLoadingPanel(i18n.get("workspace.connecting"), statusAddress, WorkbenchIcon.Kind.SSH));
         terminal.add(terminalBody, BorderLayout.CENTER);
         // 终端独立于插件卡片；铺满只切换外层布局，不移除或重建终端。
         add(terminal, BorderLayout.CENTER);

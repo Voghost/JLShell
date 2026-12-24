@@ -44,7 +44,6 @@ class LauncherUiSmokeTest {
         }
         public static void main(String[] args) {
             try {
-                // 与 Launcher 正式路径相同，先等待本机窗口首次绘制，再允许 FX 初始化。
                 Launcher.showStartupBeforeToolkit();
                 Rectangle bounds = edt(() -> {
                     Window splash = java.util.Arrays.stream(Window.getWindows())
@@ -77,7 +76,7 @@ class LauncherUiSmokeTest {
                     } catch (Throwable failure) { failure.printStackTrace(); System.exit(2); }
                 }, "startup-observer");
                 observer.setDaemon(true); observer.start();
-                Launcher.main(args);
+                JlShellDesktopApplication.launch();
             } catch (Throwable failure) { failure.printStackTrace(); System.exit(2); }
         }
     }

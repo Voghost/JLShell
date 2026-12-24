@@ -32,8 +32,27 @@ final class WindowHeaderSupport {
                 && !(window instanceof Dialog dialog && dialog.isUndecorated());
     }
 
+    // A decorated Win32 peer can repaint its own non-client area over the integrated
+    // header on menu activation. Use one opaque client area, including the resize edges.
+    static void installSolidFrame(Window window) {
+        if (window.isDisplayable()) return;
+        JRootPane root = ((RootPaneContainer) window).getRootPane();
+        if (root.getClientProperty(WindowsFrameMode.class) != null) return;
+        if (window instanceof JFrame frame) frame.setUndecorated(true);
+        else ((JDialog) window).setUndecorated(true);
+        root.setWindowDecorationStyle(window instanceof JFrame ? JRootPane.FRAME : JRootPane.PLAIN_DIALOG);
+        // FlatLaf installs both automatically only if its native library is unavailable.
+        if (FlatNativeWindowBorder.isSupported()) {
+            new WindowsFrameResizer(root);
+            LookAndFeel.installBorder(root, "RootPane.border");
+            root.addPropertyChangeListener("UI", e -> LookAndFeel.installBorder(root, "RootPane.border"));
+        }
+        root.putClientProperty(WindowsFrameMode.class, Boolean.TRUE);
+    }
+
     static void installDragSupport(Window window, JComponent header) {
-        WindowsWindowCorners.install(window);
+        if (WindowsFrameMode.useSolidFrame()) installSolidFrame(window);
+        else WindowsWindowCorners.install(window);
         // Returning null lets FlatLaf inspect children: toolbar buttons keep their mouse input,
         // while empty header space is a native caption (HTCAPTION on Windows).
         header.putClientProperty(FlatClientProperties.COMPONENT_TITLE_BAR_CAPTION,
@@ -51,6 +70,7 @@ final class WindowHeaderSupport {
             public void mouseDragged(MouseEvent event) {
                 if (screenPoint == null || window instanceof JFrame frame && frame.getExtendedState() != JFrame.NORMAL) return;
                 Point next = event.getLocationOnScreen();
+                if (next.equals(screenPoint)) return;
                 window.setLocation(window.getX() + next.x - screenPoint.x, window.getY() + next.y - screenPoint.y);
                 screenPoint = next;
             }

@@ -9,6 +9,7 @@ import java.io.IOException;
 /** Single brand master shared by native views; paint the full-resolution image for HiDPI. */
 public final class SwingBrandIcon implements Icon {
     private static final BufferedImage IMAGE=load();
+    static BufferedImage image() { return IMAGE; }
     private final int size;
     public SwingBrandIcon(int size){this.size=size;}
     private static BufferedImage load(){

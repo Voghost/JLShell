@@ -150,6 +150,7 @@ class TerminalBackdropTest {
     }
 
     @Test void nativeBackdropCanBeRemovedAfterRenamingTheWindow() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var frame = new AtomicReference<JFrame>();
         var ready = new CompletableFuture<Void>();
         try {
@@ -175,6 +176,7 @@ class TerminalBackdropTest {
     }
 
     @Test void dialogRestoresMaterialAfterBeingHiddenAndRespectsDisabling() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var dialog = new AtomicReference<JDialog>();
         var effect = new AtomicReference<TerminalBackdrop>();
         var shown = new CompletableFuture<Void>();
@@ -223,6 +225,7 @@ class TerminalBackdropTest {
     }
 
     @Test void previewDialogFollowsHostWithoutChangingEditorBackground() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var owner = new AtomicReference<JFrame>();
         var ready = new CompletableFuture<Void>();
         var closed = new CompletableFuture<Void>();

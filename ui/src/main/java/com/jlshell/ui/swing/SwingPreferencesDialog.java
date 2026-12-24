@@ -344,8 +344,7 @@ public final class SwingPreferencesDialog {
         if (page.nativeView() != null) {
             attachPage(page);
         } else {
-            JProgressBar progress = new JProgressBar();
-            progress.setIndeterminate(true);
+            JProgressBar progress = new SwingLoadingBar();
             progress.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
             contentHost.add(progress, BorderLayout.NORTH);
             contentHost.revalidate(); contentHost.repaint();

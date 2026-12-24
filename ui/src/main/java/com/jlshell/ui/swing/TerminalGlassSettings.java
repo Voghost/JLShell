@@ -96,7 +96,8 @@ public final class TerminalGlassSettings extends JPanel implements AutoCloseable
         c.gridwidth = 2;
         adjust.add(SettingsStyle.row(levels), c);
         controls.add(adjust);
-        String hint = !enabled.isEnabled() ? "unsupported" : SystemInfo.isWindows ? "windows" : "hint";
+        String hint = !enabled.isEnabled() ? "unsupported" : WindowsFrameMode.useSolidFrame()
+                ? "compatibility" : SystemInfo.isWindows ? "windows" : "hint";
         var detail = new JTextArea(i18n.get("preferences.glass." + hint), 2, 18);
         detail.setLineWrap(true);
         detail.setWrapStyleWord(true);

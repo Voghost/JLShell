@@ -1,12 +1,23 @@
 package com.jlshell.ui.swing;
 
+import com.formdev.flatlaf.util.SystemInfo;
+import javax.swing.AbstractButton;
 import javax.swing.Icon;
+import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.PrintGraphics;
 import java.awt.RenderingHints;
 import java.awt.geom.Path2D;
+import java.awt.image.BufferedImage;
+import java.awt.print.PrinterGraphics;
+import java.util.LinkedHashMap;
 
 /** 独立的 16px 线条图标，使用逻辑坐标，由 Swing 的 HiDPI 变换缩放。 */
 public record WorkbenchIcon(Kind kind) implements Icon {
@@ -14,21 +25,79 @@ public record WorkbenchIcon(Kind kind) implements Icon {
     public int getIconWidth() { return 16; }
     public int getIconHeight() { return 16; }
 
-    public void paintIcon(Component component, Graphics graphics, int x, int y) {
-        Graphics2D g = (Graphics2D) graphics.create();
+    private static final RasterCache CACHE = SystemInfo.isWindows ? new RasterCache() : null;
+
+    @Override public void paintIcon(Component component, Graphics graphics, int x, int y) {
+        if (CACHE != null) {
+            BufferedImage image = CACHE.image(this, component, (Graphics2D) graphics);
+            if (image != null) {
+                graphics.drawImage(image, x, y, getIconWidth(), getIconHeight(), null);
+                return;
+            }
+        }
+        paintVector((Graphics2D) graphics.create(), x, y, color(component));
+    }
+
+    private Color color(Component component) {
+        AbstractButton button = component instanceof AbstractButton b ? b : null;
+        if (button != null && button.isSelected()) {
+            if (kind == Kind.PIN && button.isEnabled()) {
+                Color focus = UIManager.getColor("Component.focusColor");
+                if (focus != null) return focus;
+            }
+            if (Boolean.TRUE.equals(button.getClientProperty("JLShell.selectedRail"))) return Color.WHITE;
+        }
+        if (component != null && !component.isEnabled()) return UIManager.getColor("Label.disabledForeground");
+        if (kind == Kind.RUN) return SwingTheme.color("green");
+        boolean secondary = kind == Kind.CHEVRON_DOWN || kind == Kind.CHECK
+                || kind == Kind.CLOSE && (button == null || !button.getModel().isRollover());
+        return SwingTheme.color(secondary ? "secondary" : "icon");
+    }
+
+    // EDT only. Cache just the glyph and its resolved colour, never the component or its background.
+    static final class RasterCache {
+        private record Key(Kind kind, int argb, int scale, Object strokeControl) {}
+        private final LinkedHashMap<Key, BufferedImage> images = new LinkedHashMap<>(64, .75f, true);
+
+        BufferedImage image(WorkbenchIcon icon, Component component, Graphics2D g) {
+            if (!SwingUtilities.isEventDispatchThread() || g instanceof PrinterGraphics || g instanceof PrintGraphics
+                    || component instanceof JComponent c && c.isPaintingForPrint()
+                    || !AlphaComposite.SrcOver.equals(g.getComposite())) return null;
+            var t = g.getTransform();
+            int scale = (int) t.getScaleX();
+            if (scale < 1 || scale > 3 || t.getScaleX() != scale || t.getScaleY() != scale
+                    || t.getShearX() != 0 || t.getShearY() != 0
+                    || t.getTranslateX() != Math.rint(t.getTranslateX())
+                    || t.getTranslateY() != Math.rint(t.getTranslateY())) return null;
+            Color color = icon.color(component);
+            if (color == null) return null;
+            Object stroke = g.getRenderingHint(RenderingHints.KEY_STROKE_CONTROL);
+            var key = new Key(icon.kind, color.getRGB(), scale, stroke);
+            BufferedImage image = images.get(key);
+            if (image != null) return image;
+            // Leave a logical pixel around the strokes. Clipping an arc at the image edge
+            // changes the rasterizer's coverage, notably for the lower database cylinder.
+            int width = icon.getIconWidth() * scale, height = icon.getIconHeight() * scale;
+            image = new BufferedImage(width + 2 * scale, height + 2 * scale, BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D raster = image.createGraphics();
+            raster.scale(scale, scale);
+            if (stroke != null) raster.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, stroke);
+            icon.paintVector(raster, 1, 1, color);
+            image = image.getSubimage(scale, scale, width, height);
+            if (images.size() == 128) images.pollFirstEntry();
+            images.put(key, image);
+            return image;
+        }
+    }
+
+    /** Receives a private graphics context and disposes it when painting completes. */
+    private void paintVector(Graphics2D g, int x, int y, Color color) {
         try {
             g.translate(x, y);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setStroke(new BasicStroke(kind == Kind.CLOSE || kind == Kind.CHECK ? 1.5f : 1f,
                     BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            boolean selectedRail = component instanceof javax.swing.AbstractButton button && button.isSelected()
-                    && Boolean.TRUE.equals(button.getClientProperty("JLShell.selectedRail"));
-            g.setColor(selectedRail ? java.awt.Color.WHITE : !component.isEnabled()
-                    ? javax.swing.UIManager.getColor("Label.disabledForeground")
-                    : SwingTheme.color(kind == Kind.RUN ? "green"
-                    : kind == Kind.CHEVRON_DOWN || kind == Kind.CHECK
-                    || kind == Kind.CLOSE && !(component instanceof javax.swing.AbstractButton button && button.getModel().isRollover())
-                    ? "secondary" : "icon"));
+            g.setColor(color);
             if (IdeaIconShapes.paint(kind, g)) return;
             switch (kind) {
                 case BELL -> {
@@ -107,8 +176,6 @@ public record WorkbenchIcon(Kind kind) implements Icon {
                     // Lucide pin.svg (ISC)，按原 24px 几何缩放；出处及许可见 third-party/lucide-LICENSE.txt。
                     g.scale(2.0 / 3, 2.0 / 3);
                     g.setStroke(new BasicStroke(2, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                    if (component instanceof javax.swing.AbstractButton button && button.isSelected() && component.isEnabled())
-                        g.setColor(javax.swing.UIManager.getColor("Component.focusColor"));
                     Path2D pin = new Path2D.Double();
                     pin.moveTo(9, 10.76);
                     pin.curveTo(9, 11.52, 8.57, 12.21, 7.89, 12.55);

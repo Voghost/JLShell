@@ -39,6 +39,16 @@ class StartupUiSmokeTest {
                         .filter(w -> "startup.splash".equals(w.getName()) && w.isShowing()).findFirst().orElseThrow();
                 assertEquals(520, window.getWidth());
                 try { capture(window, "startup-splash"); } catch (Exception error) { throw new RuntimeException(error); }
+                // 部分重绘只能改动当前脏区，进度条不应扩大 Swing 提供的剪裁范围。
+                var partial = new BufferedImage(520, 300, BufferedImage.TYPE_INT_ARGB);
+                Graphics2D g = partial.createGraphics();
+                try {
+                    g.setClip(100, 264, 12, 3);
+                    ((JWindow) window).getContentPane().paint(g);
+                } finally { g.dispose(); }
+                assertEquals(0, partial.getRGB(99, 265));
+                assertEquals(255, partial.getRGB(100, 265) >>> 24);
+                assertEquals(0, partial.getRGB(112, 265));
             });
             splash.hide();
             SwingUtilities.invokeAndWait(() -> {

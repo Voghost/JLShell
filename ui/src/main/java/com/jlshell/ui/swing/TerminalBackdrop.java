@@ -1,7 +1,6 @@
 package com.jlshell.ui.swing;
 
 import com.formdev.flatlaf.ui.FlatNativeWindowBorder;
-import com.formdev.flatlaf.ui.FlatWindowResizer;
 import com.formdev.flatlaf.util.SystemInfo;
 import com.jlshell.terminal.model.TerminalColorScheme;
 import com.jlshell.terminal.support.RefreshableTerminalPanel;
@@ -19,9 +18,9 @@ final class TerminalBackdrop {
     private final JRootPane root;
     private final MacWindowBackdrop mac = SystemInfo.isMacOS ? new MacWindowBackdrop() : null;
     private WindowsWorkbenchLayers layers;
-    private final Timer restore = new Timer(120, event -> apply());
+    private final Timer restore = new Timer(120, event -> restoreSurface());
     private long revision;
-    private boolean requested, light, layeredCapable;
+    private boolean requested, light, layeredCapable, repaintPending, surfaceLost;
 
     TerminalBackdrop(Window window) {
         this.window = window;
@@ -35,8 +34,8 @@ final class TerminalBackdrop {
         // all replace its native surface. Wait for the peer to settle, then rebind once.
         WindowAdapter lifecycle = new WindowAdapter() {
             @Override public void windowGainedFocus(WindowEvent e) { scheduleRestore(); }
-            @Override public void windowDeiconified(WindowEvent e) { scheduleRestore(); }
-            @Override public void windowStateChanged(WindowEvent e) { scheduleRestore(); }
+            @Override public void windowDeiconified(WindowEvent e) { recoverWindow(); }
+            @Override public void windowStateChanged(WindowEvent e) { recoverWindow(); }
             @Override public void windowClosed(WindowEvent e) {
                 restore.stop();
                 revision++;
@@ -45,6 +44,9 @@ final class TerminalBackdrop {
         window.addWindowFocusListener(lifecycle);
         window.addWindowListener(lifecycle);
         window.addWindowStateListener(lifecycle);
+        if (SystemInfo.isWindows) {
+            window.addPropertyChangeListener("graphicsConfiguration", event -> recoverWindow());
+        }
         window.addComponentListener(new ComponentAdapter() {
             @Override public void componentShown(ComponentEvent e) { scheduleRestore(); }
             @Override public void componentHidden(ComponentEvent e) { restore.stop(); }
@@ -52,7 +54,49 @@ final class TerminalBackdrop {
     }
 
     private void scheduleRestore() {
-        if (requested && window.isShowing()) restore.restart();
+        if (requested && window.isShowing() && !minimized()) restore.restart();
+    }
+
+    private boolean minimized() {
+        return window instanceof JFrame frame && (frame.getExtendedState() & JFrame.ICONIFIED) != 0;
+    }
+
+    // Windows can replace the backing store while restoring straight into a maximized
+    // frame. Redraw the gaps and rails too, even on a solid or compatibility frame.
+    private void recoverWindow() {
+        if (!SystemInfo.isWindows) {
+            scheduleRestore();
+            return;
+        }
+        if (minimized() || !window.isShowing()) {
+            restore.stop();
+            return;
+        }
+        surfaceLost = true;
+        restore.restart();
+        if (repaintPending) return;
+        repaintPending = true;
+        SwingUtilities.invokeLater(() -> {
+            repaintPending = false;
+            if (surfaceLost && window.isShowing() && !minimized()) redrawWindow();
+        });
+    }
+
+    private void restoreSurface() {
+        if (!window.isShowing() || minimized()) return;
+        // A second pass after the final resize also covers peers that settle after
+        // WINDOW_DEICONIFIED. Never recreate the workbench or its sessions.
+        if (mac != null || layeredCapable) apply();
+        if (surfaceLost) {
+            surfaceLost = false;
+            redrawWindow();
+        }
+    }
+
+    private void redrawWindow() {
+        window.validate();
+        RepaintManager.currentManager(root).markCompletelyDirty(root);
+        window.repaint();
     }
 
     static boolean supported() {
@@ -60,6 +104,7 @@ final class TerminalBackdrop {
     }
 
     void prepare(boolean enabled) {
+        if (WindowsFrameMode.useSolidFrame()) return;
         if (mac != null) {
             // JDK makes the Metal layer alpha-capable when creating a textured peer.
             root.putClientProperty("apple.awt.brushMetalLook", true);
@@ -71,7 +116,7 @@ final class TerminalBackdrop {
                 setUndecorated(true);
                 window.setBackground(new Color(0, true));
                 root.setWindowDecorationStyle(window instanceof JFrame ? JRootPane.FRAME : JRootPane.PLAIN_DIALOG);
-                if (FlatNativeWindowBorder.isSupported()) new FlatWindowResizer.WindowResizer(root);
+                if (FlatNativeWindowBorder.isSupported()) new WindowsFrameResizer(root);
                 WindowsWindowCorners.install(window);
                 layeredCapable = true;
                 requested = true;
@@ -100,15 +145,16 @@ final class TerminalBackdrop {
     }
 
     void update(boolean enabled, boolean light) {
-        if (!supported() || (requested == enabled && (!enabled || (this.light == light && revision != 0)))) return;
-        restore.stop();
+        if (mac == null && !layeredCapable) return;
+        if (requested == enabled && (!enabled || (this.light == light && revision != 0))) return;
+        if (!surfaceLost) restore.stop();
         requested = enabled;
         this.light = light;
         if (window.isDisplayable()) apply();
     }
 
     private void apply() {
-        if (!window.isDisplayable() || (requested && !window.isShowing())) return;
+        if (!window.isDisplayable() || minimized() || (requested && !window.isShowing())) return;
         long current = ++revision;
         if (!requested && mac != null) ready(current, false, null);
         try {

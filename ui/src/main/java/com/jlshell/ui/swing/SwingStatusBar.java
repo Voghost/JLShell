@@ -15,7 +15,7 @@ import java.util.function.Supplier;
 import java.util.function.Function;
 
 /** Compact status line. Details are lightweight popups above it, never extra layout rows. EDT only. */
-final class SwingStatusBar extends JPanel implements AutoCloseable {
+final class SwingStatusBar extends WorkbenchBar implements AutoCloseable {
     record SessionInfo(String name, String address, boolean local, String state, Instant connectedAt, String terminal, String encoding) {}
     record TransferItem(String title, SftpDownloadLocation location, boolean active) {
         @Override public String toString() { return title; }

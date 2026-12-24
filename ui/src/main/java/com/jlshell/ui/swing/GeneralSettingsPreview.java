@@ -1,9 +1,7 @@
 package com.jlshell.ui.swing;
 
-import com.formdev.flatlaf.util.FontUtils;
 import com.jlshell.ui.theme.AccentColor;
 import com.jlshell.ui.theme.AppTheme;
-import javax.swing.UIManager;
 import java.awt.*;
 import java.util.Locale;
 import java.util.ResourceBundle;
@@ -24,12 +22,7 @@ final class GeneralSettingsPreview extends SettingsPreview {
         selection = Color.decode(selected.subtleColor(light ? AppTheme.LIGHT : AppTheme.DARK));
         Locale locale = "zh_CN".equals(values.language()) ? Locale.CHINA : Locale.ROOT;
         words = ResourceBundle.getBundle("i18n/messages", locale);
-        Font system = UIManager.getLookAndFeelDefaults().getFont("defaultFont");
-        if (system == null) system = UIManager.getFont("Label.font");
-        String family = values.fontFamily();
-        sampleFont = family == null || family.isBlank() || "System".equalsIgnoreCase(family)
-                ? system.deriveFont(Font.PLAIN, values.fontSize())
-                : FontUtils.getCompositeFont(family, Font.PLAIN, values.fontSize());
+        sampleFont = SwingTheme.resolveFont(values.fontFamily(), values.fontSize());
         revalidate();
         repaint();
     }

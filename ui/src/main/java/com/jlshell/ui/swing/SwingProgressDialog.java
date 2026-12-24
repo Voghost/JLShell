@@ -44,7 +44,7 @@ public final class SwingProgressDialog implements AutoCloseable {
             status.putClientProperty("html.disable", true);
             content.add(status, BorderLayout.NORTH);
             JPanel row = new JPanel(new BorderLayout(12, 0));
-            bar = new JProgressBar(0, 1000); bar.setName("progress.bar");
+            bar = new SwingLoadingBar(); bar.setName("progress.bar");
             percentage = new JLabel("…", SwingConstants.RIGHT); percentage.setName("progress.percentage");
             percentage.setPreferredSize(new Dimension(42, 22));
             row.add(bar, BorderLayout.CENTER); row.add(percentage, BorderLayout.EAST);

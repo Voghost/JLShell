@@ -20,7 +20,7 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
     private final FlatDropShadowBorder border = new FlatDropShadowBorder(
             Color.BLACK, new Insets(12, 17, 22, 17), .30f);
     private Window material, shadow;
-    private boolean active, pending;
+    private boolean active, pending, restackPending, resizing;
 
     WindowsWorkbenchLayers(JFrame frame, JComponent header, JComponent status) {
         this.frame = frame;
@@ -44,13 +44,32 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
         frame.addWindowStateListener(lifecycle);
     }
 
+    static void resizing(JRootPane root, boolean live) {
+        if (!(root.getClientProperty(WindowsWorkbenchLayers.class) instanceof WindowsWorkbenchLayers layers)
+                || layers.resizing == live) return;
+        layers.resizing = live;
+        // The shadow is a separate, full-window ARGB surface. Reallocate it once on
+        // release, keeping the outline, native clip and real material live throughout.
+        if (live) {
+            if (layers.shadow != null) layers.shadow.setVisible(false);
+        } else {
+            WindowsWindowCorners.afterComposition(root);
+            layers.scheduleLayout();
+        }
+    }
+
+    static boolean resizing(JRootPane root) {
+        return root.getClientProperty(WindowsWorkbenchLayers.class) instanceof WindowsWorkbenchLayers layers
+                && layers.resizing;
+    }
+
     boolean apply(boolean requested, boolean light, int strength) {
         active = false;
         try {
             if (requested && WindowsWindowBackdrop.allowed() && visible()) {
                 if (frame.isOpaque()) frame.setBackground(new Color(0, true));
                 if (material == null) material = newLayer(false);
-                positionMaterial();
+                positionMaterial(true);
                 active = WindowsWindowBackdrop.enable(Native.load("user32", WindowsWindowBackdrop.Composition.class),
                         Native.getWindowPointer(material), light, strength);
             }
@@ -61,7 +80,7 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
                 material = null;
                 WindowsWindowBackdrop.restoreOpaque(frame);
             }
-            layoutShadow();
+            layoutShadow(true);
         }
     }
 
@@ -82,16 +101,16 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
                 bounds.width - 2 * edge, bounds.height - top - bottom);
     }
 
-    private void positionMaterial() {
+    private void positionMaterial(boolean restack) {
         int top = SwingUtilities.convertPoint(header, 0, header.getHeight(), frame).y;
         int bottom = status.isShowing() ? frame.getHeight() - SwingUtilities.convertPoint(status, 0, 0, frame).y : 0;
         Rectangle area = body(frame.getBounds(), top, bottom, rounded());
         if (area.isEmpty()) throw new IllegalStateException("Empty workbench backdrop");
-        place(material, frame, area);
+        place(material, frame, area, restack);
     }
 
-    private void layoutShadow() {
-        if (!visible() || !rounded()) {
+    private void layoutShadow(boolean restack) {
+        if (resizing || !visible() || !rounded()) {
             if (shadow != null) shadow.setVisible(false);
             return;
         }
@@ -101,7 +120,7 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
             var insets = border.getBorderInsets(shadow);
             bounds.setBounds(bounds.x - insets.left, bounds.y - insets.top,
                     bounds.width + insets.left + insets.right, bounds.height + insets.top + insets.bottom);
-            place(shadow, active ? material : frame, bounds);
+            place(shadow, active ? material : frame, bounds, restack);
         } catch (RuntimeException | LinkageError error) {
             if (shadow != null) shadow.dispose();
             shadow = null;
@@ -127,8 +146,11 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
 
     // AWT supplies logical screen coordinates (including mixed DPI). Use Win32 only for stacking
     // and mouse pass-through. The material sits immediately below the frame and above the shadow.
-    private static void place(Window layer, Window above, Rectangle bounds) {
+    private static void place(Window layer, Window above, Rectangle bounds, boolean restack) {
         if (!bounds.equals(layer.getBounds())) layer.setBounds(bounds);
+        // Moving and resizing keep the existing peer and z-order. Recheck styles
+        // on release, activation, show, DPI or window-state changes.
+        if (!restack && layer.isShowing()) return;
         if (!layer.isDisplayable()) layer.addNotify();
         HWND handle = new HWND(Native.getWindowPointer(layer));
         User32 user = User32.INSTANCE;
@@ -142,35 +164,44 @@ final class WindowsWorkbenchLayers extends ComponentAdapter {
         }
     }
 
-    @Override public void componentMoved(ComponentEvent e) { scheduleLayout(); }
-    @Override public void componentResized(ComponentEvent e) { scheduleLayout(); }
+    @Override public void componentMoved(ComponentEvent e) { scheduleLayout(false); }
+    @Override public void componentResized(ComponentEvent e) { scheduleLayout(!resizing); }
     @Override public void componentShown(ComponentEvent e) { scheduleLayout(); }
     @Override public void componentHidden(ComponentEvent e) {
         if (e.getComponent() == frame) hideLayers();
         else scheduleLayout();
     }
 
-    private void scheduleLayout() {
+    private void scheduleLayout() { scheduleLayout(true); }
+
+    private void scheduleLayout(boolean restack) {
+        restackPending |= restack;
         if (pending) return;
         pending = true;
         SwingUtilities.invokeLater(() -> {
             pending = false;
-            if (!visible()) {
-                hideLayers();
-                return;
-            }
-            if (active) {
-                try {
-                    positionMaterial();
-                } catch (RuntimeException | LinkageError error) {
-                    dispose();
-                    WindowsWindowBackdrop.restoreOpaque(frame);
-                    frame.getRootPane().putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, false);
-                    LoggerFactory.getLogger(getClass()).warn("Lost workbench backdrop", error);
-                }
-            }
-            layoutShadow();
+            boolean updateStack = restackPending;
+            restackPending = false;
+            layoutLayers(updateStack);
         });
+    }
+
+    private void layoutLayers(boolean updateStack) {
+        if (!visible()) {
+            hideLayers();
+            return;
+        }
+        if (active) {
+            try {
+                positionMaterial(updateStack);
+            } catch (RuntimeException | LinkageError error) {
+                dispose();
+                WindowsWindowBackdrop.restoreOpaque(frame);
+                frame.getRootPane().putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, false);
+                LoggerFactory.getLogger(getClass()).warn("Lost workbench backdrop", error);
+            }
+        }
+        layoutShadow(updateStack);
     }
 
     private void hideLayers() {

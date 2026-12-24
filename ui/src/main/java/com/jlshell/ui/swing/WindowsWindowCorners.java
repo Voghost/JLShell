@@ -70,7 +70,21 @@ final class WindowsWindowCorners extends ComponentAdapter {
     }
 
     @Override public void componentShown(ComponentEvent event) { refresh(); }
-    @Override public void componentResized(ComponentEvent event) { refresh(); }
+    @Override public void componentResized(ComponentEvent event) {
+        JRootPane root = ((RootPaneContainer) window).getRootPane();
+        // During a live drag update the actual HWND once. Updating AWT's cached
+        // logical shape as well would install two native regions on every tick.
+        if (WindowsWorkbenchLayers.resizing(root) && window.isShowing() && !window.isOpaque()
+                && window instanceof JFrame frame && frame.getExtendedState() == Frame.NORMAL
+                && window.getGraphicsConfiguration().getDevice().getFullScreenWindow() != window) {
+            try {
+                if (applyRegion(true, false)) return;
+            } catch (RuntimeException | LinkageError unavailable) {
+                // Fall back to the ordinary AWT shape path on unsupported drivers.
+            }
+        }
+        refresh();
+    }
 
     static RoundRectangle2D outline(int width, int height, int state, boolean fullScreen) {
         if (width <= 0 || height <= 0 || fullScreen || (state & Frame.MAXIMIZED_BOTH) != 0) return null;
@@ -100,7 +114,7 @@ final class WindowsWindowCorners extends ComponentAdapter {
                     if (window.isOpaque()) return;
                     // AWT stores a logical Shape. Apply an exact device-pixel region to the
                     // composition surface too, including after DPI changes and restore.
-                    applyRegion(shape != null);
+                    applyRegion(shape != null, true);
                     return;
                 } catch (UnsupportedOperationException unsupported) {
                     // A display driver may report support but reject the actual shape.
@@ -111,7 +125,7 @@ final class WindowsWindowCorners extends ComponentAdapter {
                 nativeCorners = true;
                 return;
             }
-            applyRegion(shape != null);
+            applyRegion(shape != null, true);
         } catch (RuntimeException | LinkageError error) {
             LoggerFactory.getLogger(WindowsWindowCorners.class).debug("Window rounding unavailable", error);
         }
@@ -129,27 +143,28 @@ final class WindowsWindowCorners extends ComponentAdapter {
     }
 
     // GetWindowRect includes the non-client area in device pixels.
-    private void applyRegion(boolean rounded) {
-        if (!rounded && !ownsRegion) return;
+    private boolean applyRegion(boolean rounded, boolean redraw) {
+        if (!rounded && !ownsRegion) return true;
         var hwnd = new HWND(Native.getWindowPointer(window));
         if (!rounded) {
             if (User32.INSTANCE.SetWindowRgn(hwnd, null, true) != 0) ownsRegion = false;
-            return;
+            return !ownsRegion;
         }
         var bounds = new RECT();
-        if (!User32.INSTANCE.GetWindowRect(hwnd, bounds)) return;
+        if (!User32.INSTANCE.GetWindowRect(hwnd, bounds)) return false;
         int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-        if (width <= 0 || height <= 0) return;
+        if (width <= 0 || height <= 0) return false;
         var scale = window.getGraphicsConfiguration().getDefaultTransform();
         // GDI excludes the bottom and right edges of the rounded rectangle.
         var region = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, width + 1, height + 1,
                 (int) Math.round(DIAMETER * scale.getScaleX()), (int) Math.round(DIAMETER * scale.getScaleY()));
-        if (region == null) return;
+        if (region == null) return false;
         // SetWindowRgn transfers ownership to Windows only on success.
         boolean transferred = false;
         try {
-            transferred = User32.INSTANCE.SetWindowRgn(hwnd, region, true) != 0;
+            transferred = User32.INSTANCE.SetWindowRgn(hwnd, region, redraw) != 0;
             if (transferred) ownsRegion = true;
+            return transferred;
         } finally {
             if (!transferred) GDI32.INSTANCE.DeleteObject(region);
         }

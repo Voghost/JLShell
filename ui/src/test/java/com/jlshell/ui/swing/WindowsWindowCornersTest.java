@@ -23,6 +23,90 @@ import org.junit.jupiter.api.condition.OS;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WindowsWindowCornersTest {
+    @Test void win10DetectsRemoteSoftwareAndVirtualDisplaysWithoutChangingLocalAcceleratedDesktops() {
+        java.util.function.Supplier<String> unused = () -> fail("No registry lookup needed");
+        assertEquals(WindowsFrameMode.REMOTE_SESSION, WindowsFrameMode.select(true, true, true, unused));
+        assertEquals(WindowsFrameMode.SOFTWARE_RENDERING, WindowsFrameMode.select(false, false, true, unused));
+        assertEquals(WindowsFrameMode.LIMITED_DESKTOP, WindowsFrameMode.select(false, true, false, unused));
+        for (String guest : List.of("VMware Virtual Platform", "VirtualBox", "Microsoft Corporation Virtual Machine",
+                "KVM", "Parallels", "QEMU Standard PC")) {
+            assertEquals(WindowsFrameMode.VIRTUAL_MACHINE, WindowsFrameMode.select(false, true, true, () -> guest));
+        }
+        assertEquals(WindowsFrameMode.STANDARD, WindowsFrameMode.select(false, true, true, () -> "Microsoft Corporation Surface"));
+        assertEquals(WindowsFrameMode.STANDARD, WindowsFrameMode.select(false, true, true, () -> ""));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
+    void solidFrameKeepsOneCaptionAndFourResizeEdgesAfterMenuAndThemeChanges() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var frame = new JFrame("Solid frame");
+            try {
+                var root = frame.getRootPane();
+                root.putClientProperty(com.formdev.flatlaf.FlatClientProperties.FULL_WINDOW_CONTENT, true);
+                WindowHeaderSupport.installSolidFrame(frame);
+                var header = new JPanel(new BorderLayout());
+                var menu = new JButton("View");
+                header.add(menu, BorderLayout.WEST);
+                header.add(WindowHeaderSupport.buttonsPlaceholder("win", 12), BorderLayout.EAST);
+                frame.add(header, BorderLayout.NORTH);
+                frame.setSize(600, 350);
+                frame.setVisible(true);
+                var popup = new JPopupMenu();
+                popup.add("Sidebar");
+                popup.setLightWeightPopupEnabled(false);
+                popup.show(menu, 0, menu.getHeight());
+                popup.setVisible(false);
+                checkSolidFrame(frame, JRootPane.FRAME);
+                SwingTheme.install(AppTheme.LIGHT, "#3574f0", null, 13);
+                SwingTheme.update(frame);
+                frame.setSize(660, 380);
+                frame.validate();
+                checkSolidFrame(frame, JRootPane.FRAME);
+                var dialog = new JDialog(frame, "Settings");
+                var blocker = new JPanel();
+                dialog.setGlassPane(blocker);
+                WindowHeaderSupport.installSolidFrame(dialog);
+                WindowHeaderSupport.installSolidFrame(dialog);
+                dialog.setSize(360, 220);
+                dialog.setVisible(true);
+                checkSolidFrame(dialog, JRootPane.PLAIN_DIALOG);
+                assertSame(blocker, dialog.getGlassPane());
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
+
+    private static void checkSolidFrame(Window window, int style) {
+        assertTrue(window.isOpaque());
+        assertTrue(window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated());
+        assertEquals(new Insets(0, 0, 0, 0), window.getInsets(), "Unexpected system caption or border");
+        assertNull(window.getShape());
+        var root = ((RootPaneContainer) window).getRootPane();
+        assertEquals(style, root.getWindowDecorationStyle());
+        assertEquals(new Insets(1, 1, 1, 1), root.getInsets());
+        assertFalse(WorkbenchGlass.active(root));
+        assertNull(root.getClientProperty(WindowsWorkbenchLayers.class));
+        assertNull(root.getClientProperty(WindowsWindowCorners.class));
+        var children = root.getLayeredPane().getComponents();
+        var captions = Arrays.stream(children).filter(com.formdev.flatlaf.ui.FlatTitlePane.class::isInstance).toList();
+        assertEquals(1, captions.size());
+        assertEquals(style == JRootPane.FRAME ? 3 : 1, visibleButtons((Container) captions.getFirst()));
+        assertEquals(4, Arrays.stream(children)
+                .filter(c -> c.getClass().getEnclosingClass() == com.formdev.flatlaf.ui.FlatWindowResizer.class).count());
+    }
+
+    private static long visibleButtons(Container parent) {
+        long count = 0;
+        for (Component c : parent.getComponents()) {
+            if (c instanceof JButton && c.isShowing() && c.getWidth() > 0 && c.getHeight() > 0) count++;
+            else if (c instanceof Container child) count += visibleButtons(child);
+        }
+        return count;
+    }
+
     @Test void bodyStopsInsideBothBarsAndLeavesRoomForCornersWhenTheStatusIsHidden() {
         var bounds = new Rectangle(-1024, 21, 920, 630);
         assertEquals(new Rectangle(-1023, 55, 918, 573), WindowsWorkbenchLayers.body(bounds, 34, 23, true));
@@ -86,6 +170,7 @@ class WindowsWindowCornersTest {
     @EnabledOnOs(OS.WINDOWS)
     @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
     void opaqueCornersReturnAfterDisablingGlass() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(WindowsFrameMode.useSolidFrame(), "Solid compatibility frame");
         var device = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)
@@ -163,13 +248,20 @@ class WindowsWindowCornersTest {
             JFrame frame = view.get().frame();
             robot.delay(550);
             robot.waitForIdle();
-            awaitOutline(frame, true);
+            awaitOutline(frame, !WindowsFrameMode.useSolidFrame());
             var shot = robot.createScreenCapture(background.getBounds());
             if ("true".equals(System.getenv("GITHUB_ACTIONS"))) {
                 var folder = Files.createDirectories(Path.of("target/ui-smoke"));
                 ImageIO.write(shot, "png", folder.resolve("windows-workbench-frame.png").toFile());
             }
             int left = frame.getX() - background.getX();
+            if (WindowsFrameMode.useSolidFrame()) {
+                SwingUtilities.invokeAndWait(() -> checkSolidFrame(frame, JRootPane.FRAME));
+                assertTrue(new Color(shot.getRGB(left, shot.getHeight() / 2)).getRed() < 218, "missing left border");
+                assertFalse(Arrays.stream(Window.getWindows()).anyMatch(w -> w.isShowing()
+                        && ("workbench.material".equals(w.getName()) || "workbench.shadow".equals(w.getName()))));
+                return;
+            }
             assertTrue(new Color(shot.getRGB(left - 4, shot.getHeight() / 2)).getRed() < 250, "missing outer shadow");
             assertTrue(new Color(shot.getRGB(left, shot.getHeight() / 2)).getRed() < 218, "missing left border");
             boolean allowed = WindowsWindowBackdrop.allowed();
@@ -181,9 +273,23 @@ class WindowsWindowCornersTest {
                 }
                 assertTrue(WorkbenchGlass.active(frame.getRootPane()));
                 checkWorkbenchLayers(frame);
+                WindowsWorkbenchLayers.resizing(frame.getRootPane(), true);
                 frame.setBounds(frame.getX() + 13, frame.getY() + 17, frame.getWidth() - 47, frame.getHeight() - 53);
             });
             robot.waitForIdle();
+            if (allowed) {
+                SwingUtilities.invokeAndWait(() -> {
+                    assertTrue(WindowsWorkbenchLayers.resizing(frame.getRootPane()));
+                    assertTrue(nativeOutlineMatches(frame));
+                    assertFalse(Arrays.stream(Window.getWindows()).anyMatch(w ->
+                            w.isShowing() && "workbench.shadow".equals(w.getName())));
+                    assertTrue(Arrays.stream(Window.getWindows()).anyMatch(w -> w.isShowing()
+                            && "workbench.material".equals(w.getName()) && w.getWidth() == frame.getWidth() - 2));
+                    WindowsWorkbenchLayers.resizing(frame.getRootPane(), false);
+                });
+                robot.waitForIdle();
+                awaitOutline(frame, true);
+            }
             SwingUtilities.invokeAndWait(() -> {
                 assertEquals(allowed, WorkbenchGlass.active(frame.getRootPane()), "unexpected backdrop state after resize");
                 if (allowed) checkWorkbenchLayers(frame);
