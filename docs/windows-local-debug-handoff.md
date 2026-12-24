@@ -1,77 +1,96 @@
 # JLShell Windows 本机调试交接
 
-- **Git 仓库**　[github.com/Voghost/JLShell](https://github.com/Voghost/JLShell)
-- **HTTPS 克隆地址**　`https://github.com/Voghost/JLShell.git`
-- **包含本次优化的分支**　[feature/file-preview-plugin](https://github.com/Voghost/JLShell/tree/feature/file-preview-plugin)
-- **Windows 本机任务**　优先定位 Win11 毛玻璃窗口连续缩放卡顿，复查最小化再最大化时的漏底、中文和数字渲染、分屏拖动和终端持续输出。保留 Win10 低配置机器的自动实色兼容。
+- **Git 仓库**　[github.com/Voghost/JLShell](https://github.com/Voghost/JLShell)　·　`https://github.com/Voghost/JLShell.git`
+- **交接分支**　[feature/file-preview-plugin](https://github.com/Voghost/JLShell/tree/feature/file-preview-plugin)　·　**本轮代码基线**　`f2a293418e698c398f28e4fdaac3e279a4008da5`
+- **离线源码**　NAS 共享目录 `Win\jlshell\Windows-Handoff-f2a2934` 中的 `JLShell-Windows-f2a2934.bundle`，含本轮代码和交接文档。`6e50ed8585` 是较早的 Windows 配色预览包编号，不能用于 Git 检出。
+- **先做什么**　Win11 先对比白色和深色背景，再做最小化后最大化、连续缩放和字体测试。Win10 虚拟机先确认自动兼容。当前配色已在 Mac 实测，Windows 的新配色和高 DPI 表现仍待本机确认。
 
-## Windows 首次接手
+## 在 Windows 上取得代码
 
-在 Windows 本地磁盘的项目父目录中打开 PowerShell。安装 Git for Windows 后执行下面的命令。请显式指定交接分支，仓库默认打开的是 `main`。已有离线克隆时直接看下方的「已从 NAS 克隆」。
+在本地磁盘的项目父目录打开 PowerShell，安装 Git for Windows。以下三种方式选一种。**先看提交，再运行程序**。旧版 `4a54e9a` 和 `e17bd8c` 均缺本轮配色。新基线已经包含 `charcoal.patch` 的改动，勿重复应用。
+
+### 方式一　从本轮离线包开始
+
+把 `JLShell-Windows-f2a2934.bundle` 和 `SHA256SUMS.txt` 复制到本地同一目录，在该目录执行。首次构建仍需要 Maven 依赖。
+
+```powershell
+$bundle = 'JLShell-Windows-f2a2934.bundle'
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle -ErrorAction Stop).Hash
+if ((Get-Content .\SHA256SUMS.txt -ErrorAction Stop) -notcontains "$hash  $bundle") { throw 'Bundle checksum mismatch' }
+git clone --origin handoff --branch feature/file-preview-plugin --single-branch ".\$bundle" JLShell-Windows
+if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
+Set-Location .\JLShell-Windows -ErrorAction Stop
+git remote add origin https://github.com/Voghost/JLShell.git
+if ($LASTEXITCODE -ne 0) { throw 'Check Git remotes' }
+```
+
+### 方式二　从 GitHub 开始
 
 ```powershell
 git clone --branch feature/file-preview-plugin https://github.com/Voghost/JLShell.git JLShell-Windows
 if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
-Set-Location .\JLShell-Windows
-git status -sb
-git merge-base --is-ancestor 4a54e9a HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Missing Windows handoff commits' }
+Set-Location .\JLShell-Windows -ErrorAction Stop
 ```
 
-在 Windows 的 ChatGPT Agent 中打开刚克隆的 `JLShell-Windows` 目录，把这段话发给它：
+如果下方的基线检查失败，说明从远端拉到的版本还不含本轮代码。用方式三在旁边检出离线版本。
 
-> 请先读 AGENTS.md 和 docs/windows-local-debug-handoff.md，核对 Git 分支与本地改动。你负责桌面宿主的 Windows 专项优化。在本机用隔离数据跑实色与毛玻璃基线，再定位连续缩放掉帧、最小化后最大化漏底和字体问题。保留 Win10 自动兼容、上下实色栏、边框、圆角和中间毛玻璃。每次只改变一个因素，给出同机前后数据、截图和仍未验证的场景。不要改动正式版数据或发布版本。
+### 方式三　保留 Windows 已有改动，在旁边检出新基线
 
-### Windows 专项开发范围
-
-先读 [桌面界面规范](desktop-design.md)。桌面使用 **Java 25、Maven 3.9+、Swing 和 FlatLaf**。Windows 专有逻辑优先放在现有平台判断和 `Windows*` 实现内。改动共用的 Swing、终端或启动路径时，检查 macOS 和 Linux 的默认行为是否受影响。AI Agent 和数据库插件由独立仓库维护。
-
-先在交接提交上复测。为避免与其他机器同时改写共同分支，建议在 Windows 本地从 `origin/develop` 创建 `feature/windows-performance`，合入交接代码后再改动。下面的操作仅用于工作区干净、尚未创建该分支的情况。若 Windows 已有开发分支或本地修改，先核对并保留已有工作。
+把方式一中校验过的离线包放到现有仓库的父目录，在现有仓库根目录执行。即使已手工应用旧补丁，也可用此方式另开干净的测试目录。原工作区的分支、暂存区和未提交改动保持原样。
 
 ```powershell
-git fetch origin
-if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+git status -sb
+git remote -v
+git fetch --no-tags ..\JLShell-Windows-f2a2934.bundle refs/heads/feature/file-preview-plugin
+if ($LASTEXITCODE -ne 0) { throw 'Bundle fetch failed' }
+git worktree add --detach ..\JLShell-Windows-f2a2934 FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Check worktree path' }
+Set-Location ..\JLShell-Windows-f2a2934 -ErrorAction Stop
+```
+
+### 核对基线
+
+```powershell
+git status -sb
+git log -3 --oneline
+git merge-base --is-ancestor f2a293418e698c398f28e4fdaac3e279a4008da5 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Missing theme baseline. Use the Windows-Handoff-f2a2934 bundle.' }
+```
+
+在 Windows 的 ChatGPT Agent 中打开通过检查的目录，发送以下任务。
+
+> 先读 AGENTS.md 和 docs/windows-local-debug-handoff.md，检查当前分支和未提交改动。你负责 JLShell 桌面宿主的 Windows 专项优化。先用隔离目录验证深色主题在白底和深底下的表现，再分别测实色和毛玻璃。优先排查 Win11 最小化后最大化漏底、连续缩放掉帧和中文字体。保留 Win10 自动实色兼容、单标题栏、边框和圆角。不要把 Mac 的透光曲线套用到 Windows。每次只改变一个因素，交付同机前后截图、测量数据和未验证项。不要改正式版数据或发布版本。
+
+### 开发分支
+
+先在交接版本上复测。桌面使用 **Java 25、Maven 3.9+、Swing 和 FlatLaf**。修改界面前阅读[桌面界面规范](desktop-design.md)。Windows 专有改动优先放在 `Windows*` 实现和现有平台分支内。AI Agent 和数据库插件由独立仓库维护。
+
+能访问 GitHub 后，先用 `git remote -v` 核对 `origin`。只有离线远端 `handoff` 时，执行 `git remote add origin https://github.com/Voghost/JLShell.git`。以下步骤仅适用于干净的基线目录且尚未创建 Windows 开发分支的情况。已有 Windows 开发分支时保留原工作，先比较差异。方式三的独立工作树在分支创建前处于分离头指针状态，仅用于复测。
+
+```powershell
 if (git status --porcelain) { throw 'Local changes found' }
+$handoff = git rev-parse HEAD
+git fetch origin refs/heads/develop:refs/remotes/origin/develop
+if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
 git switch --no-track -c feature/windows-performance origin/develop
 if ($LASTEXITCODE -ne 0) { throw 'Check existing branches' }
-git merge --no-edit origin/feature/file-preview-plugin
+git merge --no-edit $handoff
 if ($LASTEXITCODE -ne 0) { throw 'Review the merge before continuing' }
 ```
 
-本地合并可能需要配置 Git 提交身份。后续通过 PR 合回 `develop`，避免强推。这里的 `feature/windows-performance` 是建议的开发分支名，首次下载请用上方的交接分支。
+这里合入的是刚才验证的本地交接提交。合并可能需要配置 Git 提交身份。合并后重跑基线，再做专项优化。通过 PR 合回 `develop`，避免覆盖共同工作分支。
 
-### 已从 NAS 克隆
+## 深色配色与 Windows 验收
 
-在原有 `JLShell-Windows` 根目录执行 `git status -sb` 和 `git remote -v`。若只有指向离线文件的 `handoff`，保留它并添加 GitHub。已有 `origin` 时先核对地址，跳过添加命令。
-
-```powershell
-git remote add origin https://github.com/Voghost/JLShell.git
-git fetch origin
-git log --oneline --left-right HEAD...origin/feature/file-preview-plugin
-```
-
-确认工作区干净、当前在 `feature/file-preview-plugin` 且没有本地独有提交时，可执行 `git merge --ff-only origin/feature/file-preview-plugin` 更新交接文档。若已经开始修改代码，保留当前分支和修改，先用 `git show origin/feature/file-preview-plugin:docs/windows-local-debug-handoff.md` 读取最新说明。
-
-### 交接基线与离线备用
-
-| Git 提交 | 内容 |
+| 检查项 | 操作与预期 |
 | --- | --- |
-| `c1cc758` | 0.3.5 修复基线，与交接时的 develop 合并点 `c64bada` 文件树一致 |
-| `c79c5d1` | Windows 启动、文字、窗口、交互动画和终端尺寸更新优化及测试 |
-| `a4afe4b` | Windows 本地探针、打包、报告校验与运行说明 |
-| [`4a54e9a`](https://github.com/Voghost/JLShell/commit/4a54e9a58e4fd2cd14160a3a105a03b583825a8f) | 首版交接文档，NAS 离线包的最后一个提交 |
+| 实色基准 | 选择深色主题和默认终端方案 `JLShell Bright`。实色下，外框是 `#25282C`，侧栏和标签区是 `#191A1D`，终端是 `#1E1F22`。连接树失焦选中行为 `#33353A`，焦点、选中与悬停需要能区分。 |
+| 白底与深底 | Win11 下让同一窗口覆盖白色文档和深色页面。分别在实色、开启毛玻璃并重启后截图，保持尺寸、缩放和焦点一致。检查终端、侧栏和菜单字色，确认上下栏为实色，中部有模糊且底层文字不可辨。玻璃合成后的颜色随背景变化，避免用实色值硬判。 |
+| Windows 默认值 | 新配置默认实色。启用时默认主界面 16%、终端 15%、菜单 12%，已有设置应保留。确认切换浅色、深色、自定义终端方案、恢复默认值和重启后的表现。 |
+| 平台边界 | `GlassTransparency.darkSurfacePercent` 仅在 macOS 调整深色响应。Windows 仍走 `effectivePercent`。先检查 `WindowsWindowBackdrop` 的原生色调、`WorkbenchGlass.surface` 和 `TerminalColorScheme.glassTint`，不要把 Mac 的实测值当成 Windows 目标。 |
+| Win10 虚拟机 | 自动回退实色时，打开菜单、偏好设置并反复最大化和还原。检查只有一个标题栏，边框完整，无灰边、残影、回退抖动。 |
 
-共享目录中的 `08ebf680df` 是预览包标识。无法访问 GitHub 时，可将 `JLShell-Windows-08ebf680df.bundle` 复制到本地磁盘后，在该文件所在目录执行以下命令。离线包包含完整的本轮优化与测试代码。首次 Maven 构建仍需下载依赖或使用已有缓存。
-
-```powershell
-git clone --origin handoff --branch feature/file-preview-plugin --single-branch .\JLShell-Windows-08ebf680df.bundle JLShell-Windows
-if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
-Set-Location .\JLShell-Windows
-git status -sb
-git log -3 --oneline
-git merge-base --is-ancestor 4a54e9a HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Wrong revision' }
-```
+本次 Mac 验证使用模拟连接和原生毛玻璃，77 项专项测试通过。常规构建复跑通过，418 项通过、121 项跳过。Windows 仍需复测。`Charcoal-6e50ed8585` 中的 ZIP 可用于快速查看较早的 Windows 配色，正式对比请使用本轮源码构建。
 
 ## 从源码启动
 
@@ -86,7 +105,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 $jars = @(Get-ChildItem .\app\target\jlshell-app-*.jar -File)
 if ($jars.Count -ne 1) { throw 'Expected one shaded app jar' }
 $app = $jars[0].FullName
-$debugHome = (New-Item -ItemType Directory -Force .\target\debug-home).FullName
+$lab = Join-Path $env:LOCALAPPDATA 'JLShell-Windows-Lab'
+$debugHome = (New-Item -ItemType Directory -Force -Path "$lab\debug-home" -ErrorAction Stop).FullName
 $flags = @(
     '-Xms32m', '-Xmx512m', '-XX:+UseG1GC', '-XX:+UseCompactObjectHeaders',
     '--enable-native-access=ALL-UNNAMED',
@@ -98,21 +118,25 @@ $flags = @(
 & $java @flags -jar $app
 ```
 
-这个入口把测试配置写在 `target\debug-home` 下。根目录的 `run.bat` 没有隔离用户目录，调试时避免直接调用。不要复制真实连接、私钥或插件凭据。用 IDEA 调试时选 `app` 模块、主类 `com.jlshell.app.Launcher`，将上面的 JVM 参数逐项填入 VM options，给 `user.home` 使用独立绝对路径。性能基线请在断开调试器后采集。
+调试配置保存在 `%LOCALAPPDATA%\JLShell-Windows-Lab\debug-home`，下次用 `& $java @flags -jar $app` 启动可继续使用。测试报告也在项目外，执行 `mvn clean` 后仍可比对。根目录的 `run.bat` 没有隔离用户目录，调试时避免直接调用。不要复制真实连接、私钥或插件凭据。用 IDEA 调试时选 `app` 模块、主类 `com.jlshell.app.Launcher`，将上面的 JVM 参数逐项填入 VM options，给 `user.home` 使用独立绝对路径。性能基线请在断开调试器后采集。
 
 ## 复现与测量
 
-1. 先关闭手动启动的调试窗口。保持交互桌面登录、解锁、主屏无遮挡。以下探针会在前台显示绿色背景和 24 个模拟连接，无需连接服务器。不要在普通 SSH 后台会话里直接运行图形测试。
+1. 先关闭手动启动的调试窗口。保持交互桌面登录、解锁、主屏无遮挡。以下探针会在前台显示绿色背景和 24 个模拟连接，无需连接服务器。探针没有真实终端，字色、持续输出、白底与深底切换需要另用上面的隔离程序和本地终端检查。不要在普通 SSH 后台会话里直接运行图形测试。
 2. 沿用上面的 PowerShell 变量。每次运行创建独立目录，分别记录实际窗口模式、首屏时间、文字与窗口状态、拖动和缩放结果。
 
 ```powershell
 $cp = "app\target\test-classes;$app"
-$out = (New-Item -ItemType Directory -Path "target\probe-$(Get-Date -Format yyyyMMdd-HHmmss)").FullName
+$rev = git rev-parse --short HEAD
+$out = (New-Item -ItemType Directory -Path "$lab\$rev-$(Get-Date -Format yyyyMMdd-HHmmss)" -ErrorAction Stop).FullName
+git status -sb | Set-Content -LiteralPath "$out\revision.txt"
+git rev-parse HEAD | Add-Content -LiteralPath "$out\revision.txt"
+Write-Output $out
 foreach ($mode in @('solid','glass')) {
     $log = Join-Path $out "$mode.log"
     & $java @flags -cp $cp com.jlshell.app.WindowsWorkbenchProbe "$out\$mode" $mode 3 *> $log
     $rc = $LASTEXITCODE
-    Select-String -Path $log -Pattern 'PROBE (graphics|font|phase|motion|dragSamples|result)'
+    Select-String -Path $log -Pattern 'PROBE (requested|graphics|font|phase|motion|dragSamples|result)'
     if ($rc -ne 0) { Write-Warning "$mode exit=$rc log=$log" }
 }
 ```
@@ -122,23 +146,35 @@ foreach ($mode in @('solid','glass')) {
 3. 启动性能另用独立进程测量。记录 `stage=total event=end outcome=workbench-first-paint` 的三次中位数。工作台探针绕过部分应用初始化，不能替代完整启动时间。
 
 ```powershell
-foreach ($i in 1..3) {
+$startupHome = (New-Item -ItemType Directory -Path "$out\startup-home" -ErrorAction Stop).FullName
+$startupFlags = @($flags | Where-Object { $_ -notlike '-Duser.home=*' }) + "-Duser.home=$startupHome"
+$durations = foreach ($i in 1..3) {
     $log = Join-Path $out "startup-$i.log"
-    & $java @flags -cp $cp 'com.jlshell.app.DesktopStartupSmokeTest$Probe' *> $log
+    & $java @startupFlags -cp $cp 'com.jlshell.app.DesktopStartupSmokeTest$Probe' *> $log
     if ($LASTEXITCODE -ne 0) { throw "Startup probe failed, see $log" }
-    Select-String -Path $log -Pattern 'stage=total event=end|DESKTOP_STARTUP_READY'
+    $text = Get-Content -Raw -LiteralPath $log
+    if ($text -notmatch 'DESKTOP_STARTUP_READY') { throw "Startup incomplete, see $log" }
+    $first = [regex]::Match($text, 'stage=total event=end outcome=workbench-first-paint durationMs=(\d+)')
+    if (!$first.Success) { throw "Missing first paint, see $log" }
+    [int]($first.Groups[1].Value)
 }
+$median = ($durations | Sort-Object)[1]
+"startupMs=$($durations -join ',') medianMs=$median" | Tee-Object -FilePath "$out\startup-summary.txt"
 ```
 
 4. 提交前在仓库根目录执行 `mvn -B -ntp -pl launcher,app -am test`。窗口相关测试可另外执行以下命令。测试包方式、截图边界、SSH 和报告校验详见 [Windows 工作台说明](windows-workbench-polish.md)。仓库中的 `Run-Windows-Probe.cmd` 需要已解压测试包的运行时和目录结构。
 
 ```powershell
-mvn -B -ntp -pl launcher,app -am '-Djlshell.ui.smoke=true' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dtest=WindowsRenderingTest,WindowsWindowCornersTest,WindowsWorkbenchPolishTest,SwingInteractionPerformanceTest,WorkbenchIconTest,TerminalResizeCoalescerTest,DesktopStartupSmokeTest' test
+mvn -B -ntp -pl launcher,app -am '-Djlshell.ui.smoke=true' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dtest=WindowsRenderingTest,WindowsWindowCornersTest,WindowsWorkbenchBorderTest,WindowsWindowBackdropTest,WindowsWorkbenchPolishTest,SwingInteractionPerformanceTest,WorkbenchIconTest,ThemeStylesheetTest,WorkbenchGlassTest,TerminalGlassTest,TerminalHighlightRenderingTest,TerminalResizeCoalescerTest,DesktopStartupSmokeTest,LauncherUiSmokeTest' test
 ```
 
-## 已测结果及边界
+## 历史基线与验证边界
 
-PVE 虚拟机，100% 缩放，旧预览 `6a5fb41e15` → 新预览 `08ebf680df`。每组各一轮，以下均为 P95 毫秒，越低越好。完整数据见与预览包同目录的 `JLShell-Motion-08ebf680df.html`。
+排查回归时，`c1cc758` 是 0.3.5 基线，`c79c5d1` 包含启动、文字和缩放优化，`a4afe4b` 加入窗口探针。`e17bd8c` 是本轮配色前的版本，可用 `git diff e17bd8c f2a2934 -- app/src terminal/src ui/src` 只查看本轮改动。
+
+下表记录的是配色变更前的 Windows 数据，不能代替 `f2a2934` 的重测。
+
+PVE 虚拟机，100% 缩放，旧预览 `6a5fb41e15` → 新预览 `08ebf680df`。每组各一轮，以下均为 P95 毫秒，越低越好。完整数据见 NAS 中的 `JLShell-Motion-08ebf680df.html`。
 
 | 系统与请求 | 实际路径 | 移动间隔 | 缩放间隔 | 侧栏响应 |
 | --- | --- | ---: | ---: | ---: |
@@ -161,3 +197,11 @@ PVE 虚拟机，100% 缩放，旧预览 `6a5fb41e15` → 新预览 `08ebf680df`�
 | 4 | 用本地终端持续输出，拖动分隔条、标签和侧栏，检查输入延迟、最终行列数、关闭标签后定时器是否停下。用不含隐私的长对话另测插件负载。 | `ResizeSplitPane`、`TabDragController`、`SwingLoadingBar`、`TerminalResizeCoalescer` |
 
 Windows 自绘窗口缩放时有意暂时隐藏外阴影，松手后恢复。保留标题栏、状态栏的实色绘制和中间区域的原生毛玻璃，避免把透明但未模糊的画面当作成功。保持用户保存的偏好，不要全局修改系统字体、ClearType 或 GPU 设置。日志、JFR 与截图在本地检查并脱敏，勿提交进仓库。
+
+## 交回结果
+
+每个系统和实际窗口模式单独记录一行。使用同一台机器、同一显示缩放和相同测试路径对照。附上白底与深底原尺寸截图、异常发生的操作顺序和日志目录，标出因兼容回退或硬件限制而未测的项目。
+
+| 提交与系统版本 | DPI、适配器、桌面类型 | 请求 / 实际模式 | 首屏中位数 ms | 移动 / 缩放 / 侧栏 P95 ms | 漏底、字体及配色结论 |
+| --- | --- | --- | ---: | --- | --- |
+| 待填 | 待填 | 待填 | — | — | 待填 |
