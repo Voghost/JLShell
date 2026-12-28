@@ -184,9 +184,9 @@ public final class SwingWorkbench implements AutoCloseable {
     private double sidebarSplitRatio = -1;
     private String navigationBeforeFocus;
     private final ResizeSplitPane sidebarSections = new ResizeSplitPane(JSplitPane.VERTICAL_SPLIT);
-    private final JPanel programNavigation = IslandPanel.workbench(new CardLayout(), "canvas", "frame");
+    private final IslandPanel programNavigation = IslandPanel.workbench(new CardLayout(), "canvas", "frame");
     private final JPanel programBody = new JPanel(new CardLayout());
-    private final JPanel programWorkspace = new JPanel(new BorderLayout());
+    private final JPanel programWorkspace = new PluginPanel(new BorderLayout());
     private final JLabel programTitle = new JLabel();
     private final ProgramToolStripe programStripe = new ProgramToolStripe();
     private final Map<String, WorkbenchOptions> programOptions = new HashMap<>();
@@ -994,6 +994,7 @@ public final class SwingWorkbench implements AutoCloseable {
         connectionSection.add(footer, BorderLayout.SOUTH);
 
         programNavigation.setName("workspace.programNavigation");
+        programNavigation.setPluginContent(true);
         programNavigation.setOpaque(false);
         programNavigation.setMinimumSize(new Dimension(0, 92));
         programNavigation.setPreferredSize(new Dimension(0, 230));
@@ -1835,7 +1836,8 @@ public final class SwingWorkbench implements AutoCloseable {
 
     public void addTab(Object id, String title, JComponent view, Runnable close, String connectionSummary) {
         tabConnectionSummaries.put(id, connectionSummary == null ? "" : connectionSummary);
-        JPanel host = IslandPanel.workbench(new BorderLayout(), "canvas", "panel");
+        var host = IslandPanel.workbench(new BorderLayout(), "canvas", "panel");
+        host.setPluginContent(id instanceof ProgramTab);
         host.setOpaque(false);
         host.add(view);
         tabViews.put(id, view); tabHosts.put(id, host); viewTabs.put(host, id);

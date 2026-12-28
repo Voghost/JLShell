@@ -7,7 +7,7 @@ import java.awt.BorderLayout;
 import java.util.function.Supplier;
 
 /** Swing 工厂在 EDT 执行，内容随页面关闭释放。 */
-final class SwingPluginPage extends JPanel implements AutoCloseable {
+final class SwingPluginPage extends PluginPanel implements AutoCloseable {
     record Prepared(Supplier<SwingPluginPage> factory, Runnable releaseModel) {}
     private final JComponent content;
     private boolean closed;

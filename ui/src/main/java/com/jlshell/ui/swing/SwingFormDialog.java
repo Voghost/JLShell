@@ -22,7 +22,7 @@ public final class SwingFormDialog {
         void addActions(JPanel footer);
     }
 
-    enum Purpose { FORM, MESSAGE, CONFIRMATION }
+    enum Purpose { FORM, MESSAGE, PLUGIN, CONFIRMATION }
 
     private SwingFormDialog() {}
 
@@ -71,9 +71,15 @@ public final class SwingFormDialog {
                 .thenApply(ignored -> null);
     }
 
+    public static CompletableFuture<Void> showPluginAsync(String title, String name, I18nService i18n,
+                                                          JComponent content, int width, int height) {
+        return open(title, name, i18n, () -> new Form<>(content, () -> Boolean.TRUE), width, height, Purpose.PLUGIN)
+                .thenApply(ignored -> null);
+    }
+
     static <T> CompletableFuture<T> open(String title, String name, I18nService i18n,
                                         Supplier<Form<T>> factory, int width, int height, Purpose purpose) {
-        boolean closeOnly = purpose == Purpose.MESSAGE;
+        boolean closeOnly = purpose == Purpose.MESSAGE || purpose == Purpose.PLUGIN;
         CompletableFuture<T> result = new CompletableFuture<>();
         AtomicReference<JDialog> window = new AtomicReference<>();
         result.whenComplete((value, error) -> {
@@ -90,6 +96,7 @@ public final class SwingFormDialog {
                 window.set(dialog);
                 dialog.setName(name);
                 dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+                if (purpose == Purpose.PLUGIN) dialog.setContentPane(new PluginPanel(new BorderLayout()));
                 Container body = SwingDialogChrome.configureForm(dialog);
                 IdeaFormStyle.applyTree(form.content());
                 body.add(form.content(), BorderLayout.CENTER);
