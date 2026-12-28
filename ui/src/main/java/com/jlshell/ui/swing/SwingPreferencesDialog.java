@@ -51,7 +51,7 @@ public final class SwingPreferencesDialog {
     private final JPanel pageTabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6));
     private final JButton apply;
     private final JButton ok;
-    private final JPanel contentHost = new JPanel(new BorderLayout());
+    private final PluginPanel contentHost = new PluginPanel(new BorderLayout(), false);
     private final java.util.Map<Integer,JComponent> nativePages = new java.util.HashMap<>();
     private final List<Page> pages;
     private final Timer filterTimer;
@@ -423,6 +423,7 @@ public final class SwingPreferencesDialog {
         });
         updateActions();
         nativePage.setName("settings.nativePage." + page.index());
+        contentHost.setPluginContent(page.pluginId != null);
         contentHost.add(nativePage);
         SwingUtilities.invokeLater(() -> { if (selected == page && !disposed && nativePage.getClientProperty("jlshell.preferences.invalidField") == null) resetInitialScroll(nativePage); });
         contentHost.revalidate(); contentHost.repaint();

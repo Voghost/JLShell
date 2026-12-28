@@ -110,28 +110,41 @@ class WindowsLabelUI extends FlatLabelUI {
 
     static BufferedImage transparentText(BufferedImage rgb, Color paper, Color ink, Edges edges) {
         var result = new BufferedImage(rgb.getWidth(), rgb.getHeight(), BufferedImage.TYPE_INT_ARGB_PRE);
+        transferText(rgb, result, rgb.getWidth(), rgb.getHeight(), paper, ink, edges);
+        return result;
+    }
+
+    // A plugin paint pass reuses the same scratch images across many short HTML and grid runs.
+    static void transferText(BufferedImage rgb, BufferedImage result, int width, int height,
+                             Color paper, Color ink, Edges edges) {
         int[] source = ((DataBufferInt) rgb.getRaster().getDataBuffer()).getData();
         int[] target = ((DataBufferInt) result.getRaster().getDataBuffer()).getData();
         int red = paper.getRed(), green = paper.getGreen(), blue = paper.getBlue();
-        for (int i = 0; i < source.length; i++) {
-            int pixel = source[i];
-            if (((pixel ^ paper.getRGB()) & 0xffffff) == 0) continue;
-            int r = pixel >> 16 & 255, g0 = pixel >> 8 & 255, b = pixel & 255;
-            int cr = coverage(r, red, ink.getRed()), cg = coverage(g0, green, ink.getGreen());
-            int cb = coverage(b, blue, ink.getBlue());
-            if (edges == Edges.LCD) {
-                // Preserve the connection tree's existing HiDPI rendering.
-                int a = Math.max(cr, Math.max(cg, cb));
-                target[i] = a << 24 | channel(r, red, a) << 16 | channel(g0, green, a) << 8 | channel(b, blue, a);
-            } else {
-                // At 1x prefer the centre sample of the hinted glyph, with a
-                // small contrast boost. One alpha keeps edges neutral on glass.
-                int a = edges == Edges.CRISP ? smallTextAlpha(cr, cg, cb) : (cr + 2 * cg + cb + 2) / 4;
-                target[i] = a << 24 | premultiply(ink.getRed(), a) << 16 | premultiply(ink.getGreen(), a) << 8
-                        | premultiply(ink.getBlue(), a);
+        int stride = rgb.getWidth();
+        for (int y = 0; y < height; y++) {
+            int end = y * stride + width;
+            for (int i = y * stride; i < end; i++) {
+                int pixel = source[i];
+                if (((pixel ^ paper.getRGB()) & 0xffffff) == 0) {
+                    target[i] = 0;
+                    continue;
+                }
+                int r = pixel >> 16 & 255, g0 = pixel >> 8 & 255, b = pixel & 255;
+                int cr = coverage(r, red, ink.getRed()), cg = coverage(g0, green, ink.getGreen());
+                int cb = coverage(b, blue, ink.getBlue());
+                if (edges == Edges.LCD) {
+                    // Preserve the connection tree's existing HiDPI rendering.
+                    int a = Math.max(cr, Math.max(cg, cb));
+                    target[i] = a << 24 | channel(r, red, a) << 16 | channel(g0, green, a) << 8 | channel(b, blue, a);
+                } else {
+                    // At 1x prefer the centre sample of the hinted glyph, with a
+                    // small contrast boost. One alpha keeps edges neutral on glass.
+                    int a = edges == Edges.CRISP ? smallTextAlpha(cr, cg, cb) : (cr + 2 * cg + cb + 2) / 4;
+                    target[i] = a << 24 | premultiply(ink.getRed(), a) << 16 | premultiply(ink.getGreen(), a) << 8
+                            | premultiply(ink.getBlue(), a);
+                }
             }
         }
-        return result;
     }
 
     private static int smallTextAlpha(int red, int green, int blue) {

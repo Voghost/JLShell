@@ -537,7 +537,7 @@ public final class SwingPluginSettingsPage extends JPanel implements AutoCloseab
                 + Objects.toString(metadata.compatibilityWarning(), "")).strip();
         String range = hostRange(metadata.minHostVersionInclusive(), metadata.maxHostVersionInclusive());
         String compatibility = i18n.get("plugins.compat." + metadata.compatibilityStatus().name().toLowerCase(Locale.ROOT));
-        JPanel overview = new JPanel(new BorderLayout(0, 12));
+        JPanel overview = new PluginPanel(new BorderLayout(0, 12), entry.enabled() && entry.settings() != null);
         if (entry.enabled() && entry.settings() != null) {
             String key = entry.metadata().scope() + ":" + entry.metadata().id();
             JComponent page = settingsPages.computeIfAbsent(key, ignored -> settings(entry));
