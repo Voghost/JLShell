@@ -19,6 +19,8 @@ import com.jlshell.plugin.api.lifecycle.Registration;
 public class DefaultTerminalViewHandle implements TerminalViewHandle {
 
     private final VisibleTerminalAccess terminalAccess;
+    private final TerminalOutputHistory history;
+    @Override public String historySnapshot() { return history.snapshot(); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.of(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
@@ -38,6 +40,7 @@ public class DefaultTerminalViewHandle implements TerminalViewHandle {
         this.sessionId = sessionId;
         this.title = title;
         this.widget = widget;
+        this.history = new TerminalOutputHistory(widget.getTerminalTextBuffer());
         this.terminalAccess = new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
         this.settingsProvider = settingsProvider;
         this.ttyConnector = ttyConnector;

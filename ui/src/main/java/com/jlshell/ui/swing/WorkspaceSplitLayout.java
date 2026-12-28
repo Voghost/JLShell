@@ -4,6 +4,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** 参照 IDEA EditorWindow 的 split/removeFromSplitter/unsplit：叶节点是独立标签组。 */
@@ -39,6 +41,10 @@ final class WorkspaceSplitLayout extends JPanel {
     }
 
     JTabbedPane split(JTabbedPane source, int orientation, boolean newGroupFirst) {
+        return split(source, orientation, newGroupFirst, .5);
+    }
+
+    private JTabbedPane split(JTabbedPane source, int orientation, boolean newGroupFirst, double ratio) {
         Container parent = source.getParent();
         boolean first = parent instanceof JSplitPane split && split.getLeftComponent() == source;
         var target = factory.get();
@@ -46,14 +52,56 @@ final class WorkspaceSplitLayout extends JPanel {
         split.setBorder(BorderFactory.createEmptyBorder());
         split.setOpaque(false);
         split.setDividerSize(4);
-        split.setResizeWeight(.5);
+        split.setResizeWeight(ratio);
         split.setContinuousLayout(true);
         replace(parent, first, split);
         split.setLeftComponent(newGroupFirst ? target : source);
         split.setRightComponent(newGroupFirst ? source : target);
         revalidate(); repaint();
-        SwingUtilities.invokeLater(() -> { if (split.getParent() != null) split.setDividerLocation(.5); });
+        // A restored workbench can be hidden behind a plugin until the first user interaction.
+        split.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                if (split.getWidth() <= 0 || split.getHeight() <= 0) return;
+                split.removeComponentListener(this);
+                split.setDividerLocation(ratio);
+            }
+        });
         return target;
+    }
+
+    WorkspaceLayout.Node capture(Function<Component, String> key) {
+        return capture(getComponent(0), key);
+    }
+
+    private WorkspaceLayout.Node capture(Component component, Function<Component, String> key) {
+        if (component instanceof JTabbedPane group) {
+            var keys = new ArrayList<String>();
+            String selected = null;
+            for (int i = 0; i < group.getTabCount(); i++) {
+                String value = key.apply(group.getComponentAt(i));
+                if (value == null || value.isBlank()) continue;
+                keys.add(value);
+                if (i == group.getSelectedIndex()) selected = value;
+            }
+            return WorkspaceLayout.Node.group(keys, selected);
+        }
+        var split = (JSplitPane) component;
+        int span = (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT ? split.getWidth() : split.getHeight())
+                - split.getDividerSize();
+        double ratio = span > 0 && split.getDividerLocation() > 0
+                ? split.getDividerLocation() / (double) span : split.getResizeWeight();
+        return WorkspaceLayout.Node.split(split.getOrientation(), ratio,
+                capture(split.getLeftComponent(), key), capture(split.getRightComponent(), key));
+    }
+
+    void arrange(JTabbedPane start, WorkspaceLayout.Node layout, BiConsumer<JTabbedPane, WorkspaceLayout.Node> fill) {
+        if (layout.first() == null) {
+            fill.accept(start, layout);
+            return;
+        }
+        var next = split(start, layout.orientation(), false, layout.ratio());
+        arrange(start, layout.first(), fill);
+        arrange(next, layout.second(), fill);
     }
 
     private void replace(Container parent, boolean first, Component replacement) {

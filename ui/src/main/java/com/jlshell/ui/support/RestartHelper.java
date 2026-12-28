@@ -22,12 +22,21 @@ public final class RestartHelper {
 
     private RestartHelper() {}
 
-    /**
-     * Launch a new JLShell process, then terminate the current JVM.
-     * Used when the caller has already performed its own cleanup.
-     */
+    private static volatile Runnable orderlyShutdown;
+
+    /** Desktop settings also restart from the EDT. Use the normal asynchronous shutdown sequence. */
+    public static void onRestart(Runnable shutdown) {
+        orderlyShutdown = shutdown;
+    }
+
     public static void scheduleRestart() {
-        scheduleRestartAndThen(() -> {});
+        var shutdown = orderlyShutdown;
+        if (shutdown == null) {
+            scheduleRestartAndThen(() -> {});
+            return;
+        }
+        startReplacementProcess();
+        shutdown.run();
     }
 
     /**

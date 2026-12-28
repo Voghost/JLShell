@@ -16,6 +16,8 @@ import com.jlshell.terminal.service.TerminalViewHandle;
 public class LocalShellTerminalViewHandle implements TerminalViewHandle {
 
     private final VisibleTerminalAccess terminalAccess;
+    private final TerminalOutputHistory history;
+    @Override public String historySnapshot() { return history == null ? "" : history.snapshot(); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.ofNullable(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
@@ -33,6 +35,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
         this.sessionId = sessionId;
         this.title = title;
         this.widget = widget;
+        this.history = ttyConnector.privateTerminal() ? null : new TerminalOutputHistory(widget.getTerminalTextBuffer());
         this.terminalAccess = ttyConnector.privateTerminal() ? null
                 : new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
         this.settingsProvider = settingsProvider;

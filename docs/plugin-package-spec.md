@@ -110,6 +110,15 @@ META-INF/jlshell-plugin.json
 - 插件已自行确认断开连接并清理页面时，可调用 `accept("remove", page)` 直接移除。插件停用后旧回调失效，插件仍应在 `deactivate` 中释放全部资源。
 - 宿主将该工作台最近选中的页面写到根组件的 `jlshell.workspace.active.v1`。组件操作在 EDT 进行。页面与终端共享排序、分屏和标签菜单，不会取得终端会话身份。
 
+### 恢复工作台
+
+插件自行保存页面业务状态，宿主通过稳定标识重建标签顺序、各分屏和当前页。以下属性均为可选项。
+
+- 新建或恢复页面时，在 `open` 前将 `jlshell.tab.restoreId` 设置为该页稳定的 UUID 字符串。不要使用连接地址、SQL 或凭据作为标识。重命名时可更新 `jlshell.tab.title`，宿主会同步标签标题。
+- 恢复已有页面时，在调用 `open` 期间设置 `jlshell.tab.restoring = Boolean.TRUE`，避免逐个切换焦点。插件上次的活动页可另设 `jlshell.tab.restoreActive = Boolean.TRUE`，供用户切回该插件时定位。
+- 异步恢复时，在挂载前将根组件的 `jlshell.workspace.restored` 设置为 `Boolean.FALSE`，完成后改为 `Boolean.TRUE`，失败时也要通知宿主结束等待。
+- 根组件可提供 `jlshell.workspace.flushAsync`（`Supplier<CompletableFuture<Void>>`）。宿主在 EDT 调用它以取得快照，插件在后台完成存储后结束这个 Future。未提供时，宿主会调用可选的 `jlshell.workspace.flush`（`Runnable`）。
+
 ## SPI 文件
 
 Session 级插件必须提供：
