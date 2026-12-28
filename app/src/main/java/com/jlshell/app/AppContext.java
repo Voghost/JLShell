@@ -282,6 +282,7 @@ public class AppContext implements AutoCloseable {
                     terminalViewFactory,
                     fontProfileService,
                     appSettingsService,
+                    new EncryptedAppSettingsService(appSettingsService, credentialCipher),
                     sftpService,
                     themeService,
                     i18nService,
@@ -337,6 +338,7 @@ public class AppContext implements AutoCloseable {
     public void close() {
         log.info("AppContext shutting down");
         if (apiServer != null) apiServer.stop();
+        if (mainWindow != null) mainWindow.flushWorkspace();
         programApiProviders.forEach(ProgramApiProvider::deactivate);
         if (programPluginManager != null) programPluginManager.shutdown();
         workspaceService.close();

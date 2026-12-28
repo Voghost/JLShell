@@ -31,7 +31,8 @@ class ProgramTabTest {
             var allow = new AtomicBoolean();
             item.putClientProperty("jlshell.tab.close", (BooleanSupplier) allow::get);
             item.putClientProperty("jlshell.tab.title", "<html>table");
-            var group = new ProgramTab.Group(root, "Data", null, pages::add, ProgramTab::activated, pages::remove);
+            var group = new ProgramTab.Group("db", root, "Data", null, pages::add,
+                    ProgramTab::activated, pages::remove, page -> {});
             group.attach();
             group.reveal();
             assertSame(root, pages.getFirst().content);
@@ -58,6 +59,34 @@ class ProgramTabTest {
             group.close();
             api.accept("open", item);
             assertTrue(pages.isEmpty());
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    @Test void restoringOnlySelectsOnRevealAndRemovesTitleListenerOnClose() throws Exception {
+        SwingExecutors.runOnEdtAsync(() -> {
+            var root = new JPanel();
+            var pages = new ArrayList<ProgramTab>();
+            var renamed = new ArrayList<String>();
+            var group = new ProgramTab.Group("db", root, "Data", null, pages::add,
+                    ProgramTab::activated, pages::remove, page -> renamed.add(page.getText()));
+            group.attach();
+            var item = new JPanel();
+            item.putClientProperty("jlshell.tab.restoring", true);
+            item.putClientProperty("jlshell.tab.restoreActive", true);
+            item.putClientProperty("jlshell.tab.restoreId", "tab-1");
+            commands(root).accept("open", item);
+            assertNull(root.getClientProperty(ProgramTab.Group.ACTIVE));
+            var page = pages.getFirst();
+            assertEquals("db", page.programId());
+            assertEquals("tab-1", page.restoreId());
+            group.reveal();
+            assertSame(item, root.getClientProperty(ProgramTab.Group.ACTIVE));
+            item.putClientProperty("jlshell.tab.title", "task\n1");
+            assertEquals("task 1", page.getText());
+            page.requestClose();
+            item.putClientProperty("jlshell.tab.title", "closed");
+            assertEquals(List.of("task 1"), renamed);
+            group.close();
         }).get(10, TimeUnit.SECONDS);
     }
 

@@ -60,6 +60,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.jlshell.ui.model.WorkspacePage;
 import com.jlshell.ui.model.WorkspaceTabs;
+import com.jlshell.ui.view.WorkspaceRecovery.OfflinePage;
 import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.swing.*;
 import com.jlshell.ui.swing.SwingMenuBridge.Item;
@@ -115,6 +116,7 @@ public class MainWindow {
     private final Map<String, Set<String>> sidebarCollapsedFolderStateCache = new ConcurrentHashMap<>();
     private final Object sidebarExpansionSaveLock = new Object();
     private CompletableFuture<Void> sidebarExpansionSave = CompletableFuture.completedFuture(null);
+    private final WorkspaceRecovery recovery;
     private final WorkspaceTabs workspaceTabs = new WorkspaceTabs();
     private final List<com.jlshell.terminal.service.TerminalViewHandle> localShellHandles = new ArrayList<>();
     private final Set<String> connectingConnectionIds = new HashSet<>();
@@ -140,6 +142,7 @@ public class MainWindow {
             TerminalViewFactory terminalViewFactory,
             FontProfileService fontProfileService,
             AppSettingsService appSettingsService,
+            com.jlshell.core.service.SecureSettingsService secureSettings,
             SftpService sftpService,
             ThemeService themeService,
             I18nService i18nService,
@@ -157,6 +160,7 @@ public class MainWindow {
             AccountService accountService,
             ShortcutRegistry shortcutRegistry
     ) {
+        this.recovery = new WorkspaceRecovery(secureSettings);
         this.viewModel = viewModel;
         this.connectionProfileService = connectionProfileService;
         this.sessionManager = sessionManager;
@@ -280,12 +284,83 @@ public class MainWindow {
             view.setSidebarVisible(sidebarVisible);
             installSwingShortcuts(quit);
             if (timing != null) view.firstPaint().thenRun(() -> timing.finish("workbench-first-paint"));
+            view.setWorkspaceRestored(workspaceTabs::reorder);
+            registrations.add(workspaceTabs.pagesProperty().subscribe(pages -> recovery.changed()));
+            registrations.add(workspaceTabs.selectionProperty().subscribe(page -> recovery.changed()));
             view.show();
+            restoreWorkspace(view);
             view.applyTerminalBackdrop(themeService.activeColorScheme());
             loadConnections(); publishSwingProjects(); updateWindowTitle();
             scheduleAutomaticUpdateCheck(owner); validateAccountSession(owner);
             return null;
         });
+    }
+
+    private void restoreWorkspace(SwingWorkbench view) {
+        CompletableFuture.supplyAsync(() -> {
+            var snapshot = recovery.read();
+            if (snapshot == null) return (Runnable) () -> {};
+            Map<String, ConnectionProfile> profiles = snapshot.terminals().isEmpty() ? Map.of()
+                    : connectionProfileService.listProfiles().stream()
+                    .collect(Collectors.toMap(ConnectionProfile::id, java.util.function.Function.identity()));
+            return (Runnable) () -> {
+                var active = workspaceTabs.selected();
+                var keys = new HashSet<String>();
+                for (var item : snapshot.terminals()) {
+                    var profile = profiles.get(item.profileId());
+                    if (profile == null || item.key() == null || !keys.add(item.key())) continue;
+                    var page = new OfflinePage(profile, item);
+                    String message = i18nService.get("workspace.offline");
+                    if (item.directory() != null && !item.directory().isBlank()) message += "  ·  " + item.directory();
+                    var history = TerminalHistoryView.panel(item.history(), message,
+                            i18nService.get("terminal.disconnected.reconnect"), () -> reconnect(page), false);
+                    workspaceTabs.add(page);
+                    view.addTab(page, profile.displayName(), history, () -> closeTab(page), profile.summary());
+                }
+                if (!snapshot.programs().isEmpty()) {
+                    workbenchPlugins().stream().filter(plugin -> snapshot.programs().contains(plugin.id()))
+                            .forEach(plugin -> mountProgramWorkbench(view, plugin, null, false));
+                }
+                if (active == null) view.applyWorkspace(snapshot.layout(), WorkspaceRecovery::key);
+                else view.selectTab(active, false);
+            };
+        }, executor).whenComplete((apply, error) -> UiThread.run(() -> {
+            if (recovery.stopped()) return;
+            try {
+                if (error != null) {
+                    log.warn("Could not read saved workspace ({}), preserving last snapshot", error.getClass().getSimpleName());
+                    return;
+                }
+                apply.run();
+                recovery.start(view, workspaceTabs, closingTabs);
+            } catch (RuntimeException failure) {
+                log.warn("Could not restore workspace ({})", failure.getClass().getSimpleName());
+            }
+        }));
+    }
+
+    private void reconnect(OfflinePage page) {
+        if (!workspaceTabs.pages().contains(page)) return;
+        CompletableFuture.supplyAsync(() -> connectionProfileService.listProfiles().stream()
+                .filter(item -> item.id().equals(page.terminal.profileId())).findFirst().orElse(null), executor)
+                .whenComplete((profile, error) -> UiThread.run(() -> {
+                    if (!workspaceTabs.pages().contains(page) || recovery.stopped()) return;
+                    if (error != null || profile == null) showError(i18nService.get("workspace.missingProfile"));
+                    else connectProfile(profile, page);
+                }));
+    }
+
+    /** Called by the shutdown thread before the program plugins or the database are stopped. */
+    public void flushWorkspace() {
+        if (swingWorkbench == null) return;
+        try {
+            var saved = UiThread.supplyAsync(() -> recovery.stop(swingWorkbench.join()))
+                    .thenCompose(java.util.function.Function.identity());
+            if (!javax.swing.SwingUtilities.isEventDispatchThread()) saved.get(12, TimeUnit.SECONDS);
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warn("Workspace save did not complete ({})", error.getClass().getSimpleName());
+        }
     }
 
     private void manageProjects(Object owner) {
@@ -351,34 +426,40 @@ public class MainWindow {
     }
 
     private void openProgramWorkbench(ProgramPluginDescriptor plugin, String connectionId) {
-        withSwing(view -> {
-            if (!programPluginManager.isPluginEnabled(plugin.id())) return;
-            try {
-                if (connectionId != null) plugin.instance().addWorkbenchConnection(plugin.context(), connectionId);
-                if (view.revealProgramWorkspace(plugin.id())) return;
-                var navigation = new java.util.concurrent.atomic.AtomicReference<javax.swing.JComponent>();
-                var supplier = plugin.instance().workbenchView(plugin.context(), navigation::set,
-                        () -> view.revealProgramWorkspace(plugin.id()));
-                if (supplier == null) return;
-                var content = supplier.get();
-                content.putClientProperty("jlshell.openPluginPreferences", (Runnable) () ->
-                        openPreferences(dialogOwner, PreferencesDialog.TAB_PLUGINS, plugin.id()));
-                if ("com.jlshell.agent.program".equals(plugin.id())) {
-                    java.util.function.BiConsumer<String, String> openCli = (engine, folder) -> {
-                        var commands = NativeCliToolbar.snapshot(content);
-                        UiThread.run(() -> requestNativeCli(view, content, engine, folder, commands));
-                    };
-                    content.putClientProperty("jlshell.openNativeCli.v1", openCli);
-                }
-                view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()),
-                        content, navigation.get(), workspaceTabs::add, page -> {
-                            workspaceTabs.remove(page);
-                            afterWorkspaceTabRemoved();
-                        });
-            } catch (RuntimeException | LinkageError error) {
-                log.warn("Could not open Program workbench {}", plugin.id(), error);
+        withSwing(view -> mountProgramWorkbench(view, plugin, connectionId, true));
+    }
+
+    private void mountProgramWorkbench(SwingWorkbench view, ProgramPluginDescriptor plugin,
+                                       String connectionId, boolean reveal) {
+        if (!programPluginManager.isPluginEnabled(plugin.id())) return;
+        try {
+            if (connectionId != null) plugin.instance().addWorkbenchConnection(plugin.context(), connectionId);
+            if (view.hasProgramWorkspace(plugin.id())) {
+                if (reveal) view.revealProgramWorkspace(plugin.id());
+                return;
             }
-        });
+            var navigation = new java.util.concurrent.atomic.AtomicReference<javax.swing.JComponent>();
+            var supplier = plugin.instance().workbenchView(plugin.context(), navigation::set,
+                    () -> view.revealProgramWorkspace(plugin.id()));
+            if (supplier == null) return;
+            var content = supplier.get();
+            content.putClientProperty("jlshell.openPluginPreferences", (Runnable) () ->
+                    openPreferences(dialogOwner, PreferencesDialog.TAB_PLUGINS, plugin.id()));
+            if ("com.jlshell.agent.program".equals(plugin.id())) {
+                java.util.function.BiConsumer<String, String> openCli = (engine, folder) -> {
+                    var commands = NativeCliToolbar.snapshot(content);
+                    UiThread.run(() -> requestNativeCli(view, content, engine, folder, commands));
+                };
+                content.putClientProperty("jlshell.openNativeCli.v1", openCli);
+            }
+            view.addProgramWorkspace(plugin.id(), plugin.instance().displayName(i18nService.getLocale()),
+                    content, navigation.get(), workspaceTabs::add, page -> {
+                        workspaceTabs.remove(page);
+                        afterWorkspaceTabRemoved();
+                    }, reveal);
+        } catch (RuntimeException | LinkageError error) {
+            log.warn("Could not open Program workbench {}", plugin.id(), error);
+        }
     }
 
     private void requestNativeCli(SwingWorkbench view, javax.swing.JComponent source, String engine, String folder,
@@ -574,8 +655,12 @@ public class MainWindow {
                 .thenAccept(confirmed -> { if (confirmed) CompletableFuture.runAsync(() -> connectionProfileService.delete(selected.id()), executor)
                         .whenComplete((ignored, error) -> UiThread.run(() -> { if (error != null) showError(ExceptionMessages.userMessage(error)); else loadConnections(); })); });
     }
-    private void openLocalShellTab(ConnectionProfile profile, com.jlshell.terminal.service.TerminalViewHandle handle) { openLocalShellTab(profile,handle,true); }
-    private void openLocalShellTab(ConnectionProfile profile, com.jlshell.terminal.service.TerminalViewHandle handle,boolean focus) {
+    private void openLocalShellTab(ConnectionProfile profile, com.jlshell.terminal.service.TerminalViewHandle handle,
+                                   boolean focus, OfflinePage resume) {
+        if (resume != null && (!workspaceTabs.pages().contains(resume) || recovery.stopped())) {
+            handle.closeAsync();
+            return;
+        }
         localShellHandles.add(handle);
         com.jlshell.plugin.loader.HostExtensionRegistry.bindLocal(handle.sessionId().toString(),profile.id());
         var terminalRegistration=handle.terminalAccess().map(access -> com.jlshell.plugin.loader.HostExtensionRegistry.terminal(
@@ -584,11 +669,36 @@ public class MainWindow {
         WorkspacePage tab = new WorkspacePage(profile.displayName()); tab.getProperties().put("connectionProfile", profile);
         tab.getProperties().put("terminalSessionId",handle.sessionId().toString());
         tab.getProperties().put("closeAction", (java.util.function.Supplier<CompletableFuture<Void>>) () -> handle.closeAsync().whenComplete((ignored, error) -> UiThread.run(() -> { localShellHandles.remove(handle); terminalRegistration.close(); })));
-        withSwing(view -> { TerminalPopupBridge.install(handle.component()); view.addTab(tab, profile.displayName(), handle.component(), () -> closeTab(tab), profile.summary()); view.selectTab(tab, focus); });
-        workspaceTabs.add(tab); workspaceTabs.select(tab); if(focus) handle.requestFocus();
+        tab.getProperties().put("localHandle", handle);
+        TerminalPopupBridge.install(handle.component());
+        var view = swingWorkbench.join();
+        if (resume == null) {
+            workspaceTabs.add(tab);
+            view.addTab(tab, profile.displayName(), handle.component(), () -> closeTab(tab), profile.summary());
+            workspaceTabs.select(tab);
+            view.selectTab(tab, focus);
+        } else {
+            tab.getProperties().put("previousHistory", resume.terminal.history());
+            var component = TerminalHistoryView.withHistory(handle, resume.terminal.history(), i18nService);
+            if (!replaceOfflinePage(resume, tab, component, profile)) {
+                closeTab(tab);
+                return;
+            }
+        }
+        if (focus && workspaceTabs.selected() == tab) handle.requestFocus();
         publishStatus("INFO", "Connection", i18nService.get("status.connected", profile.displayName()),
                 new RecentApplicationLogs.Connection(profile.id(), apiSessionId(tab)));
     }
+    private boolean replaceOfflinePage(OfflinePage resume, WorkspacePage tab, javax.swing.JComponent component,
+                                       ConnectionProfile profile) {
+        if (recovery.stopped() || !workspaceTabs.pages().contains(resume)) return false;
+        resume.bind(tab);
+        if (!swingWorkbench.join().replaceTab(resume, tab, profile.displayName(), component,
+                () -> closeTab(tab), profile.summary())) return false;
+        workspaceTabs.replace(resume, tab);
+        return true;
+    }
+
     private List<Item> buildTabContextMenu(WorkspacePage tab) {
         int index = workspaceTabs.pages().indexOf(tab);
         List<Item> result = new ArrayList<>();
@@ -1295,7 +1405,7 @@ public class MainWindow {
             return localShellLauncher.launch(profile.displayName(),terminalRequest)
                     .whenComplete((handle, error) -> { if (error != null) connectionFailed(profile, error); })
                     .thenCompose(handle -> UiThread.supplyAsync(() -> {
-                WorkspacePage previous=workspaceTabs.selected(); openLocalShellTab(profile,handle,request.focus());
+                WorkspacePage previous=workspaceTabs.selected(); openLocalShellTab(profile,handle,request.focus(), null);
                 if(!request.focus() && previous!=null) workspaceTabs.select(previous);
                 return handle.sessionId().toString();
             }));
@@ -1322,6 +1432,10 @@ public class MainWindow {
     }
 
     private void connectProfile(ConnectionProfile selected) {
+        connectProfile(selected, null);
+    }
+
+    private void connectProfile(ConnectionProfile selected, OfflinePage resume) {
         if (!beginConnecting(selected)) {
             log.debug("Ignoring duplicate connect request for {}", selected.summary());
             return;
@@ -1332,9 +1446,9 @@ public class MainWindow {
 
         try {
             if (selected.connectionType() == ConnectionType.LOCAL_SHELL) {
-                connectLocalShell(selected);
+                connectLocalShell(selected, resume);
             } else {
-                connectSsh(selected);
+                connectSsh(selected, resume);
             }
         } catch (Throwable throwable) {
             finishConnecting(selected);
@@ -1358,7 +1472,7 @@ public class MainWindow {
         connectingConnectionIds.remove(id);
     }
 
-    private void connectLocalShell(ConnectionProfile profile) {
+    private void connectLocalShell(ConnectionProfile profile, OfflinePage resume) {
         com.jlshell.terminal.model.TerminalViewRequest request =
                 new com.jlshell.terminal.model.TerminalViewRequest(profile.displayName(), null, null,
                         themeService.activeColorScheme(), terminalRuntimeSettings());
@@ -1371,7 +1485,7 @@ public class MainWindow {
                             connectionFailed(profile, throwable);
                             return;
                         }
-                        openLocalShellTab(profile, viewHandle);
+                        openLocalShellTab(profile, viewHandle, true, resume);
                     } finally {
                         finishConnecting(profile);
                     }
@@ -1388,7 +1502,7 @@ public class MainWindow {
         }
     }
 
-    private void connectSsh(ConnectionProfile selected) {
+    private void connectSsh(ConnectionProfile selected, OfflinePage resume) {
         // toConnectionRequest 含 DB 查询 + AES 解密，必须在后台线程执行
         CompletableFuture.supplyAsync(() -> connectionProfileService.toConnectionRequest(selected.id()), executor)
                 .thenCompose(request -> connectionRouteService.route(selected, request))
@@ -1416,7 +1530,7 @@ public class MainWindow {
                     log.info("SSH connection future completed for session {}", sshSession.sessionId());
                     UiThread.run(() -> {
                         try {
-                            openWorkspace(selected, sshSession, routedSession.routeLease());
+                            openWorkspace(selected, sshSession, routedSession.routeLease(), true, resume);
                         } catch (Throwable t) {
                             ProgramConnectionRouteService.closeQuietly(routedSession.routeLease());
                             finishConnecting(selected);
@@ -1427,11 +1541,12 @@ public class MainWindow {
     }
 
     private CompletableFuture<String> openWorkspace(ConnectionProfile profile, com.jlshell.core.session.SshSession sshSession,
-                               AutoCloseable routeLease) {
-        return openWorkspace(profile,sshSession,routeLease,true);
+                                                     AutoCloseable routeLease, boolean focus) {
+        return openWorkspace(profile, sshSession, routeLease, focus, null);
     }
+
     private CompletableFuture<String> openWorkspace(ConnectionProfile profile, com.jlshell.core.session.SshSession sshSession,
-                               AutoCloseable routeLease,boolean focus) {
+                                                     AutoCloseable routeLease, boolean focus, OfflinePage resume) {
         CompletableFuture<String> result=new CompletableFuture<>();
         WorkspacePage previous=workspaceTabs.selected();
         log.info("Opening workspace for session {}", sshSession.sessionId());
@@ -1466,14 +1581,18 @@ public class MainWindow {
                     this::reportAccountStats
             );
             installWorkspaceTabHeader(tab, profile.displayName());
-            if (swingWorkbench != null) {
-                com.jlshell.ui.swing.SwingSessionView.create(tab, themeService, i18nService, os -> {
+            CompletableFuture<SwingSessionView> created = swingWorkbench == null ? CompletableFuture.completedFuture(null)
+                    : SwingSessionView.create(tab, themeService, i18nService, os -> {
                     var detected = ConnectionSystem.detect(os);
                     if (detected == ConnectionSystem.UNKNOWN) return;
                     withSwing(view -> view.updateSystem(profile, detected));
                     CompletableFuture.runAsync(() -> systemHistory.remember(profile, detected), executor)
                             .exceptionally(error -> { log.debug("Could not save OS icon history"); return null; });
-                }).thenAccept(surface ->
+                });
+            if (resume == null) {
+                workspaceTabs.add(tab);
+                if (focus || previous == null) workspaceTabs.select(tab);
+                if (swingWorkbench != null) created.thenAccept(surface ->
                         withSwing(view -> {
                             if (!workspaceTabs.pages().contains(tab)) {
                                 surface.close();
@@ -1483,12 +1602,11 @@ public class MainWindow {
                             if(focus) view.selectTab(tab); else if(previous!=null) view.selectTab(previous, false);
                         }));
             }
-            workspaceTabs.add(tab);
-            if(focus || previous==null) workspaceTabs.select(tab);
-            log.info("Workspace tab added for session {}", sshSession.sessionId());
-            tab.initialize().whenComplete((unused, t) -> UiThread.run(() -> {
+            tab.initialize().thenCombine(created, (unused, surface) -> surface)
+                    .whenComplete((surface, t) -> UiThread.run(() -> {
                 try {
                     if (t != null) {
+                        if (resume != null) created.thenAccept(view -> UiThread.run(view::close));
                         result.completeExceptionally(t);
                         log.error("Workspace initialization failed for session {}", sshSession.sessionId(), t);
                         com.jlshell.plugin.loader.HostExtensionRegistry.error("TERMINAL", sshSession.sessionId().toString(), profile.id(), ExceptionMessages.userMessage(t));
@@ -1501,6 +1619,15 @@ public class MainWindow {
                             }
                         }));
                     } else {
+                        if (resume != null) {
+                            surface.restoreHistory(resume.terminal.history());
+                            if (!replaceOfflinePage(resume, tab, surface, profile)) {
+                                surface.close();
+                                tab.closeWorkspace();
+                                result.cancel(false);
+                                return;
+                            }
+                        }
                         if(focus) javax.swing.SwingUtilities.invokeLater(() -> { if(workspaceTabs.selected()==tab && tab.getTerminalWorkspaceView()!=null) tab.getTerminalWorkspaceView().focusTerminal(null); });
                         result.complete(sshSession.sessionId().toString());
                         log.info("Workspace initialization completed for session {}", sshSession.sessionId());

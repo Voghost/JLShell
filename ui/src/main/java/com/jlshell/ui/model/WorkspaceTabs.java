@@ -43,6 +43,25 @@ public final class WorkspaceTabs {
         if (selected() == null) select(page);
     }
 
+    public void replace(WorkspacePage previous, WorkspacePage replacement) {
+        int index = pages().indexOf(previous);
+        if (index < 0 || pages().contains(replacement)) return;
+        var next = new ArrayList<>(pages());
+        next.set(index, replacement);
+        previous.getProperties().remove("workspace.owner", this);
+        replacement.getProperties().put("workspace.owner", this);
+        pages.set(List.copyOf(next));
+        if (selected() == previous) select(replacement);
+    }
+
+    public void reorder(List<Object> order) {
+        var remaining = new java.util.LinkedHashSet<>(pages());
+        var next = new ArrayList<WorkspacePage>();
+        for (Object id : order) if (id instanceof WorkspacePage page && remaining.remove(page)) next.add(page);
+        next.addAll(remaining);
+        pages.set(List.copyOf(next));
+    }
+
     public void remove(WorkspacePage page) {
         int index = pages().indexOf(page);
         if (index < 0) return;

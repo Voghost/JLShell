@@ -16,6 +16,10 @@ public final class ProgramTab extends WorkspacePage {
     final Icon icon;
     final String tooltip;
     private boolean closing;
+    private final java.beans.PropertyChangeListener titleChanged = event -> {
+        if (SwingUtilities.isEventDispatchThread()) updateTitle();
+        else SwingUtilities.invokeLater(this::updateTitle);
+    };
 
     private ProgramTab(Group group, JComponent component) {
         super(text(component, "jlshell.tab.title", group.title, 64));
@@ -23,6 +27,22 @@ public final class ProgramTab extends WorkspacePage {
         content = component;
         icon = component.getClientProperty("jlshell.tab.icon") instanceof Icon value ? value : group.icon;
         tooltip = text(component, "jlshell.tab.tooltip", group.title, 256);
+        content.addPropertyChangeListener("jlshell.tab.title", titleChanged);
+    }
+
+    public String programId() { return group.programId; }
+
+    boolean restoring() { return Boolean.TRUE.equals(content.getClientProperty("jlshell.tab.restoring")); }
+
+    public String restoreId() {
+        return content.getClientProperty("jlshell.tab.restoreId") instanceof String id
+                && id.length() <= 128 && !id.isBlank() ? id : "";
+    }
+
+    private void updateTitle() {
+        if (group.pages.get(content) != this) return;
+        setText(text(content, "jlshell.tab.title", group.title, 64));
+        group.rename.accept(this);
     }
 
     // These strings are also rendered by Swing menus and tooltips, which support HTML.
@@ -52,21 +72,23 @@ public final class ProgramTab extends WorkspacePage {
         static final String ACTIVE = "jlshell.workspace.active.v1";
         private final Map<JComponent, ProgramTab> pages = new IdentityHashMap<>();
         private final JComponent root;
-        private final String title;
+        private final String programId, title;
         private final Icon icon;
-        private final Consumer<ProgramTab> add, select, discard;
+        private final Consumer<ProgramTab> add, select, discard, rename;
         private final BiConsumer<String, JComponent> commands = this::command;
         private ProgramTab current;
         private boolean closed;
 
-        Group(JComponent root, String title, Icon icon, Consumer<ProgramTab> add, Consumer<ProgramTab> select,
-              Consumer<ProgramTab> discard) {
+        Group(String programId, JComponent root, String title, Icon icon, Consumer<ProgramTab> add,
+              Consumer<ProgramTab> select, Consumer<ProgramTab> discard, Consumer<ProgramTab> rename) {
+            this.programId = programId;
             this.root = root;
             this.title = title;
             this.icon = icon;
             this.add = add;
             this.select = select;
             this.discard = discard;
+            this.rename = rename;
         }
 
         void attach() { root.putClientProperty(TABS, commands); }
@@ -95,7 +117,9 @@ public final class ProgramTab extends WorkspacePage {
                     pages.put(component, page);
                     add.accept(page);
                 }
-                select.accept(page);
+                if (!page.restoring()) select.accept(page);
+                else if (current == null && Boolean.TRUE.equals(component.getClientProperty("jlshell.tab.restoreActive")))
+                    current = page; // Remember the plugin's own last page without changing the global selection.
                 // The welcome surface is a temporary tab, never a second header around the real page.
                 if (component != root && pages.containsKey(root)) remove(pages.get(root));
             }
@@ -109,6 +133,7 @@ public final class ProgramTab extends WorkspacePage {
 
         private void remove(ProgramTab page) {
             if (!pages.remove(page.content, page)) return;
+            page.content.removePropertyChangeListener("jlshell.tab.title", page.titleChanged);
             if (current == page) {
                 current = null;
                 root.putClientProperty(ACTIVE, null);
