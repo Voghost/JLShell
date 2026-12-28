@@ -20,7 +20,9 @@ class TerminalHistoryViewTest {
                     new I18nService(Locale.ENGLISH));
             assertEquals("", view.historySnapshot());
             view.restoreHistory("before");
-            view.attach(handle("recent"));
+            var first = handle("recent");
+            view.attach(first);
+            assertEquals("before", first.component().getClientProperty("scrollback"));
             String snapshot = view.historySnapshot();
             assertTrue(snapshot.startsWith("before\n"));
             assertTrue(snapshot.endsWith("\nrecent"));
@@ -32,12 +34,12 @@ class TerminalHistoryViewTest {
             assertFalse(output.isEditable());
             assertEquals(snapshot, output.getText());
             assertNotNull(find(view, "terminal.reconnect", JButton.class));
-            view.attach(handle("current"));
-            var toggle = find(view, "terminal.history.toggle", JToggleButton.class);
-            assertNotNull(toggle);
-            toggle.doClick(0);
-            assertEquals(snapshot, find(view, "terminal.history.text", JTextArea.class).getText());
-            toggle.doClick(0);
+            var current = handle("current");
+            view.attach(current);
+            assertNull(find(view, "terminal.history.toggle", JToggleButton.class));
+            assertNull(find(view, "terminal.history.text", JTextArea.class));
+            assertTrue(SwingUtilities.isDescendingFrom(current.component(), view));
+            assertEquals(snapshot, current.component().getClientProperty("scrollback"));
             assertEquals(TerminalHistoryView.combine(snapshot, "current"), view.historySnapshot());
             view.close();
             assertEquals("", view.historySnapshot());
@@ -59,6 +61,10 @@ class TerminalHistoryViewTest {
                 new Class<?>[]{TerminalViewHandle.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "component" -> component;
                     case "historySnapshot" -> text;
+                    case "restoreScrollback" -> {
+                        component.putClientProperty("scrollback", args[0]);
+                        yield null;
+                    }
                     case "sendStringToTerminal", "sendStringToTerminalSilently" -> throw new AssertionError("Replay");
                     default -> null;
                 });

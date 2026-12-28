@@ -1,14 +1,12 @@
 package com.jlshell.ui.swing;
 
 import com.jlshell.terminal.service.TerminalViewHandle;
-import com.jlshell.ui.service.I18nService;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.KeyEvent;
 import java.util.Objects;
 
-/** History is always a separate plain text view, never terminal input or escape sequences. */
+/** Offline transcript and bounded workspace snapshots. Live tabs use native scrollback. */
 public final class TerminalHistoryView {
     private static final int MAX_CHARS = 64 * 1024;
 
@@ -22,7 +20,7 @@ public final class TerminalHistoryView {
         if (previous == null || previous.isBlank()) return tail(current);
         if (current == null || current.isBlank()) return tail(previous);
         if (current.length() >= MAX_CHARS) return tail(current);
-        return tail(tail(previous) + "\n\n────────────\n\n" + current);
+        return tail(tail(previous) + "\n" + TerminalViewHandle.HISTORY_SEPARATOR + "\n" + current);
     }
 
     private static String tail(String text) {
@@ -65,41 +63,6 @@ public final class TerminalHistoryView {
             panel.add(transcript(history));
         }
         return panel;
-    }
-
-    /** Keep the live terminal attached. The previous session is selectable but cannot receive input. */
-    public static JComponent withHistory(TerminalViewHandle handle, String history, I18nService i18n) {
-        var live = handle.component();
-        if (history == null || history.isBlank()) return live;
-        var wrapper = new JPanel(new BorderLayout());
-        var cards = new CardLayout();
-        var body = new JPanel(cards);
-        body.add(live, "live");
-        var header = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 2));
-        var show = new JToggleButton(i18n.get("terminal.history.previous"));
-        show.setName("terminal.history.toggle");
-        show.putClientProperty("JButton.buttonType", "toolBarButton");
-        header.add(show);
-        wrapper.add(header, BorderLayout.NORTH);
-        wrapper.add(body);
-        show.addActionListener(event -> {
-            if (show.isSelected()) {
-                if (body.getComponentCount() == 1) {
-                    var output = transcript(history);
-                    output.registerKeyboardAction(e -> show.doClick(0), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
-                            JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
-                    body.add(output, "history");
-                }
-                cards.show(body, "history");
-                show.setText(i18n.get("terminal.history.return"));
-                ((JScrollPane) body.getComponent(1)).getViewport().getView().requestFocusInWindow();
-            } else {
-                cards.show(body, "live");
-                show.setText(i18n.get("terminal.history.previous"));
-                handle.requestFocus();
-            }
-        });
-        return wrapper;
     }
 
     private static JScrollPane transcript(String history) {

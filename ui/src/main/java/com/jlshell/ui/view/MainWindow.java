@@ -679,8 +679,8 @@ public class MainWindow {
             view.selectTab(tab, focus);
         } else {
             tab.getProperties().put("previousHistory", resume.terminal.history());
-            var component = TerminalHistoryView.withHistory(handle, resume.terminal.history(), i18nService);
-            if (!replaceOfflinePage(resume, tab, component, profile)) {
+            handle.restoreScrollback(resume.terminal.history());
+            if (!replaceOfflinePage(resume, tab, handle.component(), profile)) {
                 closeTab(tab);
                 return;
             }

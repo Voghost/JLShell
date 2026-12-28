@@ -1,5 +1,7 @@
 package com.jlshell.terminal.support;
 
+import com.jediterm.core.util.TermSize;
+import com.jediterm.terminal.RequestOrigin;
 import com.jediterm.terminal.TerminalDisplay;
 import com.jediterm.terminal.model.JediTerminal;
 import com.jediterm.terminal.model.StoredCursor;
@@ -12,6 +14,7 @@ import com.jediterm.terminal.model.TerminalTextBuffer;
  */
 final class LockedJediTerminal extends JediTerminal {
     private final TerminalTextBuffer buffer;
+    private RestoredScrollback restored;
 
     LockedJediTerminal(TerminalDisplay display, TerminalTextBuffer buffer, StyleState style) {
         super(display, buffer, style);
@@ -28,6 +31,44 @@ final class LockedJediTerminal extends JediTerminal {
         buffer.lock();
         try { action.run(); }
         finally { buffer.unlock(); }
+    }
+
+    int restoreScrollback(String text) {
+        var prefix = new RestoredScrollback(text, ambiguousCharsAreDoubleWidth());
+        buffer.lock();
+        try {
+            if (restored != null) restored.detach();
+            restored = prefix;
+            restored.prepend(buffer);
+            return buffer.getHistoryLinesCount();
+        } finally { buffer.unlock(); }
+    }
+
+    int liveHistoryCount() {
+        return restored == null ? buffer.getHistoryLinesCount() : restored.liveCount(buffer.getHistoryLinesStorage());
+    }
+
+    private void reflowLiveRows(Runnable action) {
+        if (restored != null && !restored.detach()) restored = null;
+        try { action.run(); }
+        finally { if (restored != null) restored.prepend(buffer); }
+    }
+
+    @Override public void resize(TermSize size, RequestOrigin origin) {
+        withBufferLock(() -> {
+            if (restored != null && !buffer.isUsingAlternateBuffer() && size.getColumns() != buffer.getWidth()) {
+                reflowLiveRows(() -> super.resize(size, origin));
+            } else super.resize(size, origin);
+        });
+    }
+
+    @Override public void useAlternateBuffer(boolean enabled) {
+        withBufferLock(() -> {
+            // JediTerm also reflows the saved primary screen when leaving a resized full-screen app.
+            if (restored != null && !enabled && buffer.isUsingAlternateBuffer()) {
+                reflowLiveRows(() -> super.useAlternateBuffer(false));
+            } else super.useAlternateBuffer(enabled);
+        });
     }
 
     @Override public void horizontalTab() { withBufferLock(super::horizontalTab); }
