@@ -13,6 +13,11 @@ JLShell is a Maven multi-module Java 25 desktop application. Key modules are:
 - `api-server/`: local JSON-RPC API server.
 - `docs/`: design specs and implementation plans.
 
+When creating or changing a plugin, first read
+[`docs/plugin-development-agent-guide.md`](docs/plugin-development-agent-guide.md), then check
+the public API source and runnable examples it references. Treat the guide as the agent-facing
+checklist; if the source contract differs, update the guide in the same change.
+
 Sources use `src/main/java`; tests use `src/test/java`; resources use `src/main/resources`.
 
 ## Build, Test, and Development Commands
