@@ -106,7 +106,8 @@ final class VisibleTerminalAccess implements TerminalAccess, AutoCloseable {
         return SwingExecutors.supplyOnEdtAsync(() -> {
             requireOpen(); var buffer=widget.getTerminalTextBuffer(); buffer.lock();
             try {
-                int count=Math.min(lines,buffer.getHistoryLinesCount());
+                int liveCount=widget.liveHistoryCount();
+                int count=Math.min(lines,liveCount);
                 StringBuilder history=new StringBuilder();
                 java.util.ArrayDeque<String> chunks=new java.util.ArrayDeque<>();
                 int retainedCharacters=0;
@@ -118,11 +119,11 @@ final class VisibleTerminalAccess implements TerminalAccess, AutoCloseable {
                 }
                 chunks.forEach(history::append);
                 String screen=buffer.getScreenLines();
-                boolean truncated=history.length()+screen.length()>limit || lines < buffer.getHistoryLinesCount();
+                boolean truncated=history.length()+screen.length()>limit || lines < liveCount;
                 if(screen.length()>limit) screen=screen.substring(screen.length()-limit);
                 int historyLimit=limit-screen.length();
                 String retained=history.substring(Math.max(0,history.length()-historyLimit));
-                String selection=widget.getTerminalPanel().getSelection()==null ? "" : com.jediterm.terminal.model.SelectionUtil.getSelectionText(widget.getTerminalPanel().getSelection(),buffer);
+                String selection=widget.liveSelection();
                 if(selection.length()>limit) selection=selection.substring(0,limit);
                 return new Snapshot(id,screen,retained,selection,directory.get(),buffer.getWidth(),buffer.getHeight(),sequence.get(),truncated);
             } finally { buffer.unlock(); }

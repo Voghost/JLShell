@@ -106,6 +106,30 @@ public class JlshellJediTermWidget extends JediTermWidget {
         return new LockedJediTerminal(terminalDisplay, terminalTextBuffer, styleState);
     }
 
+    void restoreScrollback(String text) {
+        if (text == null || text.isBlank()) return;
+        int count = ((LockedJediTerminal) myTerminal).restoreScrollback(text);
+        // Direct insertion deliberately emits no terminal output or cursor movement.
+        terminalPanel.getVerticalScrollModel().setMinimum(-count);
+        terminalPanel.repaint();
+    }
+
+    int liveHistoryCount() {
+        return ((LockedJediTerminal) myTerminal).liveHistoryCount();
+    }
+
+    String liveSelection() {
+        var buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try {
+            var selection = terminalPanel.getSelection();
+            if (selection == null || selection.getEnd() == null) return "";
+            int first = Math.min(selection.getStart().y, selection.getEnd().y);
+            if (first < -liveHistoryCount()) return "";
+            return com.jediterm.terminal.model.SelectionUtil.getSelectionText(selection, buffer);
+        } finally { buffer.unlock(); }
+    }
+
     // ── 自定义滚动条：主题色、细宽度、圆角 thumb ──────────────────────
 
     @Override
