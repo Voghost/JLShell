@@ -644,8 +644,8 @@ public class MainWindow {
             if (page == null || !PluginNotifications.focusTurn(page, target.turn())) return false;
             PluginNotifications.attachAgent(page, descriptor.id(), null, target.pageId());
             page.putClientProperty("jlshell.ideaForm", false);
-            SwingFormDialog.showMessageAsync(descriptor.instance().displayName(i18nService.getLocale()),
-                    "jlshell.agent.global", i18nService, () -> page, 920, 660);
+            SwingFormDialog.showPluginAsync(descriptor.instance().displayName(i18nService.getLocale()),
+                    "jlshell.agent.global", i18nService, page, 920, 660);
             return true;
         } catch (RuntimeException | LinkageError error) {
             log.debug("Could not reopen global assistant", error);

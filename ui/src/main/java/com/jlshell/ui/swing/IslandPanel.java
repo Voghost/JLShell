@@ -1,7 +1,6 @@
 package com.jlshell.ui.swing;
 
 import com.formdev.flatlaf.util.SystemInfo;
-import javax.swing.JPanel;
 import java.awt.AlphaComposite;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -11,7 +10,7 @@ import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 
 /** Islands 的独立内容面板。逻辑像素与 Swing HiDPI 缩放共用，不产生离屏副本。 */
-final class IslandPanel extends JPanel {
+final class IslandPanel extends PluginPanel {
     private static final int RADIUS = 8;
     private static final Path2D CUTOUT = corner();
     private String color;
@@ -26,7 +25,7 @@ final class IslandPanel extends JPanel {
     }
 
     IslandPanel(LayoutManager layout, String color, String surround) {
-        super(layout);
+        super(layout, false);
         this.color = color;
         this.surround = surround;
         setOpaque(false);

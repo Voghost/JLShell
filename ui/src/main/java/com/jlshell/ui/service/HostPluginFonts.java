@@ -5,10 +5,12 @@ import com.jlshell.core.service.FontProfileService;
 import com.jlshell.plugin.api.lifecycle.Registration;
 import com.jlshell.plugin.api.ui.FontSpec;
 import com.jlshell.plugin.api.ui.PluginFonts;
+import com.jlshell.ui.support.BundledFontLoader;
 import com.jlshell.ui.theme.ThemeService;
 import java.awt.EventQueue;
 
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -19,9 +21,15 @@ public final class HostPluginFonts implements PluginFonts, AutoCloseable {
     private final FontStream ui;
     private final AutoCloseable terminalSubscription;
     private final Registration uiSubscription;
+    private final Runnable loadTerminalFont;
     private volatile boolean closed;
 
     public HostPluginFonts(FontProfileService profiles, ThemeService themes) {
+        this(profiles, themes, BundledFontLoader::ensureAwtRegistered);
+    }
+
+    HostPluginFonts(FontProfileService profiles, ThemeService themes, Runnable loadTerminalFont) {
+        this.loadTerminalFont = loadTerminalFont;
         terminal = new FontStream(terminalSpec(profiles.activeProfile()));
         ui = new FontStream(uiSpec(themes.uiFont()));
         terminalSubscription = profiles.onChanged(profile -> terminal.publish(terminalSpec(profile)));
@@ -46,6 +54,7 @@ public final class HostPluginFonts implements PluginFonts, AutoCloseable {
     private final class FontStream {
         private volatile FontValue value;
         private final CopyOnWriteArrayList<Watch> watches = new CopyOnWriteArrayList<>();
+        private CompletableFuture<Void> pending; // EDT only
         FontStream(FontSpec initial) { value = new FontValue(initial, 0); }
         Registration subscribe(Consumer<FontSpec> listener) {
             Objects.requireNonNull(listener, "listener");
@@ -55,7 +64,7 @@ public final class HostPluginFonts implements PluginFonts, AutoCloseable {
             EventQueue.invokeLater(() -> {
                 if (closed || watch.closed.get()) return;
                 watches.add(watch);
-                watch.deliver(value);
+                deliver(watch, value);
             });
             return () -> { watch.closed.set(true); watches.remove(watch); };
         }
@@ -64,8 +73,24 @@ public final class HostPluginFonts implements PluginFonts, AutoCloseable {
             FontValue published = new FontValue(next, value.revision() + 1);
             value = published;
             EventQueue.invokeLater(() -> {
-                if (!closed) for (Watch watch : watches) watch.deliver(published);
+                if (!closed) for (Watch watch : watches) deliver(watch, published);
             });
+        }
+
+        private void deliver(Watch watch, FontValue next) {
+            // A plugin can open before the first terminal. Delay only this stream, keeping
+            // subsequent updates in order even if the user picks a different family mid-load.
+            String family = next.font().family();
+            if (this == terminal && pending == null && (BundledFontLoader.BUNDLED_FONT_FAMILY.equalsIgnoreCase(family)
+                    || "SauceCodePro NFM".equalsIgnoreCase(family))) {
+                pending = CompletableFuture.runAsync(loadTerminalFont);
+            }
+            if (pending != null && !pending.isDone()) {
+                pending = pending.handleAsync((ignored, failure) -> {
+                    watch.deliver(next);
+                    return null;
+                }, EventQueue::invokeLater);
+            } else watch.deliver(next);
         }
     }
 

@@ -19,6 +19,28 @@ public final class MenuGlass {
 
     private MenuGlass() {}
 
+    // Follow the invoker of a submenu as its own popup may already have a separate window.
+    static boolean inPlugin(Component owner) {
+        Component current = owner;
+        for (int hops = 0; current != null && hops < 128; hops++) {
+            if (current instanceof PluginPanel panel && panel.hasPluginContent()) return true;
+            current = current instanceof JPopupMenu popup ? popup.getInvoker() : current.getParent();
+        }
+        return false;
+    }
+
+    public static boolean windowsPluginMenu(Component owner) {
+        return com.formdev.flatlaf.util.SystemInfo.isWindows && inPlugin(owner);
+    }
+
+    public static boolean needsOpaquePopup(Component owner) {
+        return owner instanceof JComponent c && WorkbenchGlass.active(WorkbenchGlass.ownerRoot(c));
+    }
+
+    public static void applyTextHints(Graphics2D g) {
+        WindowsGlassText.applyHints(g);
+    }
+
     public static TexturePaint backdrop(Component invoker, Rectangle screenBounds, int inset, Color tint) {
         if (!(invoker instanceof JComponent source) || tint == null || !SwingUtilities.isEventDispatchThread()
                 || sampling || screenBounds.isEmpty() || screenBounds.width > 2048 || screenBounds.height > 3072

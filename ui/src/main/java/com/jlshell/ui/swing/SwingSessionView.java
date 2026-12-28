@@ -122,7 +122,11 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             view.terminalViewSubscription = terminalSubscription;
             view.selectionSubscription = model.selectionProperty().subscribe(tab -> {
                 boolean revealTool = !view.followingToolSelection;
-                SwingUtilities.invokeLater(() -> view.selectPage(model.pages().indexOf(tab), revealTool));
+                SwingUtilities.invokeLater(() -> {
+                    if (!view.closed && tab != null && model.selected() == tab) {
+                        view.selectPage(model.selectedIndex(), revealTool);
+                    }
+                });
             });
             view.tabSubscription = model.pagesProperty().subscribe(pages -> SwingUtilities.invokeLater(view::publishPages));
             view.pinnedSubscription = source.pinnedShortcuts().subscribe(shortcuts -> com.jlshell.ui.support.UiThread.run(() -> {
