@@ -25,9 +25,15 @@ final class WindowsFrameResizer extends FlatWindowResizer.WindowResizer {
             window.addWindowListener(cancel);
             WindowsWorkbenchLayers.resizing(root, true);
         }
-        // Window.dispatchEventImpl already validates on COMPONENT_RESIZED, before listeners.
-        // Validating inside every mouseDragged as well makes another native validation pass.
+        int width = window.getWidth(), height = window.getHeight();
         window.setBounds(bounds);
+        if (!window.isOpaque() && (width != window.getWidth() || height != window.getHeight())) {
+            // A resized layered window starts with an empty ARGB buffer. A pending child
+            // repaint can publish that buffer before COMPONENT_RESIZED reaches the EDT.
+            // Include the whole top-level window in that same batch, at its new size.
+            window.validate();
+            window.repaint();
+        }
     }
 
     @Override protected void endResizing() {
