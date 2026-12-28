@@ -19,7 +19,8 @@ public final class WorkspaceTabs {
     }
 
     public int selectedIndex() {
-        return pages().indexOf(selected());
+        var page = selected();
+        return page == null ? -1 : pages().indexOf(page);
     }
 
     public ObservableValue<List<WorkspacePage>> pagesProperty() {
