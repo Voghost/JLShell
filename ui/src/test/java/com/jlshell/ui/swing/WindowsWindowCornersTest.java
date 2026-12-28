@@ -200,6 +200,54 @@ class WindowsWindowCornersTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
+    void firstGlassPaintAfterResizeIncludesTheWholeWindowDespitePendingChildRepaint() throws Exception {
+        var device = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT));
+        SwingUtilities.invokeAndWait(() -> {
+            SwingTheme.install(AppTheme.DARK, "#3574f0", null, 13);
+            var frame = new JFrame() {
+                Rectangle painted;
+                @Override public void paint(Graphics g) {
+                    super.paint(g);
+                    var clip = g.getClipBounds();
+                    var bounds = getRootPane().getBounds();
+                    painted = clip == null ? bounds : clip.intersection(bounds);
+                }
+            };
+            try {
+                frame.setUndecorated(true);
+                frame.setBackground(new Color(0, true));
+                var header = new JPanel();
+                var content = new JPanel();
+                frame.add(header, BorderLayout.NORTH);
+                frame.add(content);
+                var root = frame.getRootPane();
+                new WindowsWorkbenchLayers(frame, header, null);
+                var resizer = new WindowsFrameResizer(root);
+                frame.setSize(520, 360);
+                frame.setVisible(true);
+                var paints = RepaintManager.currentManager(root);
+                paints.paintDirtyRegions();
+                for (int width : new int[]{623, 495}) {
+                    frame.painted = null;
+                    // A terminal or plugin can queue a tiny update just before the drag.
+                    // Flush that batch before AWT delivers COMPONENT_RESIZED or WM_PAINT.
+                    content.repaint(4, 5, 12, 9);
+                    resizer.setWindowBounds(new Rectangle(frame.getX(), frame.getY(), width, width - 150));
+                    paints.paintDirtyRegions();
+                    assertEquals(new Rectangle(frame.getSize()), frame.painted);
+                }
+                resizer.endResizing();
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
+
     @Test void bodyOverlapsOpaqueBarsButLeavesTheCornersClearWhenTheStatusIsHidden() {
         var bounds = new Rectangle(-1024, 21, 920, 630);
         assertEquals(new Rectangle(-1023, 53, 918, 577), WindowsWorkbenchLayers.body(bounds, 34, 23, true));
