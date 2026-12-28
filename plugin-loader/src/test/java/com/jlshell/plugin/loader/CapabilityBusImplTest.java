@@ -83,6 +83,26 @@ class CapabilityBusImplTest {
     }
 
     @Test
+    void cancellingOneCallNotifiesOnlyThatHandler() {
+        var manager = new PluginManager();
+        var bus = new CapabilityBusImpl(manager);
+        var calls = new java.util.ArrayList<CompletableFuture<com.google.gson.JsonElement>>();
+        manager.registryFor(null).register("db", Capability.builder("query").requiresSession(false)
+                .handler((args, context) -> {
+                    var call = new CompletableFuture<com.google.gson.JsonElement>();
+                    calls.add(call);
+                    return call;
+                }).build());
+        var first = bus.invoke(new RpcRequest(null, "db", "query", null, "r1"));
+        var second = bus.invoke(new RpcRequest(null, "db", "query", null, "r2"));
+        assertThat(first.cancel(true)).isTrue();
+        assertThat(calls.getFirst().isCancelled()).isTrue();
+        assertThat(calls.getLast().isDone()).isFalse();
+        calls.getLast().complete(new JsonPrimitive("ok"));
+        assertThat(second.join().result().getAsString()).isEqualTo("ok");
+    }
+
+    @Test
     void unknownCapabilityReturnsMethodNotFound() throws Exception {
         PluginManager mgr = new PluginManager();
         CapabilityBus bus = new CapabilityBusImpl(mgr);

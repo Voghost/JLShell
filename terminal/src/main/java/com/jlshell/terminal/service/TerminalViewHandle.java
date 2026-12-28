@@ -22,6 +22,8 @@ public interface TerminalViewHandle extends AutoCloseable {
     default void textActions(java.util.function.Supplier<java.util.List<com.jlshell.terminal.support.RefreshableTerminalPanel.PopupAction>> actions) {}
 
     default String selectedText() { return ""; }
+    /** Bounded, read-only display transcript for workspace recovery. Private terminals opt out. */
+    default String historySnapshot() { return ""; }
     SessionId sessionId();
 
     String title();

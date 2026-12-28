@@ -5,6 +5,7 @@ import com.jlshell.terminal.support.SwingExecutors;
 import com.jlshell.terminal.support.JlshellJediTermWidget;
 import com.jlshell.ui.theme.ThemeService;
 import com.jlshell.ui.service.I18nService;
+import com.jlshell.ui.support.UiThread;
 import com.jlshell.ui.view.SessionWorkspaceTab;
 import com.jlshell.ui.view.TerminalWorkspaceView;
 import com.jlshell.ui.view.PluginsTabView;
@@ -55,6 +56,9 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     private final WorkspaceTabs model;
     private SwingServerMonitor status;
     private TerminalViewHandle handle;
+    private String pastOutput = "";
+    private String liveSnapshot = "";
+    private String combinedOutput = "";
     private Registration selectionSubscription;
     private com.jlshell.plugin.api.lifecycle.Registration terminalViewSubscription;
     private Registration tabSubscription;
@@ -499,11 +503,36 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         if (!closed && handle != null && handle.component().isShowing()) handle.requestFocus();
     }
 
+    /** EDT only. The handle reuses its snapshot while the screen is unchanged. */
+    public String historySnapshot() {
+        if (handle == null) return pastOutput;
+        String current = TerminalHistoryView.snapshot(handle);
+        if (current != liveSnapshot) {
+            liveSnapshot = current;
+            combinedOutput = TerminalHistoryView.combine(pastOutput, current);
+        }
+        return combinedOutput;
+    }
+
+    public void restoreHistory(String text) {
+        if (closed) return;
+        pastOutput = TerminalHistoryView.combine("", text);
+        combinedOutput = pastOutput;
+        liveSnapshot = "";
+        if (handle != null) showLiveTerminal();
+    }
+
+    private void showLiveTerminal() {
+        terminalBody.removeAll();
+        terminalBody.add(TerminalHistoryView.withHistory(handle, pastOutput, i18n));
+        terminalBody.revalidate();
+        terminalBody.repaint();
+    }
+
     public void attach(TerminalViewHandle viewHandle) {
-        SwingUtilities.invokeLater(() -> {
+        UiThread.run(() -> {
             if (closed) return;
             handle = viewHandle; connectionState = "connected"; connectedAt = java.time.Instant.now();
-            terminalBody.removeAll();
             javax.swing.JComponent component = viewHandle.component();
             TerminalPopupBridge.install(component, terminalSettingsLabel,
                     () -> SwingUtilities.invokeLater(terminalView::openFontSettings));
@@ -514,9 +543,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
             }
             component.setVisible(true);
             terminal.setVisible(true);
-            terminalBody.add(component, BorderLayout.CENTER);
-            terminalBody.revalidate();
-            terminalBody.repaint();
+            showLiveTerminal();
             if(isShowing()) viewHandle.requestFocus();
         });
     }
@@ -548,24 +575,21 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
     }
 
     public void disconnected(String reason, Runnable reconnect) {
-        SwingUtilities.invokeLater(() -> {
+        // Capture the last visible output before TerminalWorkspaceView disposes the terminal.
+        UiThread.run(() -> {
             if (closed) return;
             if (connectionState.equals("connected")) {
                 com.jlshell.core.support.RecentApplicationLogs.shared().append(java.time.Instant.now(), "INFO", "Connection",
                         i18n.get("statusbar.sessionEnded", statusName), notificationTarget);
             }
+            pastOutput = historySnapshot();
+            liveSnapshot = "";
             handle = null; connectionState = "disconnected"; connectedAt = null;
             if (status != null) status.disconnected();
             if (files != null) files.disconnected();
             terminalBody.removeAll();
-            JPanel message = new JPanel(new java.awt.GridBagLayout());
-            JPanel actions = new JPanel(new java.awt.GridLayout(0, 1, 0, 12));
-            actions.add(new JLabel(reason, JLabel.CENTER));
-            JButton retry = new JButton("重新连接 / Reconnect");
-            retry.addActionListener(event -> { retry.setEnabled(false); SwingUtilities.invokeLater(reconnect); });
-            actions.add(retry);
-            message.add(actions);
-            terminalBody.add(message);
+            terminalBody.add(TerminalHistoryView.panel(pastOutput, reason,
+                    i18n.get("terminal.disconnected.reconnect"), reconnect));
             terminalBody.revalidate();
             terminalBody.repaint();
         });
@@ -575,6 +599,7 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         if (closed) return;
         closed = true;
         handle = null;
+        pastOutput = liveSnapshot = combinedOutput = "";
         showToolPage = index -> {};
         toolPagesChanged = () -> {};
         terminalBody.removeAll();

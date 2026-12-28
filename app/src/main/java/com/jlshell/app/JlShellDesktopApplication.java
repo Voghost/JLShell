@@ -38,6 +38,7 @@ public final class JlShellDesktopApplication {
             appContext = StartupTiming.trace().call("app-context", () -> new AppContext(StartupTiming.trace()));
             splash.updateStatus("正在打开工作空间", "Opening your workspace");
             MainWindow mainWindow = appContext.getMainWindow();
+            com.jlshell.ui.support.RestartHelper.onRestart(this::scheduleShutdown);
             mainWindow.showSwingWindow(null, this::scheduleShutdown, StartupTiming.trace()).whenComplete((ignored, error) -> {
                 splash.hide();
                 if (error != null) { showFatalError(error); return; }
@@ -74,8 +75,7 @@ public final class JlShellDesktopApplication {
     }
 
     public void scheduleRestart() {
-        com.jlshell.ui.support.RestartHelper.scheduleRestartAndThen(() -> { if (notifications != null) notifications.close();
-                if (appContext != null) appContext.close(); });
+        com.jlshell.ui.support.RestartHelper.scheduleRestart();
     }
 
     private void showFatalError(Throwable error) {

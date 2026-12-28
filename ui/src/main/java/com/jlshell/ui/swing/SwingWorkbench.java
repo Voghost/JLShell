@@ -34,7 +34,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.List;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** Swing 主工作台。只负责布局、输入与绘制，通过 Actions 使用原有应用动作。 */
 public final class SwingWorkbench implements AutoCloseable {
@@ -305,7 +308,11 @@ public final class SwingWorkbench implements AutoCloseable {
     private int rightToolPageIndex = -1;
     private final Map<Object, JPanel> tabHosts = new LinkedHashMap<>();
     private final JSplitPane split = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-    private final Map<Object, Component> tabViews = new LinkedHashMap<>();
+    private final Map<Object, JComponent> tabViews = new LinkedHashMap<>();
+    private Consumer<List<Object>> workspaceRestored = order -> {};
+    private PendingLayout pendingLayout;
+    private boolean resumeQueued;
+    private record PendingLayout(WorkspaceLayout layout, Function<Object, String> key) {}
     private final Map<Object, String> tabConnectionSummaries = new LinkedHashMap<>();
     private final Map<Component, Object> viewTabs = new IdentityHashMap<>();
     private List<ConnectionProfile> profiles = List.of();
@@ -385,6 +392,7 @@ public final class SwingWorkbench implements AutoCloseable {
         workspaceSplits = new WorkspaceSplitLayout(tabs, this::createTabGroup);
         toolStripe = button(WorkbenchIcon.Kind.MONITOR, "workspace.tools", () -> toggleDockedTool("monitor"));
         projectStripe = railButton(WorkbenchIcon.Kind.SSH, "sidebar.toggle", () -> {
+            pendingLayout = null;
             boolean exclusivePage = optionsFor(activeProgram).exclusive();
             boolean exclusiveNavigation = optionsFor(navigationProgram).exclusive();
             if (exclusivePage) hideProgramWorkspace();
@@ -617,6 +625,7 @@ public final class SwingWorkbench implements AutoCloseable {
         if (toolStripe == null) return; // 构造初始空标签组时尚未安装工作台控件。
         syncToolWindow(); updateSessionSelector();
         Object id = viewTabs.get(group.getSelectedComponent());
+        if (id != null && !(id instanceof ProgramTab page && page.restoring())) pendingLayout = null;
         if (notify && id != null) actions.selectTab().accept(id);
     }
 
@@ -1177,6 +1186,7 @@ public final class SwingWorkbench implements AutoCloseable {
             shortcut.getAccessibleContext().setAccessibleName(title);
             shortcut.putClientProperty("JLShell.programId", tool.id());
             shortcut.addActionListener(event -> {
+                pendingLayout = null;
                 var page = programPages.get(tool.id());
                 if (page != null && page.navigation() != null) {
                     if (page.tabs() != null) {
@@ -1224,14 +1234,22 @@ public final class SwingWorkbench implements AutoCloseable {
 
     public void addProgramWorkspace(String id, String title, JComponent content, JComponent navigation,
                                     Consumer<ProgramTab> added, Consumer<ProgramTab> removed) {
+        addProgramWorkspace(id, title, content, navigation, added, removed, true);
+    }
+
+    public boolean hasProgramWorkspace(String id) { return programPages.containsKey(id); }
+
+    public void addProgramWorkspace(String id, String title, JComponent content, JComponent navigation,
+                                    Consumer<ProgramTab> added, Consumer<ProgramTab> removed, boolean reveal) {
         if (programPages.containsKey(id)) removeProgramWorkspace(id);
         PluginNotifications.attachAgent(content, id, null, id);
         ProgramTab.Group group = null;
         if (Boolean.TRUE.equals(content.getClientProperty(ProgramTab.Group.TABS))) {
-            group = new ProgramTab.Group(content, title, programIcon(id), page -> {
+            group = new ProgramTab.Group(id, content, title, programIcon(id), page -> {
                 PluginGlass.attach(page.content);
                 addTab(page, page.getText(), page.content, page::requestClose, page.tooltip);
                 added.accept(page);
+                if (page.restoring()) resumeLayout();
             }, page -> {
                 setTerminalFocusMode(false);
                 selectTab(page);
@@ -1239,7 +1257,7 @@ public final class SwingWorkbench implements AutoCloseable {
             }, page -> {
                 removeTab(page);
                 removed.accept(page);
-            });
+            }, this::renameProgramTab);
         } else {
             PluginGlass.attach(content);
             programBody.add(content, id);
@@ -1250,12 +1268,26 @@ public final class SwingWorkbench implements AutoCloseable {
             programNavigation.add(navigation, id);
         }
         if (group != null) group.attach();
-        revealProgramWorkspace(id);
+        if (reveal) revealProgramWorkspace(id);
+        else resumeLayout();
+    }
+
+    private void renameProgramTab(ProgramTab page) {
+        var host = tabHosts.get(page);
+        var group = groupFor(host);
+        if (group == null) return;
+        int index = group.indexOfComponent(host);
+        if (index < 0) return;
+        group.setTitleAt(index, page.getText());
+        if (group.getTabComponentAt(index) instanceof JPanel header && header.getComponent(0) instanceof JLabel label)
+            label.setText(page.getText());
+        if (group == tabs && tabs.getSelectedComponent() == host) updateSessionSelector();
     }
 
     public boolean revealProgramWorkspace(String id) {
         ProgramPage page = programPages.get(id);
         if (page == null) return false;
+        pendingLayout = null;
         if (page.tabs() != null) {
             if (page.navigation() != null) showProgramNavigation(id);
             else if (optionsFor(navigationProgram).exclusive()) showProgramNavigation(null);
@@ -1835,6 +1867,27 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void addTab(Object id, String title, JComponent view, Runnable close, String connectionSummary) {
+        insertTab(tabs, tabs.getTabCount(), id, title, view, close, connectionSummary);
+    }
+
+    /** Replace a resumed offline page in its own split without first pruning the group. */
+    public boolean replaceTab(Object previousId, Object id, String title, JComponent view,
+                              Runnable close, String connectionSummary) {
+        var previous = tabHosts.get(previousId);
+        var group = groupFor(previous);
+        if (group == null || tabHosts.containsKey(id)) return false;
+        boolean selected = group.getSelectedComponent() == previous;
+        selectingTab = true;
+        try {
+            insertTab(group, group.indexOfComponent(previous), id, title, view, close, connectionSummary);
+            if (selected) group.setSelectedComponent(tabHosts.get(id));
+        } finally { selectingTab = false; }
+        removeTab(previousId);
+        return true;
+    }
+
+    private void insertTab(JTabbedPane destination, int position, Object id, String title, JComponent view,
+                           Runnable close, String connectionSummary) {
         tabConnectionSummaries.put(id, connectionSummary == null ? "" : connectionSummary);
         var host = IslandPanel.workbench(new BorderLayout(), "canvas", "panel");
         host.setPluginContent(id instanceof ProgramTab);
@@ -1854,7 +1907,7 @@ public final class SwingWorkbench implements AutoCloseable {
             });
         }
         Icon icon = id instanceof ProgramTab page ? page.icon : null;
-        tabs.addTab(title, icon, host, id instanceof ProgramTab page ? page.tooltip : null);
+        destination.insertTab(title, icon, host, id instanceof ProgramTab page ? page.tooltip : null, position);
         JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         header.setOpaque(false);
         JLabel label = new JLabel();
@@ -1863,8 +1916,8 @@ public final class SwingWorkbench implements AutoCloseable {
         label.setIcon(icon != null ? icon : new WorkbenchIcon(WorkbenchIcon.Kind.TERMINAL));
         if (id instanceof ProgramTab page) label.setToolTipText(page.tooltip);
         header.add(label);
-        tabDrags.get(tabs).install(header);
-        tabDrags.get(tabs).install(label);
+        tabDrags.get(destination).install(header);
+        tabDrags.get(destination).install(label);
         MouseAdapter context = new MouseAdapter() {
             private boolean popupShown;
             public void mousePressed(MouseEvent event) {
@@ -1904,7 +1957,7 @@ public final class SwingWorkbench implements AutoCloseable {
         closeButton.getAccessibleContext().setAccessibleName(text("tab.close"));
         header.add(closeButton);
         closeButton.addMouseListener(context);
-        tabs.setTabComponentAt(tabs.indexOfComponent(host), header);
+        destination.setTabComponentAt(destination.indexOfComponent(host), header);
         syncToolWindow();
         updateSessionSelector();
         if (activeProgram == null) showWorkspace("tabs");
@@ -1954,12 +2007,117 @@ public final class SwingWorkbench implements AutoCloseable {
         Component host = tabHosts.get(id);
         JTabbedPane owner = groupFor(host);
         if (owner == null) return;
+        if (reveal) pendingLayout = null;
         tabs = owner;
         selectingTab = true;
         try { owner.setSelectedComponent(host); } finally { selectingTab = false; }
         if (reveal && activeProgram != null) hideProgramWorkspace();
         else syncToolWindow();
         updateSessionSelector();
+    }
+
+    /** Ordered by split and tab position, not by the order that connections finished opening. */
+    public Map<Object, JComponent> workspaceViews() {
+        Map<Object, JComponent> result = new LinkedHashMap<>();
+        for (var host : orderedHosts()) {
+            Object id = viewTabs.get(host);
+            if (id != null) result.put(id, tabViews.get(id));
+        }
+        return Collections.unmodifiableMap(result);
+    }
+
+    public void setWorkspaceRestored(Consumer<List<Object>> listener) {
+        workspaceRestored = Objects.requireNonNull(listener);
+    }
+
+    public boolean workspaceRestoring() {
+        return resumeQueued || programPages.values().stream().anyMatch(page ->
+                Boolean.FALSE.equals(page.content().getClientProperty("jlshell.workspace.restored")));
+    }
+
+    /** Ask each mounted program to snapshot on the EDT. Await its storage completion off the EDT. */
+    public CompletableFuture<Void> flushProgramWorkspaces() {
+        var writes = new ArrayList<CompletableFuture<?>>();
+        for (var page : List.copyOf(programPages.values())) {
+            try {
+                var content = page.content();
+                if (content.getClientProperty("jlshell.workspace.flushAsync") instanceof Supplier<?> async
+                        && async.get() instanceof CompletableFuture<?> write) writes.add(write);
+                else if (content.getClientProperty("jlshell.workspace.flush") instanceof Runnable action) action.run();
+            } catch (RuntimeException | LinkageError failure) {
+                writes.add(CompletableFuture.failedFuture(failure));
+            }
+        }
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new));
+    }
+
+    public WorkspaceLayout captureWorkspace(Function<Object, String> key) {
+        var tree = workspaceSplits.capture(component -> key.apply(viewTabs.get(component)));
+        Object selected = viewTabs.get(tabs.getSelectedComponent());
+        return new WorkspaceLayout(tree, selected == null ? null : key.apply(selected),
+                navigationProgram, activeProgram);
+    }
+
+    /** Plugins may finish loading after the terminal pages. Coalesce their opens into one layout pass. */
+    private void resumeLayout() {
+        if (pendingLayout == null || resumeQueued) return;
+        resumeQueued = true;
+        SwingUtilities.invokeLater(() -> {
+            resumeQueued = false;
+            var pending = pendingLayout;
+            if (pending != null) applyWorkspace(pending.layout(), pending.key());
+        });
+    }
+
+    public void applyWorkspace(WorkspaceLayout layout, Function<Object, String> key) {
+        pendingLayout = null;
+        if (layout == null) return;
+        var ids = new HashMap<String, Object>();
+        for (Object id : tabViews.keySet()) {
+            String name = key.apply(id);
+            if (name != null && !name.isBlank()) ids.putIfAbsent(name, id);
+        }
+        var tree = layout.available(ids.keySet());
+        if (tree != null) {
+            restoreGroups(tree, ids);
+            Object active = ids.get(layout.active());
+            if (active == null) active = viewTabs.get(tabs.getSelectedComponent());
+            if (active != null) {
+                selectTab(active, false);
+                actions.selectTab().accept(active);
+            }
+            workspaceRestored.accept(List.copyOf(workspaceViews().keySet()));
+        }
+        var active = programPages.get(layout.activeProgram());
+        if (active != null && active.tabs() == null) revealProgramWorkspace(layout.activeProgram());
+        else if (activeProgram != null) hideProgramWorkspace();
+        var navigation = programPages.get(layout.navigationProgram());
+        if (navigation != null && navigation.navigation() != null) showProgramNavigation(layout.navigationProgram());
+        else if (navigationProgram != null) showProgramNavigation(null);
+        if (!ids.keySet().containsAll(layout.keys()) || layout.activeProgram() != null && active == null
+                || layout.navigationProgram() != null && navigation == null)
+            pendingLayout = new PendingLayout(layout, key);
+    }
+
+    private void restoreGroups(WorkspaceLayout.Node tree, Map<String, Object> ids) {
+        var start = workspaceSplits.groups().getFirst();
+        mergeGroups(start, true);
+        tabs = start;
+        var selected = new IdentityHashMap<JTabbedPane, Component>();
+        var order = new ArrayList<Object>();
+        workspaceSplits.arrange(start, tree, (group, leaf) -> {
+            for (String key : leaf.tabs()) {
+                Object id = ids.get(key);
+                order.add(id);
+                var host = tabHosts.get(id);
+                transferTab(host, start, group);
+                if (key.equals(leaf.selected())) selected.put(group, host);
+            }
+        });
+        reorderTabs(order);
+        selectingTab = true;
+        try { selected.forEach(JTabbedPane::setSelectedComponent); }
+        finally { selectingTab = false; }
     }
 
     private void moveTabLocally(JTabbedPane group, Component host, Integer target) {
@@ -2205,14 +2363,18 @@ public final class SwingWorkbench implements AutoCloseable {
         Component host = tabHosts.get(id);
         JTabbedPane target = groupFor(host);
         if (target == null) return;
+        mergeGroups(target, all);
+        selectTab(id);
+        actions.selectTab().accept(id);
+    }
+
+    private void mergeGroups(JTabbedPane target, boolean all) {
         for (JTabbedPane removed : workspaceSplits.unsplit(target, all, (source, destination) -> {
             while (source.getTabCount() > 0) transferTab(source.getComponentAt(0), source, destination);
         })) {
             var drag = tabDrags.remove(removed);
             if (drag != null) drag.close();
         }
-        selectTab(id);
-        actions.selectTab().accept(id);
     }
 
     private void showTabContext(Object id, JTabbedPane group, Point point) {
@@ -3306,6 +3468,7 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void close() {
+        pendingLayout = null;
         if (shutdownLayoutSnapshot == null)
             captureLayoutForShutdown().forEach(actions.setSetting());
         status.close();

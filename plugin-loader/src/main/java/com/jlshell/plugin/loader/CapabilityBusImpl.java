@@ -93,11 +93,18 @@ public class CapabilityBusImpl implements CapabilityBus {
         CapabilityContext capCtx = new CapabilityContextImpl(req.sessionId(), ssh, pluginCtx);
         JsonElement args = req.args() == null ? JsonNull.INSTANCE : req.args();
         try {
-            return cap.handler().invoke(args, capCtx)
+            var operation = cap.handler().invoke(args, capCtx);
+            var reply = operation
                     .thenApply(RpcResponse::ok)
                     .exceptionally(t -> RpcResponse.error(
                             RpcError.of(CODE_INTERNAL,
                                     rootMessage(t))));
+            // Cancelling a dependent future does not cancel its upstream handler.
+            // Let the provider dismiss pending approvals or stop a running query.
+            reply.whenComplete((ignored, failure) -> {
+                if (reply.isCancelled()) operation.cancel(true);
+            });
+            return reply;
         } catch (Exception e) {
             return CompletableFuture.completedFuture(RpcResponse.error(
                     RpcError.of(CODE_INTERNAL,
