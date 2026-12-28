@@ -519,12 +519,13 @@ public final class SwingSessionView extends JPanel implements NativeTerminalHost
         pastOutput = TerminalHistoryView.combine("", text);
         combinedOutput = pastOutput;
         liveSnapshot = "";
-        if (handle != null) showLiveTerminal();
+        if (handle != null) handle.restoreScrollback(pastOutput);
     }
 
     private void showLiveTerminal() {
         terminalBody.removeAll();
-        terminalBody.add(TerminalHistoryView.withHistory(handle, pastOutput, i18n));
+        handle.restoreScrollback(pastOutput);
+        terminalBody.add(handle.component());
         terminalBody.revalidate();
         terminalBody.repaint();
     }

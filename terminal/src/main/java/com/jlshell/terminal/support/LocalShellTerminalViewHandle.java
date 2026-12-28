@@ -18,6 +18,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     private final VisibleTerminalAccess terminalAccess;
     private final TerminalOutputHistory history;
     @Override public String historySnapshot() { return history == null ? "" : history.snapshot(); }
+    @Override public void restoreScrollback(String text) { if (history != null) widget.restoreScrollback(text); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.ofNullable(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
@@ -44,10 +45,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     }
 
     @Override public String selectedText() {
-        var buffer=widget.getTerminalTextBuffer(); buffer.lock();
-        try { var selection=widget.getTerminalPanel().getSelection();
-            return selection==null ? "" : com.jediterm.terminal.model.SelectionUtil.getSelectionText(selection,buffer);
-        } finally { buffer.unlock(); }
+        return widget.liveSelection();
     }
     @Override public void textActions(java.util.function.Supplier<java.util.List<RefreshableTerminalPanel.PopupAction>> actions) {
         if(widget.getTerminalPanel() instanceof RefreshableTerminalPanel panel) panel.setExtensionActions(actions);

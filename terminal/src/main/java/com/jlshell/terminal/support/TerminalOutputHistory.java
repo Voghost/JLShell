@@ -58,6 +58,8 @@ final class TerminalOutputHistory {
             int first = Math.max(-scrollback.getSize(), screen.getSize() - MAX_ROWS);
             for (int row = screen.getSize() - 1; row >= first && length < MAX_CHARS; row--) {
                 var line = row < 0 ? scrollback.get(scrollback.getSize() + row) : screen.get(row);
+                // The workspace already owns the preceding sessions. Never append them twice.
+                if (row < 0 && RestoredScrollback.isBoundary(line)) break;
                 String text = line.getText();
                 if (pieces.isEmpty() && text.isBlank()) continue;
                 if (!pieces.isEmpty() && !line.isWrapped()) text += "\n";
