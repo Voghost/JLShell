@@ -80,6 +80,16 @@
 
 接口可能返回 `unavailable()` 或旧宿主的 `null`。调用前检查 `available()` 方法或 `null`；功能不可用时向用户展示清晰说明，不要启动半配置状态的连接流程。
 
+### 为新建和编辑连接提供类型
+
+桌面端以插件 ID 和类型 ID 共同标识扩展连接。示例见[连接扩展包](../plugins/plugin-connection-pack/README.md)。开发时使用同一源码树的 `plugin-api`，执行 `mvn -Pwith-plugins verify`。示例插件声明最低宿主版本 0.3.11，旧 SDK 无以下接口。已有插件无需改动，三个方法在 `JlShellProgramPlugin` 上都有默认实现。
+
+- `connectionKinds(Locale)` 返回本地化的 `List<ConnectionKind>`。使用稳定且唯一的小写 ID，端口为 0 时隐藏端口框，按需显示可选用户名。宿主只查询已激活的插件。
+- `validateConnection(ConnectionEndpoint, Locale)` 校验类型、目标、端口和用户名。元数据和校验可能在 EDT 调用，不进行 I/O。校验失败抛出带本地化提示的 `IllegalArgumentException`，不得回显敏感输入。
+- `connectionView(ConnectionEndpoint, Locale)` 在 Swing EDT 上重新校验输入并为本次连接返回独立的 `JComponent`。网络访问、读写文件和加载原生库在后台执行，界面更新切回 EDT。页面实现 `AutoCloseable`，关闭时取消任务并释放连接。插件停用时也应清理全部页面，允许重复关闭。不要启动外部应用或向宿主传递命令行。
+
+目标和用户名以普通字段保存，并可能随项目导出。密码、令牌、签名链接不得写入目标、错误或日志。认证在页面内完成。该接口不提供 SSH 凭据，也不走 SSH 连接路由。插件缺失或停用时保留原连接，禁止替换成其他提供者。验证保存后重开、非法输入、多页隔离、关页、停用和重新启用。另使用最终分发包与自带运行时验证协议交互，检查打包裁剪和类加载是否影响功能。
+
 ### 单一 Program 插件贡献 SSH 会话
 
 用 `ProgramPluginContext.sessionIntegration().register(ProgramSessionContribution)` 注册会话入口。宿主对每个会话调用 `activate(PluginContext)`，返回 `ProgramSessionController`，并在会话结束、插件停用或程序退出时关闭它。

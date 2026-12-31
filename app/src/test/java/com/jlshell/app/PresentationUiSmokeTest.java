@@ -1,7 +1,6 @@
 package com.jlshell.app;
 
 import com.jlshell.ui.support.UiThread;
-import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.data.entity.AuthenticationType;
 import com.jlshell.data.entity.VaultEncryptionMode;
@@ -226,7 +225,7 @@ class PresentationUiSmokeTest {
             var cancel=form(i18n,themes,ConnectionFormData.empty(projectId),projects,vault,tester);dialog=window("jlshell.connection");
             JDialog localDialog=dialog;
             JComponent panel=edt(()->(JComponent)named(localDialog,"dialog.content"));
-            edt(()->{box(panel,"type").setSelectedItem(ConnectionType.LOCAL_SHELL);assertFalse(input(panel,"host").isShowing());return null;});
+            edt(()->{((AbstractButton)named(panel,"connection-type-LOCAL_SHELL")).doClick();assertFalse(input(panel,"host").isShowing());return null;});
             click(dialog,"dialog.cancel");assertTrue(cancel.get(10,TimeUnit.SECONDS).isEmpty());
         }
         static void plugins(I18nService i18n,ThemeService themes,PluginManager sessions,ProgramPluginManager programs)throws Exception {

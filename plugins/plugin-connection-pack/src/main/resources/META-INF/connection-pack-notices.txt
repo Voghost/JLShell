@@ -1,0 +1,20 @@
+JLShell Connection Pack
+
+The license in jlshell-plugin.json describes the JLShell plugin code. Bundled
+third-party components retain their own licenses.
+
+X11 display: WeirdX 1.0.32, Copyright (C) JCraft, Inc. and contributors.
+https://www.jcraft.com/weirdx/  GPL-2.0-or-later. No warranty.
+The adapted display and its corresponding sources, license and build instructions
+are bundled in x11/display.zip and x11/display-sources.zip respectively.
+The integration removes the standalone server, applet, remote execution and
+script entry points and adapts the Swing drawing surface to embedded tabs.
+
+RDP: IronRDP and dependencies. See META-INF/rdp-licenses/<platform>/INDEX.txt
+for exact versions, licenses, authors, repositories and references to the
+corresponding texts in LICENSES.txt.
+
+Java libraries include jsoup (MIT), protobuf-javalite (BSD-3-Clause),
+Apache Commons Net and Commons IO (Apache-2.0), AWS SDK for Java v2 and
+EventStream (Apache-2.0), and Reactive Streams (CC0-1.0).
+See also META-INF/LICENSE*, META-INF/NOTICE*, and META-INF/maven/.

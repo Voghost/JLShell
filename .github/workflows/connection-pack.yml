@@ -1,0 +1,130 @@
+name: Verify connection pack
+
+on:
+  pull_request:
+    branches: [develop, beta, main]
+    paths:
+      - 'plugin-api/**'
+      - 'program-api/**'
+      - 'plugins/pom.xml'
+      - 'plugins/plugin-connection-pack/**'
+      - '.github/workflows/connection-pack.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connection-pack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build connection pack (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-2022
+            platform: win-x64
+          - os: macos-15
+            platform: mac-arm64
+          - os: macos-15-intel
+            platform: mac-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up the native toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+
+      # Maven builds the Linux library as part of the shaded JAR. All Java classes
+      # and X11 resources are platform independent, so we build them just once.
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Install local SDK and verify the shaded plugin
+        if: runner.os == 'Linux'
+        run: |
+          mvn -B -ntp -pl plugin-api -am clean install
+          mvn -B -ntp -f plugins/pom.xml -pl plugin-connection-pack -am clean verify
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: connection-pack-base
+          path: plugins/plugin-connection-pack/target/*-fat.jar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Build RDP library and collect third-party notices
+        if: runner.os != 'Linux'
+        working-directory: plugins/plugin-connection-pack
+        run: python native/rdp/build.py target/platform
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux'
+        with:
+          name: connection-pack-native-${{ matrix.platform }}
+          path: plugins/plugin-connection-pack/target/platform/
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble:
+    name: Assemble and test the universal plugin
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: connection-pack-base
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: connection-pack-native-*
+          merge-multiple: true
+          path: platform
+      - name: Merge four platforms and verify the archive
+        shell: bash
+        run: |
+          jars=(base/*-fat.jar)
+          [[ ${#jars[@]} == 1 && -f "${jars[0]}" ]]
+          python3 plugins/plugin-connection-pack/assemble.py \
+            --base "${jars[0]}" --natives platform --output "dist/${jars[0]##*/}"
+          (cd dist && sha256sum --check *.jar.sha256)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Test the final JAR against a temporary NLA server on loopback
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          mvn -B -ntp -pl plugin-api -am -DskipTests install
+          mvn -B -ntp -f plugins/pom.xml -pl plugin-connection-pack dependency:resolve -DincludeArtifactIds=jna
+          python3 plugins/plugin-connection-pack/native/rdp/integration/check.py dist/*-fat.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jlshell-connection-pack
+          path: |
+            dist/*-fat.jar
+            dist/*-fat.jar.sha256
+          if-no-files-found: error
+          compression-level: 0

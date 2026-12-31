@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS connections (
     default_remote_path      TEXT,
     favorite                 INTEGER NOT NULL DEFAULT 0,
     connection_type          TEXT    DEFAULT 'SSH',
+    connection_options       TEXT    NOT NULL DEFAULT '{}',
     project_id               TEXT    REFERENCES projects(id),
     folder_id                TEXT    REFERENCES connection_folders(id),
     credential_id            TEXT    UNIQUE REFERENCES credentials(id),

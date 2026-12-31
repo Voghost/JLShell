@@ -16,6 +16,15 @@ final class ConnectionHostInput {
 
     private ConnectionHostInput() {}
 
+    /** Protocols with separate port fields must never silently discard an explicit port. */
+    static String bareHost(String input) {
+        String host = input.strip();
+        if (host.contains("/") || host.contains("?") || host.contains("#") || host.contains("@")) return "";
+        if (host.startsWith("[") && !host.endsWith("]")) return "";
+        if (host.contains(":") && host.indexOf(':') == host.lastIndexOf(':')) return "";
+        return normalize(host);
+    }
+
     static String normalize(String input) {
         String host = input.strip();
         var scheme = SCHEME.matcher(host);

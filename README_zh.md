@@ -25,6 +25,8 @@
 - 跟随终端目录（OSC 7 提示钩子注入）
 
 ### 连接管理
+- 在横向选项栏中选择 SSH、Telnet、Rsh、串口、本地 Shell 或 WSL。Telnet 和 Rsh 使用明文传输，Rsh 还需要本机保留端口权限和远端信任配置。WSL 需要 Windows 和已安装的 Linux 发行版。
+- 可选的[连接扩展包](plugins/plugin-connection-pack/README.md)在工作台标签页内提供 XDMCP、RDP、VNC、FTP、SFTP、本地文件、静态网页浏览、Mosh 和 AWS S3，无需另装客户端。SSH 会话自带的 SFTP 文件浏览器可独立使用。
 - 将连接组织到**项目**和**文件夹**中（嵌套，最多 5 层）
 - 主机密钥校验模式（自动信任 / 首次确认 / 严格）
 - **凭据库** — AES-256-GCM 加密存储，可选主密码保护

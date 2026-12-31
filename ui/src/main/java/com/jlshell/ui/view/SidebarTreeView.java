@@ -1,5 +1,6 @@
 package com.jlshell.ui.view;
 
+import com.jlshell.core.model.ConnectionType;
 import com.jlshell.ui.model.*;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.swing.SwingMenuBridge;
@@ -37,7 +38,8 @@ public final class SidebarTreeView {
         this.folders = List.copyOf(folders);
         addresses.clear();
         for (var profile : profiles) {
-            if (profile.connectionType() == com.jlshell.core.model.ConnectionType.SSH
+            if ((profile.connectionType() == ConnectionType.SSH || profile.connectionType() == ConnectionType.TELNET
+                    || profile.connectionType() == ConnectionType.RSH)
                     && profile.host() != null && !profile.host().isBlank()) addresses.put(profile.id(), profile);
         }
         favoriteIds = profiles.stream().filter(ConnectionProfile::favorite).map(ConnectionProfile::id).collect(java.util.stream.Collectors.toSet());
@@ -63,7 +65,9 @@ public final class SidebarTreeView {
                         action("sidebar.copy.endpoint", () -> onCopyAddress.accept(endpoint)),
                         action("sidebar.copy.port", () -> onCopyAddress.accept(port)))));
             }
-            result.add(action("connection.share.copy", () -> onCopyShare.accept(connection)));
+            if (connection.connectionType() == ConnectionType.SSH) {
+                result.add(action("connection.share.copy", () -> onCopyShare.accept(connection)));
+            }
             result.add(action(favorite ? "connection.favorite.remove" : "connection.favorite.add", () -> onFavorite.accept(connection.id(), !favorite)));
             result.add(SwingMenuBridge.separator());
             result.add(action("action.deleteConnection", () -> onDelete.accept(selected)));

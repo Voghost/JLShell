@@ -18,6 +18,12 @@ TARGETS = {
     'mac-x64': ('Mac/x86_64/', 'darwin-x86-64/', 'darwin/', 'macos-x86_64'),
     'mac-arm64': ('Mac/aarch64/', 'darwin-aarch64/', 'darwin/', 'macos-arm64'),
 }
+SERIAL_NATIVES = {
+    'linux-x64': 'Linux/x86_64/libjSerialComm.so',
+    'win-x64': 'Windows/x86_64/jSerialComm.dll',
+    'mac-x64': 'OSX/x86_64/libjSerialComm.jnilib',
+    'mac-arm64': 'OSX/aarch64/libjSerialComm.jnilib',
+}
 # Build-time icons and historical duplicate masters are not runtime resources.
 BUILD_ONLY = {'icons/app_icon.png', 'icons/app_icon.ico', 'icons/app_icon.icns', 'icons/jlshell_app_icon.png',
               'icons/jlshell_app_icon_clean.png', 'icons/jlshell_app_icon.svg', 'icons/jlshell_app_icon_512.png'}
@@ -82,6 +88,10 @@ def slim(source, output, target='universal'):
         source_names = set(original.namelist())
         if any(name.startswith(('javafx/', 'com/sun/javafx/', 'com/sun/glass/', 'com/sun/prism/')) for name in source_names):
             raise ValueError('Unexpected JavaFX entries in the Swing-only application payload')
+        # Serial natives live at the root, outside the prefixed native families.
+        serial = {SERIAL_NATIVES[t] for t in targets}
+        if 'com/fazecast/jSerialComm/SerialPort.class' in source_names and not serial <= source_names:
+            raise ValueError(f'Missing serial port natives: {serial - source_names}')
         mr = multi_release(original.read('META-INF/MANIFEST.MF'))
         # Keep older host JARs with an unmodified font loader usable.
         paired = (FONT_LOADER in source_names and FONT_PAIR not in source_names
@@ -102,7 +112,8 @@ def slim(source, output, target='universal'):
             inactive = not mr and versioned and versioned[1] in source_names
             family = native_family(item.filename)
             unused = family is not None and not any(TARGETS[t][family] in item.filename for t in targets)
-            if item.filename in BUILD_ONLY or inactive or unused:
+            unused_serial = item.filename in SERIAL_NATIVES.values() and item.filename not in serial
+            if item.filename in BUILD_ONLY or inactive or unused or unused_serial:
                 dropped.append(item.filename)
                 continue
             result.writestr(item, original.read(item), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)

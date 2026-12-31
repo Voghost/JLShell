@@ -1,5 +1,6 @@
 package com.jlshell.app.api;
 
+import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.model.SessionId;
 import com.jlshell.core.service.SessionManager;
 import com.jlshell.plugin.api.host.TerminalAccess;
@@ -144,6 +145,8 @@ public final class DefaultProgramWorkspaceService implements ProgramWorkspaceSer
         return CompletableFuture.supplyAsync(() -> {
             String text=query==null || query.text()==null ? "" : query.text().toLowerCase(Locale.ROOT);
             return connections.listProfiles().stream()
+                    // This API can only open SSH sessions and visible local shells.
+                    .filter(profile -> profile.connectionType() == ConnectionType.SSH || profile.connectionType() == ConnectionType.LOCAL_SHELL)
                     .filter(profile -> query==null || query.projectId()==null || query.projectId().equals(profile.projectId()))
                     .filter(profile -> query==null || query.folderId()==null || query.folderId().equals(profile.folderId()))
                     .filter(profile -> (profile.displayName()+" "+profile.host()+" "+profile.description()).toLowerCase(Locale.ROOT).contains(text))

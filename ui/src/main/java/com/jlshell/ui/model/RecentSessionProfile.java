@@ -18,7 +18,6 @@ public record RecentSessionProfile(
 ) {
 
     public String summary() {
-        if ("LOCAL_SHELL".equals(connectionType)) return "Local Shell";
-        return username + "@" + host + ":" + port;
+        return ConnectionProfile.summary(connectionType, host, port, username);
     }
 }
