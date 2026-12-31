@@ -312,8 +312,8 @@ public class MainWindow {
                     var page = new OfflinePage(profile, item);
                     String message = i18nService.get("workspace.offline");
                     if (item.directory() != null && !item.directory().isBlank()) message += "  ·  " + item.directory();
-                    var history = TerminalHistoryView.panel(item.history(), message,
-                            i18nService.get("terminal.disconnected.reconnect"), () -> reconnect(page), false);
+                    var history = TerminalHistoryView.panel(item.transcript(), message, i18nService,
+                            () -> reconnect(page), false);
                     workspaceTabs.add(page);
                     view.addTab(page, profile.displayName(), history, () -> closeTab(page), profile.summary());
                 }
@@ -678,8 +678,9 @@ public class MainWindow {
             workspaceTabs.select(tab);
             view.selectTab(tab, focus);
         } else {
-            tab.getProperties().put("previousHistory", resume.terminal.history());
-            handle.restoreScrollback(resume.terminal.history());
+            var previous = resume.terminal.transcript().resumed(System.currentTimeMillis());
+            tab.getProperties().put("previousHistory", previous);
+            handle.restoreScrollback(previous);
             if (!replaceOfflinePage(resume, tab, handle.component(), profile)) {
                 closeTab(tab);
                 return;
@@ -1620,7 +1621,7 @@ public class MainWindow {
                         }));
                     } else {
                         if (resume != null) {
-                            surface.restoreHistory(resume.terminal.history());
+                            surface.restoreHistory(resume.terminal.transcript());
                             if (!replaceOfflinePage(resume, tab, surface, profile)) {
                                 surface.close();
                                 tab.closeWorkspace();

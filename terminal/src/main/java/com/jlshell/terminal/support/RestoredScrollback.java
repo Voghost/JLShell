@@ -6,31 +6,38 @@ import com.jediterm.terminal.model.LinesStorage;
 import com.jediterm.terminal.model.TerminalLine;
 import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jediterm.terminal.util.CharUtils;
+import com.jlshell.terminal.model.TerminalHistory;
 
 import java.util.ArrayList;
-import java.util.EnumSet;
-
-import static com.jlshell.terminal.service.TerminalViewHandle.HISTORY_SEPARATOR;
 
 /**
  * A display-only prefix of the primary scrollback. All access is under the terminal buffer lock.
  * Never pass recovered text to the emulator, PTY, or the new session's output listeners.
  */
 final class RestoredScrollback {
-    private static final TextStyle DIVIDER = new TextStyle(null, null, EnumSet.of(TextStyle.Option.DIM));
+    // A single blank cell reserves a row. The rule and clock are decoration, not selectable shell text.
+    private static final class DividerStyle extends TextStyle {
+        final TerminalHistoryDivider divider;
+        DividerStyle(TerminalHistory.Session session) {
+            divider = new TerminalHistoryDivider(session);
+        }
+    }
     private final TerminalLine[] lines;
     private final boolean wideAmbiguous;
     private LinesStorage primary;
-    private TerminalLine boundary;
+    private final TerminalLine boundary;
 
-    RestoredScrollback(String text, boolean wideAmbiguous) {
+    RestoredScrollback(TerminalHistory history, boolean wideAmbiguous) {
         this.wideAmbiguous = wideAmbiguous;
-        String[] rows = TerminalOutputHistory.scrub(text).split("\n");
-        lines = new TerminalLine[rows.length];
-        for (int i = 0; i < rows.length; i++) {
-            TextStyle style = rows[i].equals(HISTORY_SEPARATOR) ? DIVIDER : TextStyle.EMPTY;
-            lines[i] = new TerminalLine(new TerminalLine.TextEntry(style, new CharBuffer(cells(rows[i]))));
+        var restored = new ArrayList<TerminalLine>();
+        for (var session : history.sessions()) {
+            for (String row : TerminalOutputHistory.scrub(session.text()).split("\n")) {
+                restored.add(new TerminalLine(new TerminalLine.TextEntry(TextStyle.EMPTY, new CharBuffer(cells(row)))));
+            }
+            restored.add(new TerminalLine(new TerminalLine.TextEntry(new DividerStyle(session), new CharBuffer(" "))));
         }
+        boundary = restored.removeLast();
+        lines = restored.toArray(TerminalLine[]::new);
     }
 
     // Like JediTerm, reserve a continuation cell for wide BMP characters. Supplementary
@@ -51,8 +58,6 @@ final class RestoredScrollback {
         if (buffer.isUsingAlternateBuffer()) return;
         primary = buffer.getHistoryLinesStorage();
         int width = Math.max(2, buffer.getWidth());
-        int count = Math.min(HISTORY_SEPARATOR.length(), width / (wideAmbiguous ? 2 : 1));
-        boundary = new TerminalLine(new TerminalLine.TextEntry(DIVIDER, new CharBuffer(cells(HISTORY_SEPARATOR.substring(0, count)))));
         primary.addToTop(boundary);
         // Prepend newest first. The bounded ring drops excess old rows, never live output.
         var wraps = new ArrayList<TerminalLine>();
@@ -92,7 +97,11 @@ final class RestoredScrollback {
     }
 
     static boolean isBoundary(TerminalLine line) {
-        return line.getStyleAt(0) == DIVIDER;
+        return divider(line) != null;
+    }
+
+    static TerminalHistoryDivider divider(TerminalLine line) {
+        return line.getStyleAt(0) instanceof DividerStyle style ? style.divider : null;
     }
 
     /** Width reflow can pull history into empty screen rows. Isolate this prefix first. */

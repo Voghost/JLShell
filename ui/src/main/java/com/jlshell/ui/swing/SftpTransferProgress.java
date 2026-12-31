@@ -48,6 +48,8 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     private final Consumer<Throwable> openFolderError;
     private List<SftpDownloadHistory.Download> previousDownloads = List.of();
     private int completed;
+    private boolean containsFolders;
+    private long total, transferred;
     private double fraction;
     private long speed;
     private IdeaComponentPopup popup;
@@ -65,12 +67,17 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
         setVisible(false);
     }
 
-    void begin(List<File> files) {
+    void begin(List<File> files) { begin(files, false); }
+
+    void begin(List<File> files, boolean containsFolders) {
         close();
+        this.containsFolders = containsFolders;
         rows.clear();
         previousDownloads = SftpDownloadHistory.recent().stream().filter(file -> file.browser().equals(historyId)).toList();
         files.forEach(file -> rows.add(new Row(file)));
         completed = 0;
+        total = rows.stream().mapToLong(row -> row.size).sum();
+        transferred = 0;
         speed = 0;
         details.fireTableDataChanged();
         updateButton();
@@ -80,7 +87,9 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     void update(int index, long transferred, long total, long bytesPerSecond) {
         Row row = rows.get(index);
         row.state = State.RUNNING;
+        this.total += Math.max(0, total) - row.size;
         row.size = Math.max(0, total);
+        this.transferred += Math.clamp(transferred, 0, row.size) - row.sent;
         row.sent = Math.clamp(transferred, 0, row.size);
         speed = bytesPerSecond;
         changed(index);
@@ -89,6 +98,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     void complete(int index) {
         Row row = rows.get(index);
         row.state = State.DONE;
+        transferred += row.size - row.sent;
         row.sent = row.size;
         if (row.destination != null) {
             SftpDownloadHistory.add(new SftpDownloadHistory.Download(historyId, row.name, row.destination, row.size));
@@ -108,9 +118,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     }
 
     String summary(String action) {
-        long transferred = rows.stream().mapToLong(row -> row.sent).sum();
-        long total = rows.stream().mapToLong(row -> row.size).sum();
-        return i18n.get("sftp.progress.summary", action, completed, rows.size(),
+        return i18n.get(containsFolders ? "sftp.progress.summaryItems" : "sftp.progress.summary", action, completed, rows.size(),
                 sizeText.apply(transferred), sizeText.apply(total));
     }
 
@@ -143,9 +151,7 @@ final class SftpTransferProgress extends JButton implements AutoCloseable {
     }
 
     private void updateButton() {
-        double total = rows.stream().mapToDouble(row -> row.size).sum();
-        double sent = rows.stream().mapToDouble(row -> row.sent).sum();
-        fraction = total > 0 ? sent / total : rows.isEmpty() ? 0 : completed / (double) rows.size();
+        fraction = total > 0 ? transferred / (double) total : rows.isEmpty() ? 0 : completed / (double) rows.size();
         getAccessibleContext().setAccessibleDescription(percentage() + "%");
         repaint();
     }

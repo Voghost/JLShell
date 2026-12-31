@@ -567,7 +567,41 @@ public class RefreshableTerminalPanel extends TerminalPanel {
         Color tint = backdropTint();
         var glyphs = new TerminalGlyphGraphics((Graphics2D) graphics.create(), glyphLayouts,
                 tint == null ? null : getBackground(), tint);
-        try { paintTerminalContent(glyphs); } finally { glyphs.dispose(); }
+        var buffer = getTerminalTextBuffer();
+        // Keep a restored row and its decoration on the same frame even during a burst of output.
+        boolean restored = getVerticalScrollModel().getValue() < 0
+                && capturedCoordAccessor instanceof LockedJediTerminal terminal && terminal.hasRestoredScrollback();
+        if (restored) buffer.lock();
+        try {
+            paintTerminalContent(glyphs);
+            glyphs.flush();
+            if (restored && myClientScrollOrigin < 0) paintHistoryDividers((Graphics2D) graphics, buffer);
+        } finally {
+            if (restored) buffer.unlock();
+            glyphs.dispose();
+        }
+    }
+
+    // Paint inside the same scroll/clip transform as the text (including the cached bottom strip).
+    private void paintHistoryDividers(Graphics2D g, TerminalTextBuffer buffer) {
+        int rowHeight = myCharSize.height;
+        if (rowHeight <= 0 || buffer.isUsingAlternateBuffer()) return;
+        int start = Math.max(myClientScrollOrigin, -buffer.getHistoryLinesCount());
+        int end = Math.min(0, myClientScrollOrigin + buffer.getHeight());
+        for (int row = start; row < end; row++) {
+            int y = (row - myClientScrollOrigin) * rowHeight;
+            if (!g.hitClip(0, y, getWidth(), rowHeight)) continue;
+            var divider = RestoredScrollback.divider(buffer.getLine(row));
+            if (divider == null) continue;
+            Graphics2D copy = (Graphics2D) g.create();
+            try {
+                setupAntialiasing(copy);
+                divider.paint(copy, getInsetX(), y, getWidth() - 2 * getInsetX(), rowHeight,
+                        getForeground(), jlshellSettings.getTerminalFont().getSize2D(), i18n);
+            } finally {
+                copy.dispose();
+            }
+        }
     }
 
     private void paintTerminalContent(TerminalGlyphGraphics graphics) {

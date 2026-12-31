@@ -2,6 +2,7 @@ package com.jlshell.ui.view;
 
 import com.google.gson.Gson;
 import com.jlshell.core.service.SecureSettingsService;
+import com.jlshell.terminal.model.TerminalHistory;
 import com.jlshell.terminal.service.TerminalViewHandle;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.model.WorkspacePage;
@@ -9,7 +10,6 @@ import com.jlshell.ui.model.WorkspaceTabs;
 import com.jlshell.ui.swing.ProgramTab;
 import com.jlshell.ui.swing.SwingSessionView;
 import com.jlshell.ui.swing.SwingWorkbench;
-import com.jlshell.ui.swing.TerminalHistoryView;
 import com.jlshell.ui.swing.WorkspaceLayout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +28,13 @@ final class WorkspaceRecovery {
     private static final String STORAGE_KEY = "workspace.open.v1";
     private static final String PAGE_KEY = "workspace.terminal.key";
     private static final Gson JSON = new Gson();
-    record Terminal(String key, String profileId, String history, String directory) {}
+    // Read the original flat history once. Gson omits the null legacy field on subsequent saves.
+    record Terminal(String key, String profileId, String history, String directory, TerminalHistory transcript) {
+        Terminal {
+            if (transcript == null) transcript = TerminalHistory.legacy(history);
+            history = null;
+        }
+    }
     record Snapshot(List<Terminal> terminals, List<String> programs, WorkspaceLayout layout) {
         Snapshot {
             terminals = List.copyOf(terminals);
@@ -99,6 +105,8 @@ final class WorkspaceRecovery {
         var terminals = new ArrayList<Terminal>();
         var programs = new LinkedHashSet<String>();
         var views = view.workspaceViews();
+        // A regular checkpoint must neither invent a disconnect nor force an idle workspace write.
+        long shutdownAt = stopped ? System.currentTimeMillis() : 0;
         for (var page : tabs.pages()) {
             if (closing.contains(page)) continue;
             if (page instanceof ProgramTab program) {
@@ -111,18 +119,19 @@ final class WorkspaceRecovery {
             }
             String key = key(page);
             if (key == null) continue;
-            String history = "";
+            TerminalHistory history = TerminalHistory.EMPTY;
             String directory = null;
             if (page instanceof SessionWorkspaceTab ssh) {
                 if (views.get(page) instanceof SwingSessionView surface) history = surface.historySnapshot();
                 var terminal = ssh.getTerminalWorkspaceView();
                 if (terminal != null) directory = terminal.cwdProperty().get();
             } else if (page.getProperties().get("localHandle") instanceof TerminalViewHandle local) {
-                history = TerminalHistoryView.combine((String) page.getProperties().get("previousHistory"),
-                        TerminalHistoryView.snapshot(local));
+                var previous = (TerminalHistory) page.getProperties().getOrDefault("previousHistory", TerminalHistory.EMPTY);
+                history = previous.append(local.historySnapshot()).disconnected(local.disconnectedAtMillis());
                 directory = local.currentDirectory();
             } else continue;
-            terminals.add(new Terminal(key, MainWindow.connectionProfileForTab(page).id(), history, directory));
+            terminals.add(new Terminal(key, MainWindow.connectionProfileForTab(page).id(), null, directory,
+                    history.disconnected(shutdownAt)));
         }
         var layout = view.captureWorkspace(id -> closing.contains(id) ? null : key(id));
         if (layout.navigationProgram() != null) programs.add(layout.navigationProgram());

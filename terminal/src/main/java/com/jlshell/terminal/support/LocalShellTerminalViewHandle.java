@@ -1,5 +1,6 @@
 package com.jlshell.terminal.support;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
@@ -18,7 +19,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     private final VisibleTerminalAccess terminalAccess;
     private final TerminalOutputHistory history;
     @Override public String historySnapshot() { return history == null ? "" : history.snapshot(); }
-    @Override public void restoreScrollback(String text) { if (history != null) widget.restoreScrollback(text); }
+    @Override public void restoreScrollback(TerminalHistory text) { if (history != null) widget.restoreScrollback(text); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.ofNullable(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
@@ -56,6 +57,7 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     }
 
     @Override public String encodingName() { return ttyConnector.encodingName(); }
+    @Override public long disconnectedAtMillis() { return ttyConnector.disconnectedAtMillis(); }
 
     @Override
     public String title() {

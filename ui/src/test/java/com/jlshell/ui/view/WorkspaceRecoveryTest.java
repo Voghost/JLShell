@@ -4,6 +4,8 @@ import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.data.crypto.AesGcmCredentialCipher;
 import com.jlshell.data.service.EncryptedAppSettingsService;
+import com.jlshell.terminal.model.TerminalHistory;
+import com.jlshell.terminal.service.TerminalViewHandle;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.model.WorkspacePage;
 import com.jlshell.ui.model.WorkspaceTabs;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import javax.crypto.KeyGenerator;
 import javax.swing.JPanel;
+import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
@@ -54,7 +57,7 @@ class WorkspaceRecoveryTest {
     }
 
     private static WorkspaceRecovery.OfflinePage offline(String key, String output) {
-        return new WorkspaceRecovery.OfflinePage(SSH, new WorkspaceRecovery.Terminal(key, SSH.id(), output, "/tmp"));
+        return new WorkspaceRecovery.OfflinePage(SSH, new WorkspaceRecovery.Terminal(key, SSH.id(), output, "/tmp", null));
     }
 
     @Test void encryptedSnapshotAndOrderedCloseAcrossReads() throws Exception {
@@ -79,6 +82,54 @@ class WorkspaceRecoveryTest {
         writer.enqueue(new WorkspaceRecovery.Snapshot(List.of(), List.of(), null)).join();
         assertNull(new WorkspaceRecovery(secure).read());
         assertTrue(store.values.isEmpty());
+    }
+
+    @Test void readsPreTimestampWorkspacesWithoutInventingTimes() throws Exception {
+        var secure = new EncryptedAppSettingsService(new Settings(),
+                new AesGcmCredentialCipher(KeyGenerator.getInstance("AES").generateKey()));
+        secure.set("workspace.open.v1", """
+                {"terminals":[{"key":"a","profileId":"same","history":"old\\n────────────────────────\\nnew"}],"programs":[]}
+                """);
+        var saved = new WorkspaceRecovery(secure).read().terminals().getFirst().transcript();
+        assertEquals(List.of(new TerminalHistory.Session("old", 0, 0),
+                new TerminalHistory.Session("new", 0, 0)), saved.sessions());
+    }
+
+    @Test @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")
+    void persistsShutdownTimeWithoutReplacingAnEarlierShellExitOrPriorSession() throws Exception {
+        var secure = new EncryptedAppSettingsService(new Settings(),
+                new AesGcmCredentialCipher(KeyGenerator.getInstance("AES").generateKey()));
+        var previous = TerminalHistory.EMPTY.append("old").disconnected(1000).resumed(3000);
+        long started = System.currentTimeMillis();
+        UiThread.supplyAsync(() -> {
+            var view = WorkbenchUiSmokeTest.workbench();
+            try {
+                var recovery = new WorkspaceRecovery(secure);
+                var tabs = new WorkspaceTabs();
+                for (long exitedAt : new long[]{5000, 0}) {
+                    var page = new WorkspacePage("local");
+                    var handle = Proxy.newProxyInstance(TerminalViewHandle.class.getClassLoader(),
+                            new Class<?>[]{TerminalViewHandle.class}, (proxy, method, args) -> switch (method.getName()) {
+                                case "historySnapshot" -> "current";
+                                case "disconnectedAtMillis" -> exitedAt;
+                                default -> null;
+                            });
+                    page.getProperties().put("connectionProfile", SSH);
+                    page.getProperties().put("localHandle", handle);
+                    page.getProperties().put("previousHistory", previous);
+                    tabs.add(page);
+                    view.addTab(page, page.getText(), new JPanel(), () -> {});
+                }
+                recovery.start(view, tabs, Set.of());
+                return recovery.stop(view);
+            } finally {
+                view.close();
+            }
+        }).get(15, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
+        var saved = new WorkspaceRecovery(secure).read().terminals();
+        assertEquals(previous.append("current").disconnected(5000), saved.getFirst().transcript());
+        var at = saved.getLast().transcript().sessions().getLast().disconnectedAt();
+        assertTrue(at >= started && at <= System.currentTimeMillis());
     }
 
     @Test @EnabledIfSystemProperty(named = "jlshell.ui.smoke", matches = "true")

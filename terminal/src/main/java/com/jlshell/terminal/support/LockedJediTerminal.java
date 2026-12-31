@@ -1,5 +1,6 @@
 package com.jlshell.terminal.support;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import com.jediterm.core.util.TermSize;
 import com.jediterm.terminal.RequestOrigin;
 import com.jediterm.terminal.TerminalDisplay;
@@ -33,8 +34,8 @@ final class LockedJediTerminal extends JediTerminal {
         finally { buffer.unlock(); }
     }
 
-    int restoreScrollback(String text) {
-        var prefix = new RestoredScrollback(text, ambiguousCharsAreDoubleWidth());
+    int restoreScrollback(TerminalHistory transcript) {
+        var prefix = new RestoredScrollback(transcript, ambiguousCharsAreDoubleWidth());
         buffer.lock();
         try {
             if (restored != null) restored.detach();
@@ -42,6 +43,10 @@ final class LockedJediTerminal extends JediTerminal {
             restored.prepend(buffer);
             return buffer.getHistoryLinesCount();
         } finally { buffer.unlock(); }
+    }
+
+    boolean hasRestoredScrollback() {
+        return restored != null;
     }
 
     int liveHistoryCount() {

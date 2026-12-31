@@ -2,19 +2,20 @@
     <modelVersion>4.0.0</modelVersion>
     <parent><groupId>com.jlshell.plugins</groupId><artifactId>jlshell-plugins-parent</artifactId><version>0.1.0.RELEASE</version></parent>
     <artifactId>plugin-file-preview</artifactId>
-    <version>1.1.1</version>
+    <version>1.1.2</version>
     <name>JLShell File Preview</name>
     <properties>
         <plugin-api.version>2.1.0</plugin-api.version>
         <program-api.version>2.1.0</program-api.version>
         <jlshell.plugin.id>com.jlshell.file-preview</jlshell.plugin.id>
-        <jlshell.plugin.version>1.1.1</jlshell.plugin.version>
+        <jlshell.plugin.version>1.1.2</jlshell.plugin.version>
         <jlshell.plugin.scope>PROGRAM</jlshell.plugin.scope>
         <maven.compiler.debuglevel>lines,source</maven.compiler.debuglevel>
     </properties>
     <dependencies>
         <dependency><groupId>net.oomn.jlshell</groupId><artifactId>plugin-api</artifactId><scope>provided</scope></dependency>
         <dependency><groupId>net.oomn.jlshell</groupId><artifactId>program-api</artifactId><scope>provided</scope></dependency>
+        <dependency><groupId>com.github.albfernandez</groupId><artifactId>juniversalchardet</artifactId><version>2.5.0</version></dependency>
         <dependency><groupId>com.fifesoft</groupId><artifactId>rsyntaxtextarea</artifactId><version>4.0.1</version></dependency>
         <dependency><groupId>io.github.java-diff-utils</groupId><artifactId>java-diff-utils</artifactId><version>4.15</version></dependency>
         <dependency><groupId>com.twelvemonkeys.imageio</groupId><artifactId>imageio-jpeg</artifactId><version>3.15.0</version></dependency>

@@ -38,8 +38,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
     private final JButton next = tool(Glyph.DOWN, "下一页");
     private final JButton last = new JButton("尾部");
     private final JSlider progress = new JSlider(0, 1000, 0);
-    private final JComboBox<String> encoding = new JComboBox<>(new String[]{
-            "自动识别", "UTF-8", "GB18030", "UTF-16LE", "UTF-16BE", "ISO-8859-1"});
+    private final JComboBox<String> encoding = TextEncoding.selector();
     private final java.util.List<Registration> subscriptions = new ArrayList<>();
     private final Timer polling = new Timer(1000, e -> poll());
     private final Timer typing = new Timer(140, e -> highlight());
@@ -55,7 +54,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
     private boolean closed;
 
     PagedTextView(FileRef file, FileStore store, ProgramPluginContext context, ExecutorService workers,
-                  boolean live, Consumer<TextEditor> onEdit) {
+                  boolean live, Charset initial, Consumer<TextEditor> onEdit) {
         super(new BorderLayout());
         this.workers = workers;
         source = new LargeTextSource(file, context);
@@ -72,6 +71,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
         add(search, BorderLayout.NORTH);
         buildSearch();
         buildActions();
+        if (initial != null) encoding.setSelectedItem(initial.name());
         buildFooter();
         installNavigation();
         edit.addActionListener(e -> {
@@ -82,7 +82,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
             submit("读取可编辑内容…", () -> {
                 var loaded = store.read(file, FileStore.TEXT_LIMIT);
                 return new Snapshot(loaded, TextContent.decode(loaded.bytes(), charset));
-            }, snapshot -> onEdit.accept(new TextEditor(file, store, snapshot.loaded(), snapshot.text(), context, workers)));
+            }, snapshot -> onEdit.accept(new TextEditor(file, store, snapshot.loaded(), snapshot.text(), context, workers, charset)));
         });
         if (context.fonts().available()) subscriptions.add(context.fonts().onTerminalFontChanged(font ->
                 SwingUtilities.invokeLater(() -> { if (!closed) CodeEditors.font(editor, font); })));
@@ -180,11 +180,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
             }
         });
         bar.add(summary);
-        encoding.setName("preview.encoding");
         encoding.setToolTipText("选择编码后重新加载当前页");
-        encoding.getAccessibleContext().setAccessibleName("文件编码");
-        encoding.putClientProperty("JComponent.sizeVariant", "small");
-        encoding.putClientProperty("jlshell.ideaForm", false);
         encoding.addActionListener(e -> load(currentOffset()));
         bar.add(encoding, BorderLayout.EAST);
         add(bar, BorderLayout.SOUTH);
@@ -249,8 +245,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
         controls.add(back); controls.add(forward); controls.add(close);
         search.add(query);
         search.add(controls, BorderLayout.EAST);
-        int menu = GraphicsEnvironment.isHeadless() ? InputEvent.CTRL_DOWN_MASK
-                : Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        int menu = CodeEditors.shortcut();
         registerKeyboardAction(e -> openSearch(), KeyStroke.getKeyStroke(KeyEvent.VK_F, menu),
                 WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
     }
@@ -329,7 +324,7 @@ final class PagedTextView extends JPanel implements AutoCloseable {
     }
 
     private Charset charset() {
-        return encoding.getSelectedIndex() == 0 ? null : Charset.forName((String) encoding.getSelectedItem());
+        return TextEncoding.selection(encoding);
     }
 
     private long currentOffset() {
