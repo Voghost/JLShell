@@ -75,6 +75,56 @@ class PagedTextViewTest {
         fail("Timed out, status: " + range.get());
     }
 
+    @Test void editorJumpsReplacesLiterallyAndUndoesAsOneOperation() throws Exception {
+        String original = "foo\nFoo\nz";
+        Path path = Files.writeString(temporary.resolve("sysdetect.py"), original);
+        open(path);
+        SwingUtilities.invokeAndWait(() -> {
+            button("position").doClick(0);
+            var jump = find(pane, JTextField.class, "preview.jump");
+            jump.setText("999:2");
+            jump.postActionEvent();
+            assertEquals(0, editor().getCaretPosition());
+            jump.setText("2:3");
+            jump.postActionEvent();
+            assertEquals(6, editor().getCaretPosition());
+            editor().select(0, 3);
+            editor().getActionForKeyStroke(KeyStroke.getKeyStroke("ctrl H")).actionPerformed(null);
+            var value = find(pane, JTextField.class, "preview.replacement");
+            assertTrue(value.getParent().isVisible());
+            value.setText("$1");
+            button("replaceAll").doClick(0);
+            assertEquals("$1\n$1\nz", editor().getText());
+            editor().undoLastAction();
+            assertEquals(original, editor().getText());
+            editor().select(0, 3);
+            button("replace").doClick(0);
+            assertEquals("$1\nFoo\nz", editor().getText());
+            assertEquals("Foo", editor().getSelectedText());
+        });
+        assertEquals(original, Files.readString(path));
+    }
+
+    @Test void manualEncodingUsesOriginalBytesAndSurvivesSwitchingToFollow() throws Exception {
+        var charset = java.nio.charset.Charset.forName("Big5");
+        String text = "中文";
+        var path = Files.write(temporary.resolve("short.txt"), text.getBytes(charset));
+        open(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var menu = find(pane, JComboBox.class, "preview.encoding");
+            assertEquals("自动识别", menu.getItemAt(0));
+            menu.setSelectedItem("Big5");
+        });
+        await(() -> editor().isEditable() && editor().getText().equals(text));
+        SwingUtilities.invokeAndWait(() -> button("follow").doClick(0));
+        await(() -> !editor().isEditable() && editor().getText().equals(text));
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals("Big5", find(pane, JComboBox.class, "preview.encoding").getSelectedItem());
+            button("edit").doClick(0);
+        });
+        await(() -> editor().isEditable() && editor().getText().equals(text));
+    }
+
     @Test void followsPlainTextAsLogAndReturnsToEditor() throws Exception {
         open(Files.writeString(temporary.resolve("service.txt"), "[INFO] start\n"));
         SwingUtilities.invokeAndWait(() -> {

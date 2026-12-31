@@ -1,5 +1,6 @@
 package com.jlshell.terminal.support;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import com.jediterm.terminal.SubstringFinder;
 import com.jediterm.terminal.TerminalDisplay;
 import com.jediterm.terminal.model.JediTerminal;
@@ -106,9 +107,9 @@ public class JlshellJediTermWidget extends JediTermWidget {
         return new LockedJediTerminal(terminalDisplay, terminalTextBuffer, styleState);
     }
 
-    void restoreScrollback(String text) {
-        if (text == null || text.isBlank()) return;
-        int count = ((LockedJediTerminal) myTerminal).restoreScrollback(text);
+    void restoreScrollback(TerminalHistory transcript) {
+        if (transcript.sessions().isEmpty()) return;
+        int count = ((LockedJediTerminal) myTerminal).restoreScrollback(transcript);
         // Direct insertion deliberately emits no terminal output or cursor movement.
         terminalPanel.getVerticalScrollModel().setMinimum(-count);
         terminalPanel.repaint();

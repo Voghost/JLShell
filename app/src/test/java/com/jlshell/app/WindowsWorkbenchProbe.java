@@ -18,7 +18,9 @@ import com.sun.jna.platform.win32.GDI32;
 import com.sun.jna.platform.win32.User32;
 import com.sun.jna.platform.win32.WinDef.DWORD;
 import com.sun.jna.platform.win32.WinDef.HWND;
+import com.sun.jna.platform.win32.WinDef.LPARAM;
 import com.sun.jna.platform.win32.WinDef.RECT;
+import com.sun.jna.platform.win32.WinDef.WPARAM;
 import com.sun.jna.platform.win32.WinUser.WINDOWPLACEMENT;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.win32.StdCallLibrary;
@@ -36,7 +38,7 @@ import java.util.concurrent.*;
 
 import static com.sun.jna.platform.win32.WinUser.*;
 
-/** Windows 交互桌面专用。独立 JVM，参数为输出目录、solid 或 glass、循环次数。 */
+/** Windows 交互桌面专用。参数为输出目录、solid 或 glass、循环次数或 --snap。 */
 public final class WindowsWorkbenchProbe {
     private static final String SAMPLE = "开发节点 192.0.2.10";
     private final Path output;
@@ -57,10 +59,11 @@ public final class WindowsWorkbenchProbe {
             if (!System.getProperty("os.name").startsWith("Windows") || GraphicsEnvironment.isHeadless())
                 throw new IllegalStateException("An interactive Windows desktop is required");
             String mode = args.length > 1 ? args[1] : "solid";
-            int cycles = args.length > 2 ? Integer.parseInt(args[2]) : 3;
+            boolean snap = args.length == 3 && args[2].equals("--snap");
+            int cycles = args.length > 2 && !snap ? Integer.parseInt(args[2]) : 3;
             if (args.length < 1 || args.length > 3 || !Set.of("solid", "glass").contains(mode)
                     || cycles < 1 || cycles > 30)
-                throw new IllegalArgumentException("WindowsWorkbenchProbe <output> [solid|glass] [1..30]");
+                throw new IllegalArgumentException("WindowsWorkbenchProbe <output> [solid|glass] [1..30|--snap]");
             Path output = Files.createDirectories(Path.of(args[0]).toAbsolutePath());
             // The report directory is archived. Keep even synthetic user data outside it.
             System.setProperty("user.home", Files.createTempDirectory("jlshell-probe-home-").toString());
@@ -71,7 +74,8 @@ public final class WindowsWorkbenchProbe {
                 probe.view.firstPaint().get(15, TimeUnit.SECONDS);
                 log("requested=%s os=%s java=%s workbenchFirstPaintMs=%.1f",
                         mode, System.getProperty("os.name"), Runtime.version(), elapsed(start));
-                probe.run(cycles);
+                if (snap) probe.checkSnap();
+                else probe.run(cycles);
             } finally {
                 edt(() -> { probe.view.close(); probe.background.dispose(); return null; });
             }
@@ -177,6 +181,108 @@ public final class WindowsWorkbenchProbe {
         motion(true);
         dragSidebar();
         capture(robot, "restored");
+    }
+
+    // Explicit interactive mode. Let the operator drive the real Windows shell, including Snap Assist.
+    // No Robot input, screenshots, changes to system settings or synthetic window-state transitions.
+    private void checkSnap() throws Exception {
+        Thread.sleep(500);
+        var initial = edt(this::checkedArea);
+        log("snap mode=%s scale=%.2f workArea=%s", initial.mode(), initial.scale(), workArea);
+        glassUnavailable = "solid-fallback".equals(initial.mode());
+        if (!initial.validMode()) failed = true;
+        checkHeader(false);
+        var hint = edt(() -> {
+            var label = new JLabel("", SwingConstants.CENTER);
+            label.setOpaque(true);
+            label.setBackground(UIManager.getColor("List.selectionBackground"));
+            label.setForeground(UIManager.getColor("List.selectionForeground"));
+            frame.getLayeredPane().add(label, JLayeredPane.MODAL_LAYER);
+            return label;
+        });
+        String[] steps = {"点击最大化按钮", "点击还原按钮", "双击标题栏空白处最大化", "双击标题栏空白处还原",
+                "拖动标题栏到屏幕顶边并松手最大化", "从标题栏向下拖到屏幕中央还原",
+                "拖到左边缘分屏", "按 Esc 关闭贴靠助手，再拖到右边缘分屏"};
+        var placement = new WINDOWPLACEMENT();
+        placement.length = placement.size();
+        for (int i = 0; i < steps.length; i++) {
+            String prompt = (i + 1) + "/" + steps.length + "  " + steps[i];
+            boolean split = i >= 6;
+            boolean maximize = !split && i % 2 == 0;
+            Rectangle previous = null;
+            int stable = 0;
+            long start = System.nanoTime();
+            while (stable < 4) {
+                if (elapsed(start) > 45_000) throw new TimeoutException(prompt + " " + previous);
+                Rectangle bounds = edt(() -> {
+                    hint.setText(prompt);
+                    hint.setBounds(8, 56, frame.getLayeredPane().getWidth() - 16, 42);
+                    return frame.getExtendedState() == (maximize ? Frame.MAXIMIZED_BOTH : Frame.NORMAL)
+                            ? frame.getBounds() : null;
+                });
+                if (!User32.INSTANCE.GetWindowPlacement(foreground, placement).booleanValue())
+                    throw new IllegalStateException("Cannot read workbench placement");
+                boolean match = bounds != null && placement.showCmd == (maximize ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+                if (match && maximize) match = Math.abs(bounds.width - workArea.width) <= 20
+                        && Math.abs(bounds.height - workArea.height) <= 20;
+                if (match && !maximize && !split) match = bounds.height < workArea.height - 12;
+                if (match && split) {
+                    // Native frames can include an invisible resize margin. Windows remembers split ratios.
+                    match = Math.abs(bounds.height - workArea.height) <= 20 && Math.abs(bounds.y - workArea.y) <= 10
+                            && bounds.width < workArea.width * .85
+                            && Math.abs(i == 6 ? bounds.x - workArea.x : bounds.getMaxX() - workArea.getMaxX()) <= 12;
+                }
+                stable = match && bounds.equals(previous) ? stable + 1 : 0;
+                previous = bounds;
+                Thread.sleep(80);
+            }
+            log("snap step=%s showCmd=%d bounds=%s", prompt, placement.showCmd, previous);
+            if (i == 0) checkHeader(true);
+        }
+    }
+
+    private void checkHeader(boolean maximized) throws Exception {
+        // Take coordinates on the EDT, then let the peer process WM_NCHITTEST without holding Swing locks.
+        Point[] points = edt(() -> {
+            var root = frame.getContentPane();
+            var header = (Container) ((BorderLayout) root.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+            var layout = (BorderLayout) header.getLayout();
+            Component left = layout.getLayoutComponent(BorderLayout.WEST);
+            Component right = layout.getLayoutComponent(BorderLayout.EAST);
+            var empty = header.getLocationOnScreen();
+            empty.translate((left.getX() + left.getWidth() + right.getX()) / 2, header.getHeight() / 2);
+            var menu = find((Container) (headerMenus.isShowing() ? headerMenus : left), JButton.class, null);
+            Component button = Objects.requireNonNull(titleButton(frame, maximized ? "Restore" : "Maximize"));
+            Point[] result = {empty, center(menu), center(button)};
+            var tx = frame.getGraphicsConfiguration().getDefaultTransform();
+            for (Point point : result) tx.transform(point, point);
+            return result;
+        });
+        int caption = hit(points[0]), menu = hit(points[1]), button = hit(points[2]);
+        log("snap maximized=%s HTCAPTION=%d HTCLIENT=%d HTMAXBUTTON=%d", maximized, caption, menu, button);
+        boolean win11 = com.formdev.flatlaf.util.SystemInfo.isWindows_11_orLater;
+        if (caption != 2 || menu != 1 || (button != 9 && (win11 || button != 1))) failed = true;
+    }
+
+    private static Component titleButton(Container parent, String name) {
+        if (parent instanceof JButton b && b.isShowing()
+                && name.equals(b.getClientProperty(javax.accessibility.AccessibleContext.ACCESSIBLE_NAME_PROPERTY))) return b;
+        for (Component c : parent.getComponents()) if (c instanceof Container child && child.isShowing()) {
+            Component match = titleButton(child, name);
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    private static Point center(Component component) {
+        Point point = component.getLocationOnScreen();
+        point.translate(component.getWidth() / 2, component.getHeight() / 2);
+        return point;
+    }
+
+    private int hit(Point screen) {
+        return User32.INSTANCE.SendMessage(foreground, 0x0084, new WPARAM(0),
+                new LPARAM((screen.y << 16) | (screen.x & 0xffff))).intValue();
     }
 
     // Feed screen coordinates only to our window. Sample real changes to its bounds, not display FPS.

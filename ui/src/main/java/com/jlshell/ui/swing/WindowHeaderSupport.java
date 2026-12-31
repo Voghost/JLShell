@@ -63,7 +63,8 @@ final class WindowHeaderSupport {
         if (usesNativeMacTitleBar(window) || (SystemInfo.isWindows && FlatNativeWindowBorder.isSupported()
                 && !(window instanceof Frame f && f.isUndecorated())
                 && !(window instanceof Dialog d && d.isUndecorated()))) return;
-        // Move the window in Swing only when the platform doesn't provide a native caption.
+        // Native caption messages bypass Swing. Keep this mouse listener for restricted desktops.
+        if (window instanceof JFrame frame) WindowsSnapSupport.install(frame, header);
         MouseAdapter movement = new MouseAdapter() {
             private Point screenPoint;
             private WindowsCaptionDrag drag;
@@ -82,8 +83,26 @@ final class WindowHeaderSupport {
             }
 
             @Override public void mouseDragged(MouseEvent event) {
-                if (screenPoint == null || window instanceof JFrame frame && frame.getExtendedState() != JFrame.NORMAL) return;
+                if (screenPoint == null) return;
                 Point next = event.getLocationOnScreen();
+                if (window instanceof JFrame frame && frame.getExtendedState() != JFrame.NORMAL) {
+                    if (!SystemInfo.isWindows_10_orLater || frame.getExtendedState() != Frame.MAXIMIZED_BOTH
+                            || !frame.isResizable() || frame.getGraphicsConfiguration().getDevice().getFullScreenWindow() == frame
+                            || screenPoint.distance(next) < java.awt.dnd.DragSource.getDragThreshold()) return;
+                    // Fallback if native caption handling was unavailable. Keep the grab point under the pointer.
+                    double fraction = (screenPoint.x - frame.getX()) / (double) frame.getWidth();
+                    int y = screenPoint.y - frame.getY();
+                    frame.setExtendedState(Frame.NORMAL);
+                    drag = null;
+                    screenPoint = next;
+                    EventQueue.invokeLater(() -> {
+                        if (frame.isShowing() && frame.getExtendedState() == Frame.NORMAL) {
+                            var pointer = screenPoint == null ? next : screenPoint;
+                            frame.setLocation(pointer.x - (int) Math.round(frame.getWidth() * fraction), pointer.y - y);
+                        }
+                    });
+                    return;
+                }
                 if (drag != null) {
                     if (!drag.move(next)) drag = null;
                 } else if (!next.equals(screenPoint)) {

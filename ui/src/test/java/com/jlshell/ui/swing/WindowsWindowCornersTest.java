@@ -409,16 +409,7 @@ class WindowsWindowCornersTest {
             SwingUtilities.invokeAndWait(() -> {
                 assertFalse(owner.isEnabled());
                 assertTrue(nativeOutlineMatches(dialog));
-                Window above = dialog;
-                for (String name : List.of("dialog.material", "dialog.shadow")) {
-                    Window layer = Arrays.stream(owner.getOwnedWindows())
-                            .filter(w -> name.equals(w.getName()) && w.isShowing()).findFirst().orElseThrow();
-                    checkPassiveLayer(layer, above);
-                    if (above == dialog) {
-                        assertEquals(WindowsWorkbenchLayers.body(dialog.getBounds(), 34, 0, true), layer.getBounds());
-                    } else assertTrue(layer.getBounds().contains(dialog.getBounds()));
-                    above = layer;
-                }
+                checkDialogLayers(dialog);
                 dialog.dispose();
                 assertTrue(owner.isEnabled());
             });
@@ -527,13 +518,29 @@ class WindowsWindowCornersTest {
         }
     }
 
-    private static void checkWorkbenchLayers(JFrame frame) {
+    private static void checkDialogLayers(JDialog dialog) {
+        assertTrue(WorkbenchGlass.active(dialog.getRootPane()));
+        Window above = dialog;
+        for (String name : List.of("dialog.material", "dialog.shadow")) {
+            Window layer = Arrays.stream(dialog.getOwner().getOwnedWindows())
+                    .filter(w -> name.equals(w.getName()) && w.isShowing()).findFirst().orElseThrow();
+            checkPassiveLayer(layer, above);
+            if (above == dialog) {
+                assertEquals(WindowsWorkbenchLayers.body(dialog.getBounds(), 34, 0, true), layer.getBounds());
+            } else assertTrue(layer.getBounds().contains(dialog.getBounds()));
+            above = layer;
+        }
+    }
+
+    private static Window checkWorkbenchLayers(JFrame frame) {
         Window above = frame;
+        Window material = null;
         for (String name : List.of("workbench.material", "workbench.shadow")) {
             Window layer = Arrays.stream(Window.getWindows())
                     .filter(w -> name.equals(w.getName()) && w.isShowing()).findFirst().orElseThrow();
             checkPassiveLayer(layer, above);
             if (above == frame) {
+                material = layer;
                 assertEquals(frame.getX() + 1, layer.getX());
                 assertEquals(frame.getWidth() - 2, layer.getWidth());
                 assertTrue(layer.getY() >= frame.getY() + WindowsWindowCorners.RADIUS);
@@ -542,6 +549,7 @@ class WindowsWindowCornersTest {
             } else assertTrue(layer.getBounds().contains(frame.getBounds()));
             above = layer;
         }
+        return material;
     }
 
     private static void checkPassiveLayer(Window layer, Window above) {
@@ -574,13 +582,13 @@ class WindowsWindowCornersTest {
                         graphics.fillRect(getWidth() / 2, 0, getWidth(), getHeight());
                     }
                 });
-                background.setSize(480, 340);
+                background.setSize(680, 400);
                 background.setLocationRelativeTo(null);
                 background.setAlwaysOnTop(true);
                 background.setVisible(true);
             });
             robot.waitForIdle();
-            var area = new Rectangle(background.getX() + 60, background.getY() + 50, 360, 240);
+            var area = new Rectangle(background.getX() + 60, background.getY() + 50, 560, 300);
             int before = stripeContrast(robot.createScreenCapture(area));
             // The EDT can be idle before DWM has presented the first frame.
             for (int attempt = 0; before <= 180 && attempt < 10; attempt++) {
@@ -590,13 +598,21 @@ class WindowsWindowCornersTest {
             assertTrue(before > 180, "Background stripes must be visible");
             SwingUtilities.invokeAndWait(() -> {
                 var backdrop = new TerminalBackdrop(frame);
+                frame.getRootPane().putClientProperty(com.formdev.flatlaf.FlatClientProperties.FULL_WINDOW_CONTENT, true);
                 backdrop.prepare(true);
+                WorkbenchGlass.setTransparency(frame.getRootPane(), 70);
+                frame.setContentPane(new JPanel(new BorderLayout()) {
+                    @Override protected void paintComponent(Graphics g) {
+                        WorkbenchGlass.paintFrame(this, g, false);
+                    }
+                });
                 JPanel header = new JPanel(), status = new JPanel();
                 header.setPreferredSize(new Dimension(0, 34));
                 status.setPreferredSize(new Dimension(0, 23));
                 frame.add(header, BorderLayout.NORTH);
                 frame.add(status, BorderLayout.SOUTH);
                 backdrop.setWindowBars(header, status);
+                WindowsWorkbenchBorder.install(frame);
                 frame.setBounds(area);
                 frame.setAlwaysOnTop(true);
                 frame.setVisible(true);
@@ -618,9 +634,82 @@ class WindowsWindowCornersTest {
             // Windows may render acrylic as a solid tint in remote sessions.
             org.junit.jupiter.api.Assumptions.assumeTrue(bright - striped > 10,
                     "The compositor returned a solid tint instead of sampling the background");
+            var material = SwingExecutors.supplyOnEdtAsync(() -> {
+                assertInstanceOf(WindowsWorkbenchBorder.class, frame.getGlassPane());
+                return checkWorkbenchLayers(frame);
+            }).get(5, TimeUnit.SECONDS);
+
+            // The dialogs occupy only the right half. Sample the exposed workbench on the left.
+            var form = showModal(frame, area, 0);
+            settleGlass(robot);
+            SwingUtilities.invokeAndWait(() -> {
+                assertFalse(frame.isEnabled());
+                checkDialogLayers(form);
+                // Simulate Windows dropping the owner's material while its child is active.
+                material.setVisible(false);
+            });
+            assertModalBacking(robot, area);
+            SwingUtilities.invokeAndWait(() -> assertFalse(material.isShowing()));
+
+            var nested = showModal(form, area, 20);
+            settleGlass(robot);
+            SwingUtilities.invokeAndWait(() -> {
+                assertFalse(frame.isEnabled());
+                assertFalse(form.isEnabled());
+                checkDialogLayers(nested);
+            });
+            assertModalBacking(robot, area);
+            SwingUtilities.invokeAndWait(nested::dispose);
+            settleGlass(robot);
+            SwingUtilities.invokeAndWait(() -> {
+                assertFalse(frame.isEnabled());
+                assertTrue(form.isEnabled());
+                checkDialogLayers(form);
+            });
+            assertModalBacking(robot, area);
+
+            SwingUtilities.invokeAndWait(form::dispose);
+            settleGlass(robot);
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(frame.isEnabled());
+                assertTrue(WorkbenchGlass.active(frame.getRootPane()));
+                checkWorkbenchLayers(frame);
+            });
+            var restored = robot.createScreenCapture(area);
+            assertTrue(stripeContrast(restored) < before / 3, "Desktop detail remained sharp after closing dialogs");
+            assertTrue(new Color(restored.getRGB(restored.getWidth() - 65, y)).getRed()
+                    - new Color(restored.getRGB(65, y)).getRed() > 10, "The modal backing should have cleared");
         } finally {
             SwingUtilities.invokeAndWait(() -> { frame.dispose(); background.dispose(); });
         }
+    }
+
+    private static SwingModalDialog showModal(Window owner, Rectangle area, int inset) throws Exception {
+        return SwingExecutors.supplyOnEdtAsync(() -> {
+            var dialog = new SwingModalDialog(owner, "Test");
+            SwingDialogChrome.configureForm(dialog);
+            dialog.setBounds(area.x + area.width / 2 + inset, area.y + 40 + inset,
+                    area.width / 2 - 10 - inset, area.height - 80 - inset);
+            dialog.setVisible(true);
+            return dialog;
+        }).get(5, TimeUnit.SECONDS);
+    }
+
+    private static void settleGlass(Robot robot) {
+        robot.waitForIdle();
+        robot.delay(400); // Wait for the 120 ms rebind and DWM presentation.
+        robot.waitForIdle();
+    }
+
+    private static void assertModalBacking(Robot robot, Rectangle area) throws Exception {
+        robot.waitForIdle();
+        robot.delay(100);
+        var shot = robot.createScreenCapture(area);
+        assertTrue(stripeContrast(shot) < 10, "Sharp desktop pixels leaked through the disabled workbench");
+        int frameRed = SwingExecutors.supplyOnEdtAsync(() -> SwingTheme.color("frame").getRed())
+                .get(3, TimeUnit.SECONDS);
+        int actual = new Color(shot.getRGB(65, shot.getHeight() / 2)).getRed();
+        assertTrue(Math.abs(frameRed - actual) < 12, "The fallback should use the light workbench color");
     }
 
     private static int stripeContrast(java.awt.image.BufferedImage image) {

@@ -12,6 +12,30 @@ import static org.fife.ui.rsyntaxtextarea.SyntaxConstants.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class EditorSyntaxTest {
+    @Test void syntaxFontsPreserveCjkFallbackAndZoomOnThemeChanges() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = CodeEditors.create("sysdetect.py", true);
+            editor.setText("# 中文注释\nprint('配置')");
+            CodeEditors.scroll(editor);
+            var dialog = new java.awt.Font(java.awt.Font.DIALOG, java.awt.Font.PLAIN, 13);
+            String family = System.getProperty("os.name").startsWith("Windows") ? "Consolas" : "Menlo";
+            CodeEditors.font(editor, new com.jlshell.plugin.api.ui.FontSpec(family, 15));
+            CodeEditors.theme(editor);
+            assertEquals(15, editor.getFont().getSize());
+            if (dialog.canDisplay('中')) {
+                assertTrue(editor.getFont().canDisplay('中'));
+                for (var style : editor.getSyntaxScheme().getStyles()) {
+                    if (style != null && style.font != null) assertTrue(style.font.canDisplay('中'), style.font.toString());
+                }
+            }
+            var key = javax.swing.KeyStroke.getKeyStroke("ctrl EQUALS");
+            editor.getActionForKeyStroke(key).actionPerformed(null);
+            assertEquals(16, editor.getFont().getSize());
+            editor.getActionForKeyStroke(javax.swing.KeyStroke.getKeyStroke("ctrl 0")).actionPerformed(null);
+            assertEquals(15, editor.getFont().getSize());
+        });
+    }
+
     @Test void textSelectionTracksHostThemeChanges() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var previous = UIManager.get("JLShell.textSelection");

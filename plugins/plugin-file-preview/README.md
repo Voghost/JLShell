@@ -11,8 +11,12 @@ Java 21 编译，宿主 Java 25 可直接加载。
 - 顶栏支持复制路径、查找和自动换行。用 Cmd/Ctrl+F 打开查找，Enter 或 F3 找下一处，Shift+Enter 或 Shift+F3 找上一处，Esc 收起。查找按字面匹配，忽略大小写，当前命中和其余匹配分别着色。
 - 通过扩展名及特殊文件名选择高亮规则，支持 Java、Kotlin、Go、Rust、Python、JavaScript、TypeScript、C/C++、Shell、SQL、Markdown、JSON、YAML、XML、Dockerfile、补丁、配置文件、`.viminfo` 等。部分近似语法共用词法规则。
 - 不超过 1 MiB 且不超过 20,000 行的完整文本支持编辑，底栏显示光标位置、选区、换行格式及编码。更大的可识别文本进入分页预览，二进制内容不能作为文本编辑。
-- 自动识别 UTF-8、带 BOM 的 UTF-16、GB18030，可重新加载为指定编码。保存保留编码、BOM、
-  原换行符及末尾换行。编码无法表示新内容时保留编辑结果并报错。
+- 点击底栏行列号或按 Cmd/Ctrl+G，输入行号或 `行:列` 后按 Enter 跳转，Esc 取消。行列均从 1 开始。
+- 在查找栏点击「替换」，也可按 Ctrl+H（macOS 用 Option+Cmd+F）。支持单次和全部替换，替换内容按字面处理，留空即删除。全部替换可一次撤销，保存前仍需确认差异。
+- 正文获得焦点时，Cmd/Ctrl 配合加号、减号或 0 可临时放大、缩小或还原字号。代码、注释和对比区使用 Swing 组合字体，缺少中文字符时从系统字体补齐。
+- 文件打开时优先检查 BOM、无 BOM 的 UTF-16/32 字节分布、Python 编码注释及 XML、HTML、CSS 中的编码声明。严格校验 UTF-8 后再尝试识别其他编码。短文本可能有多种有效解读，自动判断偶尔会出错。
+- 中文显示异常时，在底栏选择 GB18030、GBK、GB2312、Big5 等编码，或选「自动识别」重新检测。还支持 Shift_JIS、EUC-JP、EUC-KR、Windows 代码页、ISO-8859-1/2 和 KOI8-R。菜单只列出当前运行时可用的编码。旧版 Windows 主程序缺少 Big5 或 EUC-KR 时可选 x-windows-950 或 x-windows-949。
+- 完整小文件切换编码时直接重新解读打开时的原始字节，确认后才放弃未保存的修改。点击刷新才重新读取磁盘或 SFTP，手动选择的编码会保留到跟随视图。保存保留原编码、BOM、原换行符及末尾换行。编码无法无损还原原文件或新内容时保留编辑结果并报错。
 - **对比修改**显示左右高亮对比。**保存…**或 Cmd/Ctrl+S 必须经过对比确认。
   保存前校验原 SHA-256，发现外部修改时拒绝覆盖，编辑内容仍保留。
 - 本地保存采用同目录临时文件和原子替换，备份为同目录隐藏的 `.原文件名.jlshell-*.bak`。
@@ -46,7 +50,7 @@ python3 .github/scripts/verify_file_preview.py plugins/plugin-file-preview/targe
 
 GitHub Actions 在涉及本插件的 PR 中验证 Java 21 兼容性，归档独立插件和 SHA-256 文件。官网上架使用单独的审核流程。
 
-安装文件为 `plugins/plugin-file-preview/target/plugin-file-preview-1.1.1-fat.jar`，将它放入
+安装文件为 `plugins/plugin-file-preview/target/plugin-file-preview-1.1.2-fat.jar`，将它放入
 `~/.jlshell/program-plugins/com.jlshell.file-preview/` 后重启宿主。
 不要安装不带 `-fat` 的普通 JAR。依赖均放在插件包内，公共 SDK 使用 provided。
 
@@ -58,6 +62,7 @@ ImageIO 服务发现、WebP 解码和文本对比。
 
 | 用途 | 组件 | 版本 | 许可 |
 | --- | --- | --- | --- |
+| 文本编码推断 | [juniversalchardet](https://github.com/albfernandez/juniversalchardet) | 2.5.0 | MPL-1.1 |
 | 文本高亮、折叠、行号 | [RSyntaxTextArea](https://github.com/bobbylight/RSyntaxTextArea) | 4.0.1 | BSD-3-Clause |
 | 行差异计算 | [java-diff-utils](https://github.com/java-diff-utils/java-diff-utils) | 4.15 | Apache-2.0 |
 | JPEG、BMP/ICO、TIFF、WebP 解码 | [TwelveMonkeys ImageIO](https://github.com/haraldk/TwelveMonkeys) | 3.15.0 | BSD-3-Clause |

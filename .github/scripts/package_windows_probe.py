@@ -60,7 +60,8 @@ def package(preview, destination):
             raise ValueError("Missing runtime or damaged input archive")
         with ZipFile(BytesIO(src.read(APP))) as app:
             for name in ("SwingWorkbench", "WorkbenchBar", "TerminalBackdrop", "WindowsWorkbenchLayers",
-                         "WindowsTreeLabelUI", "IslandPanel", "SwingTheme"):
+                         "WindowsTreeLabelUI", "IslandPanel", "SwingTheme", "WindowHeaderSupport",
+                         "WindowsSnapSupport", "WindowsSnapSupport$Hook", "WindowsWindowCorners", "WindowsWorkbenchBorder"):
                 entry = f"com/jlshell/ui/swing/{name}.class"
                 if app.read(entry) != (ROOT / "ui/target/classes" / entry).read_bytes():
                     raise ValueError(f"Outdated {name} in preview")

@@ -28,6 +28,7 @@ final class SwingDialogChrome {
                 super.paintChildren(g);
                 // Preferences owns its glass pane for blocking input during Apply.
                 if (hasWindowLayers(this)) {
+                    WindowsWorkbenchBorder.paintOwnerBacking(this, g);
                     WindowsWorkbenchBorder.paintOutline(g, getWidth(), getHeight(), Frame.NORMAL, false);
                 }
             }

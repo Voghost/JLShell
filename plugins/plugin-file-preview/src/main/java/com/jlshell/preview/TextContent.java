@@ -7,18 +7,8 @@ import java.util.Arrays;
 
 record TextContent(String text, Charset charset, byte[] bom, String newline, java.util.List<String> endings) {
     static TextContent decode(byte[] bytes, Charset selected) throws IOException {
-        Charset charset = selected;
-        int offset = 0;
-        if (starts(bytes, 0xef, 0xbb, 0xbf)) { charset = StandardCharsets.UTF_8; offset = 3; }
-        else if (starts(bytes, 0xff, 0xfe)) { charset = StandardCharsets.UTF_16LE; offset = 2; }
-        else if (starts(bytes, 0xfe, 0xff)) { charset = StandardCharsets.UTF_16BE; offset = 2; }
-        if (charset == null) {
-            try { return decode(bytes, StandardCharsets.UTF_8); }
-            catch (CharacterCodingException invalidUtf8) {
-                try { return decode(bytes, Charset.forName("GB18030")); }
-                catch (CharacterCodingException invalidGb18030) { return decode(bytes, StandardCharsets.ISO_8859_1); }
-            }
-        }
+        Charset charset = TextEncoding.resolve(bytes, selected, false);
+        int offset = TextEncoding.bomLength(bytes, charset);
         String raw = charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes, offset, bytes.length - offset)).toString();
         long controls = raw.chars().filter(c -> c == 0 || c < 32 && c != '\n' && c != '\r' && c != '\t' && c != '\f').count();
@@ -56,6 +46,10 @@ record TextContent(String text, Charset charset, byte[] bom, String newline, jav
         }
         var data = charset.newEncoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
                 .encode(CharBuffer.wrap(raw));
+        // Some legacy encodings map distinct characters onto the same byte
+        // (e.g. yen and backslash). Do not silently substitute them on save.
+        if (!charset.newDecoder().decode(data.asReadOnlyBuffer()).equals(CharBuffer.wrap(raw)))
+            throw new IOException("修改内容无法用 " + charset.name() + " 无损保存");
         byte[] result = new byte[bom.length + data.remaining()];
         System.arraycopy(bom, 0, result, 0, bom.length);
         data.get(result, bom.length, data.remaining());
@@ -69,10 +63,5 @@ record TextContent(String text, Charset charset, byte[] bom, String newline, jav
         if (text.length() > FileStore.TEXT_LIMIT || text.chars().filter(c -> c == '\n').count() >= 20000) {
             throw new FileStore.EditLimit();
         }
-    }
-    private static boolean starts(byte[] bytes, int... prefix) {
-        if (bytes.length < prefix.length) return false;
-        for (int i = 0; i < prefix.length; i++) if ((bytes[i] & 255) != prefix[i]) return false;
-        return true;
     }
 }
