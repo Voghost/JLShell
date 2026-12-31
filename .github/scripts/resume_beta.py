@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from verify_mac_fallback import check_hash, verify
@@ -16,6 +17,9 @@ from verify_mac_fallback import check_hash, verify
 REPO = "Voghost/JLShell"
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/release.yml"
+MAC_JOB = "Build macOS (runner native architecture)"
+VALIDATION_JOB = "Validate notes and audit changes"
+MAC_QUEUE_SECONDS = 5 * 60
 RECOVERY_FILES = {
     WORKFLOW, "docs/beta-macos-fallback.md",
     *(".github/scripts/" + f for f in (
@@ -32,26 +36,31 @@ def validate_tree(changed):
         raise ValueError(f"Beta product changed since the source build: {sorted(unexpected)}")
 
 
-def validate_run(run, jobs, version):
+def validate_source(run, version):
     if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
             or run["path"] != WORKFLOW or run["event"] != "workflow_dispatch"
             or run["head_repository"]["full_name"] != REPO or run["head_branch"] != "beta"
             or run["display_title"] != f"beta v{version} · beta"
-            or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])
-            or run["status"] != "completed" or run["conclusion"] != "failure"):
+            or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])):
+        raise ValueError("Expected the original public Beta workflow for this version")
+
+
+def validate_run(run, jobs, version):
+    validate_source(run, version)
+    if run["status"] != "completed" or run["conclusion"] != "failure":
         raise ValueError("Expected a failed public Beta source run for this version")
     expected = {
-        "Validate notes and audit changes": "success",
+        VALIDATION_JOB: "success",
         "Build Windows (zip + msi)": "success",
         "Build Linux (tar.gz + deb + AppImage)": "success",
         "Create Release": "skipped",
         "Upload OSS and Notify Website": "skipped",
     }
     results = {j["name"]: j["conclusion"] for j in jobs}
-    if (results.get("Build macOS (runner native architecture)") not in ("cancelled", "failure")
+    if (results.get(MAC_JOB) not in ("cancelled", "failure")
             or any(results.get(name) != status for name, status in expected.items())
             or any(status not in ("success", "skipped") for name, status in results.items()
-                   if name != "Build macOS (runner native architecture)")):
+                   if name != MAC_JOB)):
         raise ValueError(f"Only a macOS build failure can be recovered: {results}")
     return run["head_sha"]
 
@@ -159,19 +168,49 @@ def collect():
     print(f"Verified Beta {version} from run {run_id} at {sha}, local macOS SHA-256 {digest}")
 
 
-def watch(run_id):
+def mac_queue_expired(jobs, now):
+    # A GitHub job timeout starts only after a runner picks it up.
+    by_name = {job["name"]: job for job in jobs}
+    validation = by_name.get(VALIDATION_JOB, {})
+    mac = by_name.get(MAC_JOB, {})
+    if (validation.get("conclusion") != "success" or mac.get("status") != "queued"
+            or mac.get("runner_id") or mac.get("runner_name")):
+        return False
+    # Exclude the upstream build even if GitHub created the whole graph at dispatch.
+    times = [validation.get("completed_at"), mac.get("created_at") or mac.get("started_at")]
+    stamps = [datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() for t in times if t]
+    return bool(stamps) and now - max(stamps) >= MAC_QUEUE_SECONDS
+
+
+def local_package(version, sha):
+    directory = Path(tempfile.mkdtemp(prefix="jlshell-beta-"))
+    print(f"Local output: {directory}", flush=True)
+    subprocess.run(["bash", ".github/scripts/package_release_mac_local.sh", version, sha,
+                    directory], check=True)
+    return directory
+
+
+def watch(run_id, on_queue_timeout=None):
     errors = 0
     while True:
         try:
-            run = api(f"actions/runs/{run_id}")
-            errors = 0
+            base = f"actions/runs/{run_id}"
+            run = api(base)
             if run["status"] == "completed":
                 return run["conclusion"]
+            expired = on_queue_timeout and mac_queue_expired(
+                api(base + "/jobs?per_page=100")["jobs"], time.time())
+            errors = 0
         except (subprocess.CalledProcessError, ValueError):
             errors += 1
             if errors >= 5:
                 raise
-        time.sleep(30)
+            time.sleep(30)
+            continue
+        if expired:
+            on_queue_timeout(run)
+            on_queue_timeout = None
+        time.sleep(15 if on_queue_timeout else 30)
 
 
 def remove_staging(run_id, version, sha, asset):
@@ -192,7 +231,16 @@ def remove_staging(run_id, version, sha, asset):
 def resume(args):
     if not args.run_id or not args.version:
         raise ValueError("Specify --run-id and --version")
-    if watch(args.run_id) == "success":
+    def prebuild(run):
+        validate_source(run, args.version)
+        subprocess.run(["git", "fetch", "origin", "beta"], check=True)
+        sha = run["head_sha"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/beta"], check=True)
+        print("macOS queued for 5 minutes. Building locally while Actions continues.", flush=True)
+        args.directory = local_package(args.version, sha)
+
+    callback = prebuild if args.publish and not args.directory else None
+    if watch(args.run_id, callback) == "success":
         print("Source release succeeded. No local upload or new workflow needed.")
         return
     subprocess.run(["git", "fetch", "origin", "beta"], check=True)
@@ -201,11 +249,7 @@ def resume(args):
     print(f"Eligible: Beta {args.version}, source {sha}", flush=True)
     if not args.publish:
         return
-    directory = args.directory or Path(tempfile.mkdtemp(prefix="jlshell-beta-"))
-    print(f"Local output: {directory}", flush=True)
-    if not args.directory:
-        subprocess.run(["bash", ".github/scripts/package_release_mac_local.sh", args.version, sha,
-                        directory], check=True)
+    directory = args.directory or local_package(args.version, sha)
     if (directory / "mac-source.txt").read_text().strip() != sha:
         raise ValueError("Local build is from a different commit")
     mac = directory / f"JLShell-{args.version}-mac.zip"

@@ -1,10 +1,12 @@
 import hashlib
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
-from resume_beta import download, draft_asset, remove_staging, validate_run, validate_tree
+from resume_beta import (download, draft_asset, mac_queue_expired, remove_staging, resume,
+                         validate_run, validate_tree)
 
 
 class ResumeBetaTest(unittest.TestCase):
@@ -23,6 +25,46 @@ class ResumeBetaTest(unittest.TestCase):
             {"name": "Create Release", "conclusion": "skipped"},
             {"name": "Upload OSS and Notify Website", "conclusion": "skipped"},
         ]
+
+    def queued_jobs(self):
+        return [dict(self.jobs[0], completed_at="1970-01-01T00:01:00Z"),
+                dict(self.jobs[3], status="queued", conclusion=None, runner_id=0,
+                     created_at="1970-01-01T00:00:10Z")]
+
+    def test_five_minutes_count_from_eligibility_or_later_job_creation(self):
+        jobs = self.queued_jobs()
+        self.assertFalse(mac_queue_expired(jobs, 359))
+        self.assertTrue(mac_queue_expired(jobs, 360))
+        jobs[1]["created_at"] = "1970-01-01T00:02:00Z"
+        self.assertFalse(mac_queue_expired(jobs, 419))
+        self.assertTrue(mac_queue_expired(jobs, 420))
+
+    def test_no_early_build_for_running_assigned_or_unvalidated_jobs(self):
+        validation, mac = self.queued_jobs()
+        for change in ({"status": "in_progress"}, {"status": "completed"}, {"runner_id": 321}):
+            self.assertFalse(mac_queue_expired([validation, mac | change], 999))
+        self.assertFalse(mac_queue_expired([mac], 999))
+        self.assertFalse(mac_queue_expired([validation], 999))
+
+    @patch("resume_beta.time.sleep")
+    @patch("resume_beta.subprocess.run")
+    @patch("resume_beta.local_package")
+    @patch("resume_beta.api")
+    def test_queue_prebuild_only_once_and_no_duplicate_cloud_release(self, api, package, command, sleep):
+        active = dict(self.run, status="in_progress", conclusion=None)
+        package.return_value = Path("/tmp/test-mac")
+        args = Namespace(run_id=123, version="0.3.6", publish=True, directory=None)
+        api.side_effect = [active, {"jobs": self.queued_jobs()}, active, dict(self.run, conclusion="success")]
+        resume(args)
+        package.assert_called_once_with(args.version, self.run["head_sha"])
+        self.assertEqual(args.directory, package.return_value)
+        self.assertEqual(command.call_count, 2)  # fetch and verify commit ancestry only
+
+    @patch("resume_beta.watch", return_value="success")
+    def test_no_queue_hook_for_checks_or_existing_directory(self, watch):
+        for publish, directory in ((False, None), (True, Path("/tmp/existing"))):
+            resume(Namespace(run_id=123, version="0.3.6", publish=publish, directory=directory))
+            watch.assert_called_with(123, None)
 
     def test_mac_failure_or_cancellation_returns_original_commit(self):
         for result in ("failure", "cancelled"):
