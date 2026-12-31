@@ -29,6 +29,10 @@ public interface CredentialDao {
             "private_key_path=:privateKeyPath, updated_at=:updatedAt WHERE id=:id")
     void update(@BindBean CredentialEntity entity);
 
+    @SqlUpdate("DELETE FROM credentials WHERE id = :id AND NOT EXISTS " +
+            "(SELECT 1 FROM connections WHERE credential_id = :id)")
+    void deleteIfUnused(@Bind("id") String id);
+
     @SqlUpdate("DELETE FROM credentials WHERE id = :id")
     void deleteById(@Bind("id") String id);
 }

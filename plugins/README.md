@@ -272,3 +272,9 @@ Session 和 Program 插件通过 `context.fonts()` 读取终端、界面字体�
 `plugin-file-preview` 为独立 PROGRAM 插件，提供本地/SFTP 小文本高亮编辑、保存前左右对比、
 版本冲突检查和备份，以及常用图片预览。使用公共 SDK 2.1.0，要求宿主 0.2.4 Beta+。
 构建、安装、格式范围和大小限制见 [插件说明](plugin-file-preview/README.md)。
+
+## 连接扩展包
+
+[`plugin-connection-pack`](plugin-connection-pack/README.md) 是独立安装的 PROGRAM 插件。
+启用后，新建和编辑连接的类型栏增加 XDMCP、RDP、VNC、FTP、SFTP、文件、浏览器、Mosh 和 AWS S3。
+所有客户端都在工作台标签内运行。浏览器限静态网页。构建工具、支持的平台和服务端要求见插件说明。在桌面工程根目录运行 `mvn -Pwith-plugins -pl plugins/plugin-connection-pack -am clean verify` 构建本机版。

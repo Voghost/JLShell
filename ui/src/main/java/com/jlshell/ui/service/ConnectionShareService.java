@@ -54,6 +54,9 @@ public class ConnectionShareService {
     }
 
     public String exportShareText(ConnectionFormData form, char[] shareCode) {
+        if (form.connectionType() != ConnectionType.SSH) {
+            throw new IllegalArgumentException("Connection share v1 only supports SSH");
+        }
         validateShareCode(shareCode);
         try {
             byte[] salt = randomBytes(SALT_BYTES);

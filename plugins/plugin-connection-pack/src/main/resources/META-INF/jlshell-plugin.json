@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "com.jlshell.connection-pack",
+  "version": "1.1.0",
+  "scope": "PROGRAM",
+  "entrypoint": "com.jlshell.connectionpack.ConnectionPackPlugin",
+  "defaultLocale": "zh-CN",
+  "displayName": "连接扩展包",
+  "description": "在 JLShell 内使用远程桌面、文件传输、网页浏览、Mosh 和 AWS S3，无需另装客户端。",
+  "translations": {
+    "en": {
+      "displayName": "Connection Pack",
+      "description": "Remote desktops, file transfers, browsing, Mosh and AWS S3 in JLShell without external clients."
+    }
+  },
+  "author": "JLShell",
+  "license": "MIT",
+  "repository": "https://github.com/Voghost/JLShell",
+  "minHostVersion": "0.3.11",
+  "maxHostVersion": ""
+}

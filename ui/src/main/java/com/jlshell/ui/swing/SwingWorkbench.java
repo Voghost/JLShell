@@ -1667,6 +1667,10 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private Icon connectionIcon(String id) {
         var profile = profilesById.get(id);
+        if (profile != null && profile.iconKey().isEmpty() && profile.connectionType() != ConnectionType.SSH
+                && profile.connectionType() != ConnectionType.LOCAL_SHELL) {
+            return ConnectionIcons.protocol(profile.connectionType(), profile.options().getOrDefault("kind", ""));
+        }
         return ConnectionIcons.icon(profile == null ? "" : profile.iconKey(), systems.get(id));
     }
 
@@ -1745,7 +1749,7 @@ public final class SwingWorkbench implements AutoCloseable {
         for (var profile : profiles) {
             profilesById.put(profile.id(), profile);
             var os = detected.get(profile.id());
-            systems.put(profile.id(), os == null || profile.connectionType() == ConnectionType.LOCAL_SHELL
+            systems.put(profile.id(), os == null || profile.connectionType() != ConnectionType.SSH
                     ? ConnectionSystem.guess(profile) : os);
         }
         folderHierarchy = FolderHierarchy.from(folders);
@@ -3586,7 +3590,7 @@ public final class SwingWorkbench implements AutoCloseable {
             if (items.stream().anyMatch(item -> (item instanceof SidebarItem.FolderItem) != folder)) return null;
             String ids = items.stream().filter(SidebarItem.ConnectionItem.class::isInstance)
                     .map(SidebarItem.ConnectionItem.class::cast)
-                    .filter(c -> c.connectionType() != ConnectionType.LOCAL_SHELL)
+                    .filter(c -> c.connectionType() == ConnectionType.SSH)
                     .map(c -> String.valueOf(c.id())).collect(java.util.stream.Collectors.joining("\n"));
             return new java.awt.datatransfer.Transferable() {
                 public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() {

@@ -93,6 +93,9 @@ public class DatabaseFactory {
                 if (!columns.contains("tags")) {
                     handle.execute("ALTER TABLE connections ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
                 }
+                if (!columns.contains("connection_options")) {
+                    handle.execute("ALTER TABLE connections ADD COLUMN connection_options TEXT NOT NULL DEFAULT '{}'");
+                }
                 if (!columns.contains("icon_key")) {
                     handle.execute("ALTER TABLE connections ADD COLUMN icon_key TEXT NOT NULL DEFAULT ''");
                 }
@@ -167,6 +170,7 @@ public class DatabaseFactory {
                     "default_remote_path      TEXT," +
                     "favorite                 INTEGER NOT NULL DEFAULT 0," +
                     "connection_type          TEXT    DEFAULT 'SSH'," +
+                    "connection_options       TEXT    NOT NULL DEFAULT '{}'," +
                     "project_id               TEXT    REFERENCES projects(id)," +
                     "folder_id                TEXT    REFERENCES connection_folders(id)," +
                     "credential_id            TEXT    REFERENCES credentials(id)," +
@@ -177,11 +181,11 @@ public class DatabaseFactory {
             // 3. 复制数据：先不带 vault_entry_id（该列在旧表中不存在）
             h.execute("INSERT INTO connections_new (id, display_name, host, port, username, " +
                     "authentication_type, host_key_verification_mode, description, tags, icon_key, default_remote_path, " +
-                    "favorite, connection_type, project_id, folder_id, credential_id, " +
+                    "favorite, connection_type, connection_options, project_id, folder_id, credential_id, " +
                     "created_at, updated_at) " +
                     "SELECT id, display_name, host, port, username, " +
                     "authentication_type, host_key_verification_mode, description, tags, icon_key, default_remote_path, " +
-                    "favorite, connection_type, project_id, folder_id, credential_id, " +
+                    "favorite, connection_type, connection_options, project_id, folder_id, credential_id, " +
                     "created_at, updated_at FROM connections");
 
             // 4. 将迁移映射的 vault_entry_id 写入新表

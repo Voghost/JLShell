@@ -350,6 +350,11 @@ public class ProgramPluginManager {
         }
     }
 
+    /** Already activated providers only. No lazy disk scan, disabled or policy-denied instances. */
+    public Map<String, JlShellProgramPlugin> activePlugins() {
+        return Map.copyOf(active);
+    }
+
     public List<ProgramPluginDescriptor> getAvailablePlugins() {
         ensureLoaded();
         return plugins.stream().filter(descriptor -> isPluginEnabled(descriptor.id())).toList();

@@ -187,6 +187,32 @@
                                         <exclude>META-INF/*.RSA</exclude>
                                     </excludes>
                                 </filter>
+                                <!-- Keep the Telnet client and its shared I/O classes, not the other protocol stacks. -->
+                                <filter>
+                                    <artifact>commons-net:commons-net</artifact>
+                                    <includes>
+                                        <include>org/apache/commons/net/*.class</include>
+                                        <include>org/apache/commons/net/telnet/**</include>
+                                        <include>org/apache/commons/net/io/**</include>
+                                        <include>org/apache/commons/net/util/ListenerList.class</include>
+                                        <include>org/apache/commons/net/util/NetConstants.class</include>
+                                        <include>META-INF/LICENSE*</include>
+                                        <include>META-INF/NOTICE*</include>
+                                    </includes>
+                                </filter>
+                                <!-- The universal update JAR supports the four desktop targets. -->
+                                <filter>
+                                    <artifact>com.fazecast:jSerialComm</artifact>
+                                    <includes>
+                                        <include>com/fazecast/**</include>
+                                        <include>OSX/aarch64/libjSerialComm.jnilib</include>
+                                        <include>OSX/x86_64/libjSerialComm.jnilib</include>
+                                        <include>Windows/x86_64/jSerialComm.dll</include>
+                                        <include>Linux/x86_64/libjSerialComm.so</include>
+                                        <include>META-INF/LICENSE*</include>
+                                        <include>META-INF/NOTICE*</include>
+                                    </includes>
+                                </filter>
                             </filters>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
