@@ -3,6 +3,10 @@ package com.jlshell.plugin.api;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import java.util.Locale;
+import java.util.List;
+
+import com.jlshell.plugin.api.connection.ConnectionEndpoint;
+import com.jlshell.plugin.api.connection.ConnectionKind;
 
 import com.jlshell.plugin.api.security.PluginAccessPolicyProvider;
 
@@ -41,6 +45,24 @@ public interface JlShellProgramPlugin {
      */
     default Supplier<JComponent> preferencesView(ProgramPluginContext context) {
         return null;
+    }
+
+    /** Pure, localized metadata. No I/O or external application discovery here. */
+    default List<ConnectionKind> connectionKinds(Locale locale) {
+        return List.of();
+    }
+
+    /** Fast, side-effect-free validation on the EDT. Throw a localized error without sensitive data. */
+    default void validateConnection(ConnectionEndpoint endpoint, Locale locale) throws IllegalArgumentException {
+    }
+
+    /**
+     * Create one independent tab on the EDT after explicit user action. Start I/O on workers.
+     * Return a fresh JComponent implementing AutoCloseable. Its idempotent close runs on the
+     * EDT when the tab closes. Also release active connections on plugin deactivation.
+     */
+    default JComponent connectionView(ConnectionEndpoint endpoint, Locale locale) {
+        throw new UnsupportedOperationException();
     }
 
     /** Optional Swing workbench. The host calls the supplier on the EDT. */

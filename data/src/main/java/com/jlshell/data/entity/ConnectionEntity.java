@@ -3,7 +3,7 @@ package com.jlshell.data.entity;
 import com.jlshell.core.model.ConnectionType;
 
 /**
- * SSH 连接配置实体（纯 POJO，由 JDBI 映射）。
+ * 连接配置实体（纯 POJO，由 JDBI 映射）。
  */
 public class ConnectionEntity extends AbstractAuditableEntity {
 
@@ -19,6 +19,7 @@ public class ConnectionEntity extends AbstractAuditableEntity {
     private String defaultRemotePath;
     private boolean favorite;
     private ConnectionType connectionType = ConnectionType.SSH;
+    private String connectionOptions = "{}";
 
     // FK 字段，由 JDBI 直接映射（列名: project_id, folder_id, credential_id, vault_entry_id）
     private String projectId;
@@ -61,6 +62,9 @@ public class ConnectionEntity extends AbstractAuditableEntity {
 
     public ConnectionType getConnectionType() { return connectionType; }
     public void setConnectionType(ConnectionType connectionType) { this.connectionType = connectionType; }
+
+    public String getConnectionOptions() { return connectionOptions; }
+    public void setConnectionOptions(String connectionOptions) { this.connectionOptions = connectionOptions; }
 
     public String getProjectId() { return projectId; }
     public void setProjectId(String projectId) { this.projectId = projectId; }

@@ -785,12 +785,106 @@ class SwingSftpBrowserTest {
         menu.setVisible(false);
     }
 
+    @Test void cancelsPendingDirectoryScanWithoutWaitingForTheServer() throws Exception {
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        var started = new CompletableFuture<Void>();
+        var slow = new CompletableFuture<RemoteDirectoryListing>();
+        when(service.listDirectory(session, "/remote")).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote", List.of(dir("/remote/src", "src")))));
+        when(service.listDirectory(session, "/remote/src")).thenAnswer(call -> {
+            started.complete(null);
+            return slow;
+        });
+        var browser = edt(() -> new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary));
+        try {
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            var download = (JButton) named(browser, "sftp.download");
+            await(() -> remote.getRowCount() == 1);
+            edt(() -> { remote.setRowSelectionInterval(0, 0); download.doClick(); return null; });
+            started.get(5, TimeUnit.SECONDS);
+            edt(() -> { ((JButton) named(browser, "sftp.cancel")).doClick(); return null; });
+            await(() -> download.isEnabled() && "Transfer cancelled".equals(((JLabel) named(browser, "sftp.status")).getText()));
+            assertFalse(Files.exists(temporary.resolve("src")));
+            verify(service, never()).download(any(), any(), any());
+        } finally {
+            slow.complete(new RemoteDirectoryListing("/remote/src", List.of()));
+            edt(() -> { browser.close(); return null; });
+        }
+    }
+
+    @Test void downloadsFolderFromToolbarAndPromptsBeforeReplacingNestedFileOnDrop() throws Exception {
+        var session = mock(SshSession.class);
+        when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
+        var service = mock(SftpService.class);
+        when(service.listDirectory(eq(session), anyString())).thenAnswer(call -> {
+            assertFalse(SwingUtilities.isEventDispatchThread());
+            String path = call.getArgument(1);
+            return CompletableFuture.completedFuture(new RemoteDirectoryListing(path, switch (path) {
+                case "/remote" -> List.of(dir("/remote/src", "src"), file("/remote/notes.txt", "notes.txt"));
+                case "/remote/src" -> List.of(dir("/remote/src/empty","empty"), file("/remote/src/main.py", "main.py"));
+                case "/remote/src/empty" -> List.of();
+                default -> fail(path);
+            }));
+        });
+        when(service.download(eq(session), any(), any())).thenAnswer(call -> {
+            assertFalse(SwingUtilities.isEventDispatchThread());
+            TransferRequest request = call.getArgument(1);
+            Files.writeString(request.localPath(), request.remotePath());
+            return CompletableFuture.completedFuture(null);
+        });
+        var browser = edt(() -> new SwingSftpBrowser(session, service, new I18nService(Locale.ENGLISH), "/remote", temporary));
+        var frame = edt(() -> {
+            var owner = new JFrame();
+            owner.add(browser);
+            owner.setSize(820, 550);
+            owner.setVisible(true);
+            return owner;
+        });
+        try {
+            var remote = (JTable) named(browser, "sftp.remote.table");
+            var local = (JTable) named(browser, "sftp.local.table");
+            await(() -> remote.getRowCount() == 2);
+            edt(() -> {
+                remote.setRowSelectionInterval(0, 0);
+                assertTrue(named(browser, "sftp.download").isEnabled());
+                showContext(remote, 0);
+                for (String title : List.of("Download", "Download to folder…", "Prepare drag to file manager"))
+                    assertTrue(menuAction(title).enabled());
+                SwingUtilities.getWindowAncestor(popupList()).dispose();
+                remote.setRowSelectionInterval(0, 1);
+                ((JButton) named(browser, "sftp.download")).doClick();
+                return null;
+            });
+            await(() -> local.getRowCount() == 2 && browser.activeTransferDescription() == null);
+            assertTrue(Files.isDirectory(temporary.resolve("src/empty")));
+            Path localFile = temporary.resolve("src/main.py");
+            assertEquals("/remote/src/main.py", Files.readString(localFile));
+            assertEquals("/remote/notes.txt", Files.readString(temporary.resolve("notes.txt")));
+            Files.writeString(localFile, "local changes");
+            assertTrue(edt(() -> dropSelected(remote, local)));
+            await(() -> transferConfirmationIsShowing(frame));
+            edt(() -> {
+                var dialog = namedOwnedWindow(frame, "sftp.dropConfirmation");
+                ((JButton) named(dialog, "dialog.cancel")).doClick();
+                return null;
+            });
+            await(() -> !transferConfirmationIsShowing(frame));
+            assertEquals("local changes", Files.readString(localFile));
+            verify(service, times(2)).download(eq(session), any(), any());
+        } finally { edt(() -> { browser.close(); frame.dispose(); return null; }); }
+    }
+
     @Test void preparesMultipleRemoteFilesAsNativeDragFiles() throws Exception {
         var session = mock(SshSession.class);
         when(session.sessionId()).thenReturn(com.jlshell.core.model.SessionId.randomId());
         var service = mock(SftpService.class);
         when(service.listDirectory(eq(session), anyString())).thenReturn(CompletableFuture.completedFuture(
-                new RemoteDirectoryListing("/remote", List.of(file("/remote/a b.txt", "a b.txt"), file("/remote/中文.txt", "中文.txt")))));
+                new RemoteDirectoryListing("/remote", List.of(file("/remote/a b.txt", "a b.txt"), file("/remote/中文.txt", "中文.txt"),
+                        dir("/remote/folder", "folder")))));
+        when(service.listDirectory(session, "/remote/folder")).thenReturn(CompletableFuture.completedFuture(
+                new RemoteDirectoryListing("/remote/folder", List.of(file("/remote/folder/nested.txt", "nested.txt")))));
         when(service.download(eq(session), any(), any())).thenAnswer(call -> {
             TransferRequest request = call.getArgument(1);
             Files.writeString(request.localPath(), request.remotePath());
@@ -806,11 +900,11 @@ class SwingSftpBrowserTest {
         });
         try {
             var remote = (JTable) named(browser, "sftp.remote.table");
-            await(() -> remote.getRowCount() == 2);
+            await(() -> remote.getRowCount() == 3);
             var clipboard = new java.awt.datatransfer.Clipboard("JLShell native drag payload");
             var fileList = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
             edt(() -> {
-                remote.setRowSelectionInterval(0, 1);
+                remote.setRowSelectionInterval(0, 2);
                 showContext(remote, 0);
                 var prepare = menuAction("Prepare drag to file manager");
                 assertTrue(prepare.enabled());
@@ -824,9 +918,10 @@ class SwingSftpBrowserTest {
             });
             @SuppressWarnings("unchecked")
             var exported = (List<java.io.File>) clipboard.getData(fileList);
-            assertEquals(2, exported.size());
+            assertEquals(3, exported.size());
             for (var file : exported) {
-                assertEquals("/remote/" + file.getName(), Files.readString(file.toPath()));
+                if (file.isDirectory()) assertEquals("/remote/folder/nested.txt", Files.readString(file.toPath().resolve("nested.txt")));
+                else assertEquals("/remote/" + file.getName(), Files.readString(file.toPath()));
             }
             var uriList = new java.awt.datatransfer.DataFlavor("text/uri-list;class=java.lang.String");
             assertTrue(clipboard.getData(uriList).toString().contains("a%20b.txt"));

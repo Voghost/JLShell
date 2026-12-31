@@ -7,6 +7,7 @@ import com.jlshell.terminal.support.RefreshableTerminalPanel;
 import com.jlshell.ui.theme.GlassStyle;
 import javax.swing.*;
 import java.awt.Color;
+import java.awt.Dialog;
 import java.awt.GraphicsDevice;
 import java.awt.Window;
 import java.awt.event.*;
@@ -34,6 +35,12 @@ final class TerminalBackdrop {
         // all replace its native surface. Wait for the peer to settle, then rebind once.
         WindowAdapter lifecycle = new WindowAdapter() {
             @Override public void windowGainedFocus(WindowEvent e) { scheduleRestore(); }
+            @Override public void windowLostFocus(WindowEvent e) {
+                // Native modal dialogs (e.g. a plugin's file chooser) bypass SwingModalDialog.
+                if (layers != null && requested && hasModalChild()) {
+                    WindowsWorkbenchBorder.setOwnerBacking(root, true);
+                }
+            }
             @Override public void windowDeiconified(WindowEvent e) { recoverWindow(); }
             @Override public void windowStateChanged(WindowEvent e) { recoverWindow(); }
             @Override public void windowClosed(WindowEvent e) {
@@ -142,7 +149,27 @@ final class TerminalBackdrop {
                 root.setBorder(BorderFactory.createEmptyBorder());
             }
             layers = new WindowsWorkbenchLayers(window, header, status);
+            watchModalOwner(root, this::scheduleRestore);
         }
+    }
+
+    static void watchModalOwner(JRootPane root, Runnable restore) {
+        root.addPropertyChangeListener(SwingModalDialog.OWNER_BLOCKED, event -> {
+            // SwingModalDialog marks the owner before disabling it. On close it
+            // clears the mark before hiding the child, too early to remove the backing.
+            if (Boolean.TRUE.equals(event.getNewValue())) {
+                if (WorkbenchGlass.active(root)) WindowsWorkbenchBorder.setOwnerBacking(root, true);
+            } else {
+                restore.run();
+            }
+        });
+    }
+
+    private boolean hasModalChild() {
+        for (Window child : window.getOwnedWindows()) {
+            if (child instanceof Dialog dialog && dialog.isModal() && dialog.isShowing()) return true;
+        }
+        return false;
     }
 
     void update(TerminalColorScheme scheme) {
@@ -185,6 +212,12 @@ final class TerminalBackdrop {
     private void ready(long current, boolean active, Throwable error) {
         if (current != revision || !window.isDisplayable()) return;
         if (error != null) LoggerFactory.getLogger(TerminalBackdrop.class).warn("Terminal backdrop unavailable", error);
+        if (layers != null) {
+            // Only release the backing after apply() has restacked the material
+            // and rebound its effect, or restored the opaque peer on failure.
+            WindowsWorkbenchBorder.setOwnerBacking(root, active &&
+                    (Boolean.TRUE.equals(root.getClientProperty(SwingModalDialog.OWNER_BLOCKED)) || hasModalChild()));
+        }
         root.putClientProperty(RefreshableTerminalPanel.BACKDROP_ACTIVE, active);
         window.repaint();
     }

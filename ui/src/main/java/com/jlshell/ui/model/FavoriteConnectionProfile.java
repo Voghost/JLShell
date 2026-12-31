@@ -16,7 +16,6 @@ public record FavoriteConnectionProfile(
 ) {
 
     public String hostInfo() {
-        if (connectionType == ConnectionType.LOCAL_SHELL) return "Local Shell";
-        return host + ":" + port;
+        return ConnectionProfile.summary(connectionType == null ? null : connectionType.name(), host, port, "");
     }
 }

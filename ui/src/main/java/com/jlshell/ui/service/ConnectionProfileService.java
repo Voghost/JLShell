@@ -5,6 +5,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 import com.jlshell.core.model.ConnectionType;
 import com.jlshell.core.model.AuthenticationMethod;
@@ -34,6 +36,7 @@ import com.jlshell.plugin.api.event.ProjectDeletedEvent;
 import com.jlshell.plugin.api.event.ProjectUpdatedEvent;
 import com.jlshell.plugin.loader.PluginRuntimeServices;
 import com.jlshell.ui.model.ConnectionFormData;
+import com.jlshell.ui.model.ConnectionOptions;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.model.ConnectionTags;
 import com.jlshell.ui.model.FavoriteConnectionProfile;
@@ -91,7 +94,11 @@ public class ConnectionProfileService {
             String keyContent = null;
             AuthenticationType authType;
 
-            if (vaultEntryId != null) {
+            if (entity.getConnectionType() != null && entity.getConnectionType() != ConnectionType.SSH) {
+                // 老版本可能为本地连接留下存根或 SSH 凭据引用，打开表单时不能读取。
+                authType = AuthenticationType.PASSWORD;
+                plainPassword = plainPassphrase = privateKeyPath = null;
+            } else if (vaultEntryId != null) {
                 // 从凭据库加载
                 com.jlshell.ui.model.VaultEntryFormData vaultForm = vaultService.loadForm(vaultEntryId);
                 authType = vaultForm.authenticationType();
@@ -130,56 +137,41 @@ public class ConnectionProfileService {
                     vaultEntryId,
                     keyContent,
                     ConnectionTags.decode(entity.getTags()),
-                    entity.getIconKey()
+                    entity.getIconKey(),
+                    ConnectionOptions.decode(entity.getConnectionOptions())
             );
         });
     }
 
     public ConnectionProfile save(ConnectionFormData formData) {
-        ConnectionType connType = formData.connectionType() != null ? formData.connectionType() : ConnectionType.SSH;
-        if (connType == ConnectionType.SSH) {
-            validate(formData);
-        }
-        return doSave(formData);
+        return doSave(formData, false);
     }
 
-    /**
-     * 导入用：跳过密码/私钥的非空校验（导入时密码通常留空，用户后续补）。
-     * 仍要求 host + username 非空。只走 SSH 类型。
-     */
+    /** 项目导入只允许 SSH 缺少凭据，其他协议沿用正常的校验。 */
     public ConnectionProfile saveImported(ConnectionFormData formData) {
-        if (isBlank(formData.host()) || isBlank(formData.username())) {
-            throw new IllegalArgumentException("Host and username are required");
-        }
-        ConnectionFormData sshForm = formData.connectionType() == null
-                ? new ConnectionFormData(formData.id(), formData.displayName(), formData.host(), formData.port(),
-                        formData.username(), formData.authenticationType(), formData.password(),
-                        formData.privateKeyPath(), formData.passphrase(), formData.hostKeyVerificationMode(),
-                        formData.description(), formData.defaultRemotePath(), formData.favorite(),
-                        formData.projectId(), ConnectionType.SSH, formData.folderId(),
-                        formData.vaultEntryId(), formData.keyContent(), formData.tags(), formData.iconKey())
-                : formData;
-        return doSave(sshForm);
+        return doSave(formData, true);
     }
 
-    private ConnectionProfile doSave(ConnectionFormData formData) {
-        ConnectionType connType = formData.connectionType() != null ? formData.connectionType() : ConnectionType.SSH;
+    private ConnectionProfile doSave(ConnectionFormData formData, boolean imported) {
+        validate(formData, imported);
+        ConnectionType connType = formData.connectionType();
         boolean creating = formData.id() == null || formData.id().isBlank();
 
         ConnectionProfile saved = jdbi.inTransaction(h -> {
             ConnectionDao connDao = h.attach(ConnectionDao.class);
             CredentialDao credDao = h.attach(CredentialDao.class);
 
-            boolean isNew = formData.id() == null || formData.id().isBlank();
-            ConnectionEntity entity = isNew
+            ConnectionEntity entity = creating
                     ? new ConnectionEntity()
                     : connDao.findById(formData.id())
                     .orElseThrow(() -> new IllegalArgumentException("Connection not found: " + formData.id()));
 
+            String previousCredential = entity.getCredentialId();
             entity.setConnectionType(connType);
+            entity.setConnectionOptions(ConnectionOptions.encode(formData.options()));
             String displayName = formData.displayName();
             if (displayName == null || displayName.isBlank()) {
-                displayName = formData.host();
+                displayName = isBlank(formData.host()) ? connType.name() : formData.host();
             }
             entity.setDisplayName(displayName);
             entity.setFavorite(formData.favorite());
@@ -189,14 +181,14 @@ public class ConnectionProfileService {
             entity.setProjectId(blankToNull(formData.projectId()));
             entity.setFolderId(blankToNull(formData.folderId()));
 
-            if (connType == ConnectionType.SSH) {
-                entity.setHost(formData.host());
-                entity.setPort(formData.port());
-                entity.setUsername(formData.username());
-                entity.setAuthenticationType(formData.authenticationType());
-                entity.setHostKeyVerificationMode(formData.hostKeyVerificationMode().name());
-                entity.setDefaultRemotePath(blankToNull(formData.defaultRemotePath()));
+            entity.setHost(formData.host());
+            entity.setPort(formData.port());
+            entity.setUsername(formData.username());
+            entity.setAuthenticationType(formData.authenticationType());
+            entity.setHostKeyVerificationMode(formData.hostKeyVerificationMode().name());
+            entity.setDefaultRemotePath(blankToNull(formData.defaultRemotePath()));
 
+            if (connType == ConnectionType.SSH) {
                 // 设置凭据库引用
                 entity.setVaultEntryId(blankToNull(formData.vaultEntryId()));
 
@@ -205,7 +197,7 @@ public class ConnectionProfileService {
                     entity.setCredentialId(null);
                 } else {
                     // 手动输入：创建/更新 per-connection CredentialEntity
-                    CredentialEntity credential = isNew || entity.getCredentialId() == null
+                    CredentialEntity credential = creating || entity.getCredentialId() == null
                             ? new CredentialEntity()
                             : credDao.findById(entity.getCredentialId()).orElse(new CredentialEntity());
 
@@ -224,34 +216,25 @@ public class ConnectionProfileService {
                     entity.setCredentialId(credential.getId());
                 }
             } else {
-                // LOCAL_SHELL：清空 SSH 专用字段，保留一个存根凭证
-                entity.setHost("");
-                entity.setPort(0);
-                entity.setUsername("");
-                entity.setAuthenticationType(AuthenticationType.PASSWORD);
-                entity.setHostKeyVerificationMode(HostKeyVerificationMode.STRICT.name());
-                entity.setDefaultRemotePath(null);
-
-                if (entity.getCredentialId() == null) {
-                    CredentialEntity stub = new CredentialEntity();
-                    stub.setAuthenticationType(AuthenticationType.PASSWORD);
-                    stub.prepareInsert();
-                    credDao.insert(stub);
-                    entity.setCredentialId(stub.getId());
-                }
+                entity.setVaultEntryId(null);
+                entity.setCredentialId(null);
             }
 
-            if (isNew) {
+            if (creating) {
                 entity.prepareInsert();
                 connDao.insert(entity);
             } else {
                 entity.prepareUpdate();
                 connDao.update(entity);
+                if (connType != ConnectionType.SSH && previousCredential != null) {
+                    credDao.deleteIfUnused(previousCredential);
+                }
             }
 
             return toProfile(entity);
         });
-        if (creating) {
+        // The generic host event exposes a host name to all plugins, never plugin-specific URLs or files.
+        if (creating && connType != ConnectionType.EXTENSION) {
             PluginRuntimeServices.publish(new ConnectionCreatedEvent(
                     saved.id(), saved.projectId(), saved.displayName(), saved.host(), saved.port(), Instant.now()));
         }
@@ -479,6 +462,10 @@ public class ConnectionProfileService {
             ConnectionEntity entity = h.attach(ConnectionDao.class).findById(connectionId)
                     .orElseThrow(() -> new IllegalArgumentException("Connection not found: " + connectionId));
 
+            if (entity.getConnectionType() != null && entity.getConnectionType() != ConnectionType.SSH) {
+                throw new IllegalArgumentException("Only SSH profiles can create an SSH session");
+            }
+
             CredentialPayload credentialPayload;
             String vaultEntryId = entity.getVaultEntryId();
 
@@ -519,6 +506,17 @@ public class ConnectionProfileService {
                     HostKeyVerificationMode.valueOf(entity.getHostKeyVerificationMode())
             );
         });
+    }
+
+    /** Record a visit without copying commands, URLs or device paths into session history. */
+    public CompletableFuture<Void> trackTerminalSession(SessionId sessionId, ConnectionProfile profile,
+                                                        CompletableFuture<Void> termination, Executor executor) {
+        var opened = CompletableFuture.supplyAsync(
+                () -> recordSessionOpened(sessionId, profile.id(), profile.connectionType().name()), executor);
+        return opened.thenCompose(id -> termination.handleAsync((unused, error) -> {
+            recordSessionClosed(id, error == null ? SessionState.CLOSED : SessionState.FAILED, null, null);
+            return null;
+        }, executor));
     }
 
     public String recordSessionOpened(SessionId sessionId, String connectionId, String remoteAddress) {
@@ -596,7 +594,8 @@ public class ConnectionProfileService {
                 entity.getVaultEntryId(),
                 entity.getUpdatedAt() != null ? entity.getUpdatedAt() : Instant.EPOCH,
                 ConnectionTags.decode(entity.getTags()),
-                entity.getIconKey()
+                entity.getIconKey(),
+                ConnectionOptions.decode(entity.getConnectionOptions())
         );
     }
 
@@ -655,10 +654,23 @@ public class ConnectionProfileService {
         return String.join(" / ", parts);
     }
 
-    private void validate(ConnectionFormData formData) {
-        if (isBlank(formData.host()) || isBlank(formData.username())) {
-            throw new IllegalArgumentException("Host and username are required");
+    private void validate(ConnectionFormData formData, boolean imported) {
+        ConnectionType type = formData.connectionType();
+        if (type == ConnectionType.LOCAL_SHELL || type == ConnectionType.WSL) return;
+        if (isBlank(formData.host())) throw new IllegalArgumentException("A connection target is required");
+        if (formData.port() > 65535) throw new IllegalArgumentException("Invalid port");
+        if (type == ConnectionType.EXTENSION) {
+            if (isBlank(formData.options().get("provider")) || isBlank(formData.options().get("kind"))) {
+                throw new IllegalArgumentException("Missing connection provider or kind");
+            }
+            String target = formData.host().strip();
+            if (target.matches("(?i)^[a-z][a-z0-9+.-]*://[^/?#]*@.*")) {
+                throw new IllegalArgumentException("Do not include credentials in the target URL");
+            }
         }
+        if (type != ConnectionType.SSH) return;
+        if (isBlank(formData.username())) throw new IllegalArgumentException("Host and username are required");
+        if (imported) return;
         // 使用凭据库时不验证密码/密钥（由 vault 保证）
         if (formData.vaultEntryId() != null && !formData.vaultEntryId().isBlank()) {
             return;

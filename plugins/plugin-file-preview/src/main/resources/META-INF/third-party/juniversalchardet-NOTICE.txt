@@ -1,0 +1,5 @@
+juniversalchardet 2.5.0, distributed unmodified as part of the preview plugin.
+The source code and copyright notices are available at
+https://repo.maven.apache.org/maven2/com/github/albfernandez/juniversalchardet/2.5.0/juniversalchardet-2.5.0-sources.jar
+The library is available under the Mozilla Public License 1.1:
+https://www.mozilla.org/en-US/MPL/1.1/

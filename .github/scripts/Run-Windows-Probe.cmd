@@ -12,7 +12,13 @@ mkdir "%HOME_DIR%" || exit /b 2
 echo Running local UI tests. Leave this desktop unlocked and in the foreground.
 echo Results: %OUT%
 set "RC=0"
-set "LEAK="
+set "FAILED="
+set "CHECK=3"
+if /I "%~1"=="--snap" (
+    echo Follow the instructions in the workbench window. Test solid and glass modes.
+    set "CHECK=--snap"
+    goto workbench
+)
 for %%N in (1 2 3) do (
     echo Startup %%N of 3
     "%JAVA%" %FLAGS% "-Duser.home=%HOME_DIR%\startup" -cp "%CP%" com.jlshell.app.DesktopStartupSmokeTest$Probe > "%HOME_DIR%\startup-%%N.log" 2>&1
@@ -20,16 +26,17 @@ for %%N in (1 2 3) do (
     findstr /C:"operation=startup subject=desktop " /C:"DESKTOP_STARTUP_READY" "%HOME_DIR%\startup-%%N.log" > "%OUT%\startup-%%N.txt"
     findstr /C:"DESKTOP_STARTUP_READY" "%OUT%\startup-%%N.txt" >nul || set "RC=2"
 )
+:workbench
 for %%M in (solid glass) do (
-    echo Window transitions and sidebar drag - %%M
-    "%JAVA%" %FLAGS% "-Duser.home=%HOME_DIR%\%%M" -cp "%CP%" com.jlshell.app.WindowsWorkbenchProbe "%OUT%\%%M" %%M 3 > "%OUT%\%%M.log" 2>&1
+    echo Workbench - %%M
+    "%JAVA%" %FLAGS% "-Duser.home=%HOME_DIR%\%%M" -cp "%CP%" com.jlshell.app.WindowsWorkbenchProbe "%OUT%\%%M" %%M %CHECK% > "%OUT%\%%M.log" 2>&1
     if errorlevel 2 (
         set "RC=2"
     ) else if errorlevel 1 (
-        if not defined LEAK set "LEAK=1"
+        set "FAILED=1"
     )
 )
-if "%RC%"=="0" if defined LEAK set "RC=1"
+if "%RC%"=="0" if defined FAILED set "RC=1"
 > "%OUT%\exit-code.txt" echo %RC%
 echo Finished. Exit code %RC%.
 popd

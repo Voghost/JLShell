@@ -25,6 +25,8 @@ A modern cross-platform SSH/SFTP client built with native Swing, featuring an ID
 - Follow terminal directory (silent, session-scoped OSC 7 shell integration)
 
 ### Connection Management
+- Pick SSH, Telnet, Rsh, serial, local Shell, or WSL from the connection bar. Telnet and Rsh use plaintext. Rsh requires a reserved source port and server trust. WSL requires Windows with a Linux distribution installed.
+- The optional [Connection Pack](plugins/plugin-connection-pack/README.md) adds XDMCP, RDP, VNC, FTP, SFTP, local files, static web browsing, Mosh, and AWS S3 in workspace tabs without installing separate clients. SSH sessions keep their built-in SFTP browser.
 - Save and organize connections into **projects** and **folders** (nested, up to 5 levels)
 - Host key verification modes (auto-trust / ask on first connect / strict)
 - **Vault** — encrypted credential storage (AES-256-GCM) with optional master password

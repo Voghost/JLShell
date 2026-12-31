@@ -24,11 +24,11 @@ final class LargeTextSource {
     static final long LIMIT = 100L * 1024 * 1024;
     private static final int PAGE = 64 * 1024, SLOP = 4096, MAX_LINES = 4096;
     private static final int SEARCH_BLOCK = 1024 * 1024;
-    private static final Charset GB = Charset.forName("GB18030");
     private final FileRef file;
     private final ProgramPluginContext context;
-    private Stamp gbStamp;
-    private final int[] gbStarts = new int[(int) (LIMIT / PAGE) + 1];
+    private Stamp boundaryStamp;
+    private Charset boundaryCharset;
+    private final int[] starts = new int[(int) (LIMIT / PAGE) + 1];
 
     record Stamp(long size, String version) {}
     record Hit(long offset, int length) {}
@@ -103,29 +103,6 @@ final class LargeTextSource {
 
     private static IOException changed() { return new EOFException("文件内容已变化，请重新加载"); }
 
-    private static Charset bom(byte[] bytes) {
-        if (bytes.length < 2) return null;
-        int first = bytes[0] & 255, second = bytes[1] & 255;
-        if (first == 255 && second == 254) return UTF_16LE;
-        if (first == 254 && second == 255) return UTF_16BE;
-        if (first == 239 && second == 187 && bytes.length >= 3 && bytes[2] == (byte) 191) return UTF_8;
-        return null;
-    }
-
-    private static Charset detect(byte[] bytes) throws IOException {
-        var mark = bom(bytes);
-        if (mark != null) return mark;
-        var chars = CharBuffer.allocate(bytes.length);
-        for (var cs : new Charset[]{UTF_8, GB, ISO_8859_1}) {
-            // A sniff or a growing log may end halfway through the last character.
-            if (!cs.newDecoder().decode(ByteBuffer.wrap(bytes), chars.clear(), false).isError()) {
-                checkText(chars.flip());
-                return cs;
-            }
-        }
-        throw new IOException("无法识别文本编码");
-    }
-
     private static void checkText(CharSequence text) throws IOException {
         int controls = 0;
         int limit = Math.max(2, text.length() / 100);
@@ -136,59 +113,67 @@ final class LargeTextSource {
         }
     }
 
-    private static boolean wide(Charset cs) { return cs.equals(UTF_16BE) || cs.equals(UTF_16LE); }
-
     private static int width(byte[] data, int at, Charset cs) {
-        if (wide(cs)) return 2;
+        int stride = TextEncoding.stride(cs);
+        if (stride > 1) return stride;
         int first = data[at] & 255;
         if (first < 128) return 1;
         if (cs.equals(UTF_8)) return first >= 240 ? 4 : first >= 224 ? 3 : 2;
-        if (cs.equals(GB)) return at + 1 < data.length && data[at+1] >= '0' && data[at+1] <= '9' ? 4 : 2;
-        return 1;
+        return switch (cs.name()) {
+            case "GB18030" -> at + 1 < data.length && data[at+1] >= '0' && data[at+1] <= '9' ? 4 : 2;
+            case "Shift_JIS", "windows-31j" -> first >= 0xa1 && first <= 0xdf ? 1 : 2;
+            case "EUC-JP" -> first == 0x8f ? 3 : 2;
+            case "GBK", "GB2312", "Big5", "EUC-KR", "x-windows-949", "x-windows-950" -> 2;
+            default -> 1;
+        };
     }
 
-    // GB18030 can have ambiguous alignment arbitrarily far into a long line. When the
+    // DBCS encodings can have ambiguous alignment arbitrarily far into a long line. When the
     // lookbehind has no delimiter, walk from a verified boundary and retain only offsets.
-    private synchronized int gbStart(Stamp stamp, long base) throws Exception {
-        if (!stamp.equals(gbStamp)) {
-            gbStamp = stamp;
-            Arrays.fill(gbStarts, 0);
+    private synchronized int characterStart(Stamp stamp, long base, Charset cs) throws Exception {
+        if (!stamp.equals(boundaryStamp) || !cs.equals(boundaryCharset)) {
+            boundaryCharset = cs;
+            boundaryStamp = stamp;
+            Arrays.fill(starts, 0);
         }
         int slot = (int) (base / PAGE);
-        while (slot > 0 && (gbStarts[slot] == 0 || gbStarts[slot] > base)) slot--;
-        long pos = gbStarts[slot];
+        while (slot > 0 && (starts[slot] == 0 || starts[slot] > base)) slot--;
+        long pos = starts[slot];
         while (pos < base) {
             byte[] block = read(pos, Math.min(base, pos + SEARCH_BLOCK) + 1);
             int i = 0;
             while (i < block.length - 1) {
-                i += width(block, i, GB);
-                if (pos + i >= (slot + 1L) * PAGE) gbStarts[++slot] = (int) (pos + i);
+                i += width(block, i, cs);
+                if (pos + i >= (slot + 1L) * PAGE) starts[++slot] = (int) (pos + i);
             }
             pos += i;
         }
         return (int) (pos - base);
     }
 
-    /** Advance to a character boundary. The buffer starts at an even byte offset. */
+    /** Advance to a character boundary. The buffer starts on a multiple of four bytes. */
     private int align(Stamp stamp, long base, byte[] data, int at, Charset cs) throws Exception {
         if (at <= 0 || at >= data.length) return at;
         if (cs.equals(UTF_8)) {
             while (at < data.length && (data[at] & 0xc0) == 0x80) at++;
-        } else if (wide(cs)) {
+        } else if (TextEncoding.stride(cs) == 4) {
+            at = (at + 3) & ~3;
+        } else if (TextEncoding.stride(cs) == 2) {
             at += at & 1;
             if (at + 1 < data.length) {
                 int high = data[at + (cs.equals(UTF_16LE) ? 1 : 0)] & 255;
                 if (high >= 0xdc && high <= 0xdf) at += 2;
             }
-        } else if (cs.equals(GB)) {
+        } else if (TextEncoding.multibyte(cs)) {
             int i = at;
-            // Newlines, spaces, etc. cannot be continuation bytes in GB18030.
+            // Only trust delimiters that cannot be continuation bytes. GBK and Big5
+            // can include ASCII letters, and GB18030 also allows digits.
             while (i > 0) {
                 int b = data[i - 1] & 255;
-                if (b < 0x30 || b > 0x39 && b <= 0x7f) break;
+                if (b < 0x30) break;
                 i--;
             }
-            if (i == 0 && base > 0) i = gbStart(stamp, base);
+            if (i == 0 && base > 0) i = characterStart(stamp, base, cs);
             while (i < at) i += width(data, i, cs);
             at = i;
         }
@@ -198,6 +183,12 @@ final class LargeTextSource {
     private static int unit(byte[] data, int i, Charset cs) {
         if (cs.equals(UTF_16BE)) return (data[i] & 255) << 8 | (data[i+1] & 255);
         if (cs.equals(UTF_16LE)) return (data[i+1] & 255) << 8 | (data[i] & 255);
+        if (TextEncoding.stride(cs) == 4) {
+            int start = cs.name().equals("UTF-32LE") ? i : i + 3;
+            int next = start == i ? 1 : -1;
+            if ((data[start + next] | data[start + 2 * next] | data[start + 3 * next]) != 0) return -1;
+            return data[start] & 255;
+        }
         return data[i] & 255;
     }
 
@@ -208,7 +199,7 @@ final class LargeTextSource {
 
     /** Each fixed byte grid line moves to the next line ending within a bounded lookahead. */
     private int boundary(Stamp stamp, long base, byte[] data, int at, Charset cs) throws Exception {
-        int stride = wide(cs) ? 2 : 1;
+        int stride = TextEncoding.stride(cs);
         int stop = Math.min(at + SLOP, data.length);
         for (int i = at; i + stride <= stop; i += stride) {
             if (endsLine(data, i, cs, stride)) return i + stride;
@@ -224,7 +215,10 @@ final class LargeTextSource {
         long base = Math.max(0, grid - (target - grid < SLOP || size - grid < SLOP ? PAGE : 0));
         long lower = Math.max(0, base - SLOP);
         byte[] data = read(lower, Math.min(size, grid + PAGE + SLOP));
-        if (charset == null) charset = detect(lower == 0 ? data : read(0, Math.min(size, SLOP * 2)));
+        if (charset == null || lower == 0) {
+            byte[] sample = lower == 0 ? data : read(0, Math.min(size, SLOP * 2));
+            charset = TextEncoding.resolve(sample, charset, true);
+        }
         int start = base == 0 ? 0 : boundary(stamp, lower, data, (int) (base - lower), charset);
         int end = data.length;
         for (long n = base + PAGE; n < size - SLOP; n += PAGE) {
@@ -288,7 +282,7 @@ final class LargeTextSource {
     private static Page slice(Stamp stamp, long start, byte[] raw, Charset cs, long target) throws IOException {
         // Split dense pages at complete lines so millions of blank lines do not become Swing nodes.
         int begin = 0, lines = 0;
-        int stride = wide(cs) ? 2 : 1;
+        int stride = TextEncoding.stride(cs);
         for (int i = 0; i + stride <= raw.length; i += stride) {
             if (!endsLine(raw, i, cs, stride)) continue;
             if (++lines < MAX_LINES) continue;
@@ -301,7 +295,7 @@ final class LargeTextSource {
     }
 
     private static Page decode(Stamp stamp, long start, byte[] raw, Charset cs) throws IOException {
-        int skip = start == 0 && cs.equals(bom(raw)) ? (cs.equals(UTF_8) ? 3 : 2) : 0;
+        int skip = start == 0 ? TextEncoding.bomLength(raw, cs) : 0;
         var decoded = CharBuffer.allocate(raw.length);
         var input = ByteBuffer.wrap(raw, skip, raw.length - skip);
         var status = cs.newDecoder().decode(input, decoded, start + raw.length < stamp.size());
@@ -324,7 +318,7 @@ final class LargeTextSource {
                 text.append(c);
                 positions[text.length()] = positions[text.length() - 1];
                 c = decoded.charAt(++i);
-                if (wide(cs)) offset += 2;
+                if (TextEncoding.stride(cs) == 2) offset += 2;
             }
             text.append(c);
         }
@@ -344,7 +338,7 @@ final class LargeTextSource {
         checkLimit(stamp);
         if (query == null || query.isEmpty()) return null;
         if (query.length() > 4096) throw new IOException("搜索内容最多 4096 个字符");
-        if (charset == null) charset = detect(read(0, Math.min(stamp.size(), SLOP * 2)));
+        if (charset == null) charset = TextEncoding.resolve(read(0, Math.min(stamp.size(), SLOP * 2)), null, true);
         var pattern = new LiteralSearch(query);
         long split = forward ? Math.clamp(from, 0L, stamp.size()) : Math.clamp(from, -1L, stamp.size() - 1) + 1;
         Hit result = scan(stamp, charset, pattern, forward ? split : 0, forward ? stamp.size() : split, forward);
@@ -360,10 +354,10 @@ final class LargeTextSource {
             checkInterrupted();
             long lo = forward ? cursor : Math.max(start, cursor + 1 - SEARCH_BLOCK);
             long hi = forward ? Math.min(end, cursor + SEARCH_BLOCK) : cursor + 1;
-            long base = Math.max(0, lo - SLOP) & ~1L;
+            long base = Math.max(0, lo - SLOP) & ~3L;
             byte[] data = read(base, Math.min(stamp.size(), hi + overlap));
             int first = align(stamp, base, data, (int) (lo - base), charset);
-            if (base == 0 && charset.equals(bom(data))) first = Math.max(first, charset.equals(UTF_8) ? 3 : 2);
+            if (base == 0) first = Math.max(first, TextEncoding.bomLength(data, charset));
             int last = align(stamp, base, data, (int) (hi - base), charset);
             if (last > first) {
                 var buffer = CharBuffer.allocate(data.length);

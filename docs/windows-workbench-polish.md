@@ -17,6 +17,13 @@
 - https://github.com/JetBrains/intellij-community/blob/master/platform/platform-impl/src/com/intellij/ide/ui/laf/LafManagerImpl.kt
 - https://github.com/JetBrains/JetBrainsRuntime
 
+## Windows 主窗口贴靠与圆角
+
+- 双击标题栏空白处或点击最大化按钮切换最大化与还原。最大化时拖动标题栏可还原，拖到顶部可最大化，左右边缘可分屏。Windows 11 的悬停布局菜单和顶部布局条由系统版本及「多任务处理」设置决定。
+- 普通装饰窗口继续由 FlatLaf 管理。毛玻璃和 Windows 10 实色兼容模式的无装饰主窗口使用 Windows 原生标题栏命中测试。系统处理空白区拖动，菜单、会话切换、窗口按钮和调整尺寸的边缘继续响应原有操作。Windows 11 最大化和还原按钮按[微软贴靠布局说明](https://learn.microsoft.com/zh-cn/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)返回 `HTMAXBUTTON`。系统接口不可用时保留手动拖动和拖动还原。
+- Windows 主窗口允许缩到 500 × 360 逻辑像素。空间不足时折叠菜单、缩短项目和会话标题。左右工具同时打开且宽度不足时临时收起左栏，拉宽后恢复。
+- 毛玻璃主窗口在标题栏、按钮和状态栏之后绘制四角，按设备像素填补缝隙并平滑边缘。最大化和全屏时保持直角。
+
 ## Windows 10 自动兼容
 
 Windows 10 的部分虚拟桌面在打开菜单时会重新绘制系统标题栏。此时，给带原生边框的窗口裁剪圆角仍可能露出两侧和底部的灰边。
@@ -96,6 +103,15 @@ Windows 自绘边框保留 FlatLaf 的八方向命中和最小尺寸判断。毛
 
 也可以把第 1 步生成的 ZIP 和同目录的 `Run-JLShell-Test-<摘要前十位>.cmd` 一起放在可信的可写共享目录。在对应虚拟机桌面运行该 CMD，脚本会将指定压缩包复制到本地独立临时目录，核验 SHA-256，解压运行，并把这一轮的结果 ZIP 写回共享目录。文件名中包含测试包摘要前缀、随机编号和 Windows 构建号。原始文件保留在该虚拟机的 `%TEMP%` 目录。请勿从不可信的共享位置运行脚本。
 
+### 在 Windows 10 和 11 上手动验证贴靠
+
+解压上述测试包后，在 Windows 交互桌面运行 `Run-Windows-Probe.cmd --snap`。从源码测试也可在[本地调试说明](windows-local-debug-handoff.md#复现与测量)的 PowerShell 命令中把 `WindowsWorkbenchProbe` 的最后一个参数 `3` 改成 `--snap`。此模式只记录测试窗口的命中结果、系统状态和边界，不截屏、不接管鼠标。普通测试及 SSH 自动复测仍沿用原流程。
+
+1. 在「设置 → 系统 → 多任务处理」确认贴靠窗口已开启。Windows 11 还需按需开启悬停最大化按钮和拖动到屏幕顶部显示布局的选项。测试时使用主屏，建议暂时只用一个显示器。分别在实色和毛玻璃窗口跟随蓝色提示操作，每一步限时 45 秒。
+2. 先点击最大化、还原按钮，再两次双击标题栏空白处。Windows 11 可先悬停最大化和还原按钮，目视确认系统布局菜单出现。Windows 10 无需检查该菜单。
+3. 拖动到顶边最大化，向下拖回屏幕中央还原，再依次拖至左、右边缘分屏。出现贴靠助手时按 Esc，等待每次操作的提示变化。Windows 11 在支持顶部布局的系统上还要目视检查拖到顶部时的布局入口。
+4. 查看 `results-*\solid.log` 和 `results-*\glass.log` 的 `PROBE snap` 行。普通和最大化状态下，标题空白处应返回 `HTCAPTION=2`，菜单按钮应返回 `HTCLIENT=1`，Windows 11 的最大化和还原按钮应返回 `HTMAXBUTTON=9`。Windows 10 按钮也可返回 1。八个步骤均完成且命中正确时退出码为 0。命中不符记为 1，超时或环境不满足记为 2。日志不能判断系统弹层的实际显示效果，需另行记录目视结果。
+
 ### 从 Mac 或 Linux 通过 SSH 自动复测
 
 确认已通过可信渠道核对主机指纹，SSH 和 SFTP 都可用密钥登录同一 Windows 测试账号，且 SFTP 的初始目录是该账号的用户目录。该账号需要能创建自己的临时任务。运行前登录并解锁 Windows 主屏，在本机桌面端仓库执行以下命令。将 `win-test` 换成连接别名或 `用户@主机`，文件名换成上面第 1 步生成的本地测试 ZIP。
@@ -116,6 +132,14 @@ python3 .github/scripts/run_windows_probe.py win-test dist/windows-probe.zip
 - 实际 Swing 窗口回归覆盖同名同地址不同 ID 的目标定位、折叠父目录展开、过滤清除、hover 像素与选中项隔离、分隔条拖动及主题更新。
 - Preview Windows job 执行相同 UI 回归，并上传 Windows 菜单实际截图与测试报告；Windows 专属断言检查不透明窗口和可用中文字体的回退。
 - 本机为 macOS，Windows 实际渲染需以 Windows runner 和用户显示器上的结果为准；远程 runner 的字体安装、ClearType 与 DPI 不一定与用户机器一致。
+
+## 打开弹窗时主窗口透出桌面
+
+Windows 毛玻璃使用独立窗口绘制。打开「新建连接」等弹窗时，系统可能改变父窗口和毛玻璃的前后顺序。父窗口禁用期间，工作台在内容下方补一层不透明的主题底色，已绘制的文字、终端、插件和圆角保持原样。子弹窗沿用自己的毛玻璃设置。关闭弹窗后，父窗口等窗口层次稳定再恢复毛玻璃。原生效果不可用时沿用实色回退。
+
+复测时把工作台放在文字清晰的网页前，调高工作台透明度，反复打开和取消「新建连接」，再从设置中打开第二层弹窗。每次只关闭最上层，观察仍被阻止操作的窗口是否透出网页文字。最后一个弹窗关闭后应恢复原来的透明度。普通窗口和最大化窗口分别检查一次。
+
+`WindowsWorkbenchBorderTest` 检查深浅主题下前景像素和底色。`WindowsWindowCornersTest.glassSoftensDesktopDetailOnScreen` 在 Windows 交互桌面上临时隐藏主窗口的毛玻璃层，对比背景条纹与关闭后的透光效果。运行后者需启用系统透明效果并传入 `-Djlshell.ui.smoke=true`。
 
 ## 弹窗关闭后的闪烁与最小化
 

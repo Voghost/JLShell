@@ -18,7 +18,7 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
     private volatile boolean active;
     public String id() { return "com.jlshell.file-preview"; }
     public String displayName() { return "文件预览与编辑"; }
-    public String version() { return "1.1.1"; }
+    public String version() { return "1.1.2"; }
     public String author() { return "JLShell"; }
     public String minHostVersionInclusive() { return "0.2.4"; }
     public String description() { return "本地与 SFTP 代码高亮、日志跟随与搜索、保存前对比和图片预览。"; }
@@ -92,6 +92,8 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
     }
     static String message(Throwable error) {
         while ((error instanceof CompletionException || error instanceof ExecutionException) && error.getCause() != null) error = error.getCause();
+        if (error instanceof java.nio.charset.CharacterCodingException)
+            return "无法使用当前编码完整读取文件，请选择其他编码。";
         return Objects.toString(error.getMessage(), error.getClass().getSimpleName());
     }
     public void deactivate() {
@@ -147,7 +149,8 @@ public final class FilePreviewPlugin implements JlShellProgramPlugin {
                     return;
                 }
             }
-            display(new PagedTextView(file, store, context, executor, follow, this::display));
+            var selected = body instanceof TextEditor editor ? editor.selectedEncoding() : null;
+            display(new PagedTextView(file, store, context, executor, follow, selected, this::display));
         }
         private void display(JComponent view) {
             releaseBody();

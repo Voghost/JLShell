@@ -2,10 +2,13 @@ package com.jlshell.preview;
 
 import com.jlshell.plugin.api.ui.FontSpec;
 import java.awt.*;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.io.File;
 import java.util.Locale;
 import java.util.regex.Pattern;
 import javax.swing.*;
+import javax.swing.text.StyleContext;
 import org.fife.ui.rsyntaxtextarea.*;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import static org.fife.ui.rsyntaxtextarea.SyntaxConstants.*;
@@ -85,7 +88,8 @@ final class CodeEditors {
         var editor = new RSyntaxTextArea();
         String style = syntax(name);
         PreviewTokens.install(editor, style);
-        editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, Math.max(13, UIManager.getFont("Label.font").getSize())));
+        font(editor, Font.MONOSPACED, Math.max(13, UIManager.getFont("Label.font").getSize()));
+        installZoom(editor);
         editor.setMargin(new Insets(8, 10, 8, 10));
         editor.setCodeFoldingEnabled(editable && !PreviewTokens.LOG.equals(style));
         editor.setMarkOccurrences(false);
@@ -157,6 +161,11 @@ final class CodeEditors {
             scheme.getStyle(Token.LITERAL_NUMBER_DECIMAL_INT).foreground = new Color(dark ? 0xefb974 : 0x945307);
             scheme.getStyle(Token.ANNOTATION).foreground = new Color(dark ? 0xc9adff : 0x7945a9);
             PreviewTokens.theme(palette.scheme, editor.getSyntaxEditingStyle(), dark);
+            // Theme XML may provide a physical font for a token (notably comments).
+            // Preserve bold/italic while keeping the same fallback faces as the editor.
+            for (var token : scheme.getStyles()) {
+                if (token != null && token.font != null) token.font = editor.getFont().deriveFont(token.font.getStyle());
+            }
             palette.apply(editor);
             editor.setBackground(background);
             editor.setForeground(palette.caretColor);
@@ -165,7 +174,52 @@ final class CodeEditors {
         } catch (java.io.IOException error) { /* Keep the editor's usable default theme. */ }
     }
     static void font(RSyntaxTextArea editor, FontSpec spec) {
-        editor.setFont(new Font(spec.systemDefault() ? Font.MONOSPACED : spec.family(), Font.PLAIN,
-                Math.max(8, (int) Math.round(spec.size()))));
+        font(editor, spec.systemDefault() ? Font.MONOSPACED : spec.family(), Math.max(8, (int) Math.round(spec.size())));
+    }
+
+    private static void font(RSyntaxTextArea editor, String family, int size) {
+        // A physical terminal TTF often lacks Han glyphs. Swing's composite font
+        // retains its Latin face while using the platform's CJK fallback.
+        var styles = StyleContext.getDefaultStyleContext();
+        Font font = styles.getFont(family, Font.PLAIN, size);
+        if (!font.canDisplay('中') || font.getFamily(Locale.ROOT).equals(Font.DIALOG)) {
+            var logical = styles.getFont(Font.MONOSPACED, Font.PLAIN, size);
+            if (logical.canDisplay('中')) font = logical;
+            else if (!font.canDisplay('中')) {
+                for (String candidate : new String[]{Font.DIALOG, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC"}) {
+                    var fallback = styles.getFont(candidate, Font.PLAIN, size);
+                    if (fallback.canDisplay('中')) { font = fallback; break; }
+                }
+            }
+        }
+        editor.putClientProperty("preview.baseSize", size);
+        editor.setFont(font.deriveFont((float) size));
+    }
+
+    static int shortcut() {
+        return GraphicsEnvironment.isHeadless() ? InputEvent.CTRL_DOWN_MASK
+                : Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+    }
+
+    private static void installZoom(RSyntaxTextArea editor) {
+        int menu = shortcut();
+        for (int key : new int[]{KeyEvent.VK_EQUALS, KeyEvent.VK_PLUS, KeyEvent.VK_ADD}) {
+            editor.registerKeyboardAction(e -> zoom(editor, 1), KeyStroke.getKeyStroke(key, menu), JComponent.WHEN_FOCUSED);
+        }
+        editor.registerKeyboardAction(e -> zoom(editor, 1),
+                KeyStroke.getKeyStroke(KeyEvent.VK_EQUALS, menu | InputEvent.SHIFT_DOWN_MASK), JComponent.WHEN_FOCUSED);
+        for (int key : new int[]{KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT}) {
+            editor.registerKeyboardAction(e -> zoom(editor, -1), KeyStroke.getKeyStroke(key, menu), JComponent.WHEN_FOCUSED);
+        }
+        editor.registerKeyboardAction(e -> zoom(editor, 0), KeyStroke.getKeyStroke(KeyEvent.VK_0, menu), JComponent.WHEN_FOCUSED);
+    }
+
+    private static void zoom(RSyntaxTextArea editor, int delta) {
+        int size = delta == 0 ? (int) editor.getClientProperty("preview.baseSize")
+                : Math.clamp(editor.getFont().getSize() + delta, 8, 64);
+        editor.setFont(editor.getFont().deriveFont((float) size));
+        if (SwingUtilities.getAncestorOfClass(RTextScrollPane.class, editor) instanceof RTextScrollPane scroll) {
+            scroll.getGutter().setLineNumberFont(editor.getFont());
+        }
     }
 }

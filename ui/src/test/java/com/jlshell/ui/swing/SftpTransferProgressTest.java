@@ -30,6 +30,23 @@ class SftpTransferProgressTest {
         });
     }
 
+    @Test void folderProgressAdjustsTotalsWhenAFileSizeChangesAndCountsEmptyFolders() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), bytes -> bytes + " B", error -> fail(error));
+            progress.begin(List.of(new SftpTransferProgress.File("src", 0),
+                    new SftpTransferProgress.File("src/main.py", 200), new SftpTransferProgress.File("src/empty", 0)), true);
+            progress.complete(0);
+            progress.update(1, 40, 80, 40);
+            assertEquals(.5, progress.fraction());
+            assertTrue(progress.summary("Download").contains("1/3 items"));
+            assertTrue(progress.summary("Download").contains("40 B / 80 B"));
+            progress.complete(1);
+            progress.complete(2);
+            progress.finish(false);
+            assertEquals(1, progress.fraction());
+        });
+    }
+
     @Test void tracksBatchesOfEmptyFilesByCount() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var progress = new SftpTransferProgress(new I18nService(Locale.ENGLISH), String::valueOf, error -> fail(error));

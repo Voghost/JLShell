@@ -10,6 +10,10 @@ import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
 /** Run separately after shade so normal Maven dependencies cannot mask missing classes. */
 public final class PackagedPreviewSmoke {
     public static void main(String[] args) throws Exception {
+        var gb = java.nio.charset.Charset.forName("GB18030");
+        if (!gb.equals(TextEncoding.resolve("中文配置".getBytes(gb), null, false))) {
+            throw new AssertionError("Missing GB18030 detection");
+        }
         var factory = TokenMakerFactory.getDefaultInstance();
         var plain = factory.getTokenMaker(SyntaxConstants.SYNTAX_STYLE_NONE).getClass();
         for (String key : factory.keySet()) {

@@ -16,6 +16,7 @@ import com.jlshell.plugin.api.project.ProjectCreationContribution;
 import com.jlshell.plugin.api.project.ProjectManagementContext;
 import com.jlshell.program.plugin.loader.ProjectIntegrationRegistry;
 import com.jlshell.ui.model.ConnectionFormData;
+import com.jlshell.ui.model.ConnectionOptions;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.model.ConnectionTags;
 import com.jlshell.ui.model.FolderProfile;
@@ -480,8 +481,8 @@ public class ProjectManagerDialog {
     private static boolean contains(String value, String query) { return value != null && value.toLowerCase(Locale.ROOT).contains(query); }
     private static boolean isDefaultProject(ProjectProfile project) { return project != null && project.id() == null; }
 
-    private static void exportProjectConfig(File file, ProjectProfile project, ConnectionProfileService service,
-                                            VaultService vaultService, String packageCode) throws Exception {
+    static void exportProjectConfig(File file, ProjectProfile project, ConnectionProfileService service,
+                                    VaultService vaultService, String packageCode) throws Exception {
         JsonObject root = new JsonObject();
         root.addProperty("type", PROJECT_CONFIG_TYPE);
         root.addProperty("version", 1);
@@ -519,6 +520,7 @@ public class ProjectManagerDialog {
             connectionJson.addProperty("defaultRemotePath", connection.defaultRemotePath());
             connectionJson.addProperty("favorite", connection.favorite());
             connectionJson.addProperty("connectionType", enumName(connection.connectionType()));
+            if (!connection.options().isEmpty()) connectionJson.add("options", GSON.toJsonTree(connection.options()));
             connectionJson.addProperty("folderId", connection.folderId());
             connectionJson.addProperty("vaultEntryId", connection.vaultEntryId());
             connections.add(connectionJson);
@@ -545,11 +547,17 @@ public class ProjectManagerDialog {
         Files.writeString(file.toPath(), GSON.toJson(root), StandardCharsets.UTF_8);
     }
 
-    private static ProjectProfile importProjectConfig(File file, ConnectionProfileService service,
-                                                      VaultService vaultService, String packageCode) throws Exception {
+    static ProjectProfile importProjectConfig(File file, ConnectionProfileService service,
+                                              VaultService vaultService, String packageCode) throws Exception {
         JsonObject root = JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
         if (!PROJECT_CONFIG_TYPE.equals(root.has("type") ? root.get("type").getAsString() : "")) {
             throw new IllegalArgumentException("Unsupported project config");
+        }
+        // Never reinterpret an unsupported protocol as SSH or create a partial project first.
+        if (root.has("connections") && root.get("connections").isJsonArray()) {
+            for (var entry : root.getAsJsonArray("connections")) {
+                if (entry.isJsonObject()) connectionType(entry.getAsJsonObject());
+            }
         }
         JsonObject project = root.getAsJsonObject("project");
         if (project == null) {
@@ -612,6 +620,10 @@ public class ProjectManagerDialog {
         return idMap;
     }
 
+    private static ConnectionType connectionType(JsonObject entry) {
+        return ConnectionType.valueOf(defaultString(stringOrNull(entry, "connectionType"), ConnectionType.SSH.name()));
+    }
+
     private static void importConnections(JsonObject root, ConnectionProfileService service,
                                           String projectId, Map<String, String> folderIdMap,
                                           Map<String, String> vaultIdMap) {
@@ -619,12 +631,13 @@ public class ProjectManagerDialog {
             return;
         }
         JsonArray connections = root.getAsJsonArray("connections");
-        List<String> existingNames = service.listProfilesByProject(projectId).stream()
+        var existing = service.listProfilesByProject(projectId);
+        List<String> existingNames = existing.stream()
                 .map(ConnectionProfile::displayName)
                 .filter(Objects::nonNull)
                 .toList();
         Set<String> names = new HashSet<>(existingNames);
-        Set<String> existingKeys = service.listProfilesByProject(projectId).stream()
+        Set<ConnectionIdentity> existingKeys = existing.stream()
                 .map(ProjectManagerDialog::connectionIdentity)
                 .collect(Collectors.toSet());
         for (int i = 0; i < connections.size(); i++) {
@@ -632,21 +645,16 @@ public class ProjectManagerDialog {
                 continue;
             }
             JsonObject c = connections.get(i).getAsJsonObject();
-            ConnectionType type = enumValue(ConnectionType.class, stringOrNull(c, "connectionType"), ConnectionType.SSH);
+            ConnectionType type = connectionType(c);
+            var options = ConnectionOptions.fromJson(c.get("options"));
             String oldFolderId = stringOrNull(c, "folderId");
             String oldVaultEntryId = stringOrNull(c, "vaultEntryId");
             String folderId = oldFolderId == null ? null : folderIdMap.get(oldFolderId);
             String rawDisplayName = stringOrNull(c, "displayName");
-            String host = type == ConnectionType.LOCAL_SHELL ? "localhost" : defaultString(stringOrNull(c, "host"), "localhost");
-            int port = type == ConnectionType.LOCAL_SHELL ? 0 : intOrDefault(c, "port", 22);
-            String username = type == ConnectionType.LOCAL_SHELL ? defaultString(stringOrNull(c, "username"), System.getProperty("user.name", "local"))
-                    : defaultString(stringOrNull(c, "username"), "user");
-            String identity = connectionIdentity(type, rawDisplayName, host, port, username, folderId);
-            if (existingKeys.contains(identity)) {
-                continue;
-            }
-            String displayName = uniqueName(stringOrNull(c, "displayName"), names, "Connection");
-            names.add(displayName);
+            String host = defaultString(stringOrNull(c, "host"), type == ConnectionType.SSH ? "localhost" : "");
+            int port = intOrDefault(c, "port", 0);
+            String username = defaultString(stringOrNull(c, "username"), type == ConnectionType.SSH ? "user" : "");
+            String displayName = uniqueName(rawDisplayName, names, "Connection");
             ConnectionFormData form = new ConnectionFormData(
                     null,
                     displayName,
@@ -667,10 +675,15 @@ public class ProjectManagerDialog {
                     oldVaultEntryId == null ? null : vaultIdMap.get(oldVaultEntryId),
                     null,
                     ConnectionTags.fromJson(c.get("tags")),
-                    stringOrNull(c, "iconKey")
+                    stringOrNull(c, "iconKey"),
+                    options
             );
-            service.saveImported(form);
-            existingKeys.add(connectionIdentity(type, displayName, host, port, username, folderId));
+            var identity = new ConnectionIdentity(type, rawDisplayName, form.host(), form.port(),
+                    form.username(), folderId, form.options());
+            if (existingKeys.contains(identity)) continue;
+            var saved = service.saveImported(form);
+            existingKeys.add(connectionIdentity(saved));
+            names.add(saved.displayName());
         }
     }
 
@@ -684,29 +697,23 @@ public class ProjectManagerDialog {
                 .orElse(null);
     }
 
-    private static String connectionIdentity(ConnectionProfile profile) {
-        return connectionIdentity(
-                profile.connectionType() == null ? ConnectionType.SSH : profile.connectionType(),
-                profile.displayName(),
-                profile.connectionType() == ConnectionType.LOCAL_SHELL ? "localhost" : profile.host(),
-                profile.connectionType() == ConnectionType.LOCAL_SHELL ? 0 : profile.port(),
-                profile.connectionType() == ConnectionType.LOCAL_SHELL
-                        ? defaultString(profile.username(), System.getProperty("user.name", "local"))
-                        : profile.username(),
-                profile.folderId()
-        );
+    private static ConnectionIdentity connectionIdentity(ConnectionProfile profile) {
+        return new ConnectionIdentity(profile.connectionType(), profile.displayName(), profile.host(), profile.port(),
+                profile.username(), profile.folderId(), profile.options());
     }
 
-    private static String connectionIdentity(ConnectionType type, String displayName, String host,
-                                             int port, String username, String folderId) {
-        return String.join("|",
-                type == null ? ConnectionType.SSH.name() : type.name(),
-                normalizeIdentityPart(displayName),
-                normalizeIdentityPart(host),
-                String.valueOf(port),
-                normalizeIdentityPart(username),
-                folderId == null ? "" : folderId
-        );
+    private record ConnectionIdentity(ConnectionType type, String name, String host, int port, String user,
+                                      String folderId, Map<String, String> options) {
+        ConnectionIdentity {
+            name = normalizeIdentityPart(name);
+            if (type == ConnectionType.LOCAL_SHELL) {
+                host = user = "";
+                port = 0;
+            } else if (type == ConnectionType.SSH || type == ConnectionType.TELNET || type == ConnectionType.RSH) {
+                host = normalizeIdentityPart(host);
+                user = normalizeIdentityPart(user);
+            }
+        }
     }
 
     private static String normalizeIdentityPart(String value) {

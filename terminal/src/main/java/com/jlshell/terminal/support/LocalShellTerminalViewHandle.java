@@ -1,5 +1,6 @@
 package com.jlshell.terminal.support;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
@@ -18,30 +19,35 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     private final VisibleTerminalAccess terminalAccess;
     private final TerminalOutputHistory history;
     @Override public String historySnapshot() { return history == null ? "" : history.snapshot(); }
-    @Override public void restoreScrollback(String text) { if (history != null) widget.restoreScrollback(text); }
+    @Override public void restoreScrollback(TerminalHistory transcript) { if (history != null) widget.restoreScrollback(transcript); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.ofNullable(terminalAccess); }
     private final SessionId sessionId;
     private final String title;
     private final JlshellJediTermWidget widget;
     private final JlshellSettingsProvider settingsProvider;
-    private final LocalShellTtyConnector ttyConnector;
+    private final ManagedTtyConnector ttyConnector;
 
     public LocalShellTerminalViewHandle(
             SessionId sessionId,
             String title,
             JlshellJediTermWidget widget,
             JlshellSettingsProvider settingsProvider,
-            LocalShellTtyConnector ttyConnector
+            ManagedTtyConnector ttyConnector
     ) {
         this.sessionId = sessionId;
         this.title = title;
         this.widget = widget;
-        this.history = ttyConnector.privateTerminal() ? null : new TerminalOutputHistory(widget.getTerminalTextBuffer());
-        this.terminalAccess = ttyConnector.privateTerminal() ? null
-                : new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
         this.settingsProvider = settingsProvider;
         this.ttyConnector = ttyConnector;
-        if (terminalAccess != null) ttyConnector.eventSink(terminalAccess::publish);
+        // Network and device terminals may accept passwords directly. Keep their input private.
+        if (ttyConnector instanceof LocalShellTtyConnector local && !local.privateTerminal()) {
+            this.history = new TerminalOutputHistory(widget.getTerminalTextBuffer());
+            this.terminalAccess = new VisibleTerminalAccess(sessionId.toString(), widget, this::currentDirectory);
+            local.eventSink(terminalAccess::publish);
+        } else {
+            this.history = null;
+            this.terminalAccess = null;
+        }
     }
 
     @Override public String selectedText() {
@@ -56,6 +62,10 @@ public class LocalShellTerminalViewHandle implements TerminalViewHandle {
     }
 
     @Override public String encodingName() { return ttyConnector.encodingName(); }
+    @Override public long disconnectedAtMillis() { return ttyConnector.disconnectedAtMillis(); }
+
+    /** Includes EOF and process exit, even when the tab stays open to display the last output. */
+    public CompletableFuture<Void> termination() { return ttyConnector.closeFuture().copy(); }
 
     @Override
     public String title() {

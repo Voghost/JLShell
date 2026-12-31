@@ -11,6 +11,7 @@ import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jediterm.terminal.util.CharUtils;
 import com.jlshell.core.model.FontProfile;
 import com.jlshell.terminal.model.TerminalColorScheme;
+import com.jlshell.terminal.model.TerminalHistory;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.SwingUtilities;
@@ -25,7 +26,7 @@ class RestoredScrollbackTest {
         buffer.writeString(0, 1, new CharBuffer("login"));
         buffer.moveScreenLinesToHistory();
         buffer.writeString(0, 1, new CharBuffer("shell $"));
-        var restored = new RestoredScrollback("older\n\npassword=hidden\nprevious\033", false);
+        var restored = new RestoredScrollback(TerminalHistory.EMPTY.append("older\n\npassword=hidden\nprevious\033"), false);
         restored.prepend(buffer);
         assertEquals(6, buffer.getHistoryLinesCount());
         assertEquals("older", buffer.getLine(-6).getText());
@@ -41,7 +42,7 @@ class RestoredScrollbackTest {
 
     @Test void wrapsFromTheLeftWithoutSplittingWideCharactersOrSurrogatePairs() {
         var buffer = new TerminalTextBuffer(6, 4, new StyleState(), 20);
-        new RestoredScrollback("12345中ab\n12345😀xy", false).prepend(buffer);
+        new RestoredScrollback(TerminalHistory.EMPTY.append("12345中ab\n12345😀xy"), false).prepend(buffer);
         assertEquals(5, buffer.getHistoryLinesCount());
         assertEquals("12345", buffer.getLine(-5).getText());
         assertTrue(buffer.getLine(-5).isWrapped());
@@ -56,7 +57,7 @@ class RestoredScrollbackTest {
         var buffer = new TerminalTextBuffer(40, 6, new StyleState(), 3);
         buffer.writeString(0, 1, new CharBuffer("login"));
         buffer.moveScreenLinesToHistory();
-        var restored = new RestoredScrollback("old\nolder\nlatest", false);
+        var restored = new RestoredScrollback(TerminalHistory.EMPTY.append("old\nolder\nlatest"), false);
         restored.prepend(buffer);
         assertEquals("latest", buffer.getLine(-3).getText());
         assertTrue(RestoredScrollback.isBoundary(buffer.getLine(-2)));
@@ -68,8 +69,9 @@ class RestoredScrollbackTest {
     @Test void aMatchingRulePrintedByTheShellIsStillLiveOutput() {
         var buffer = new TerminalTextBuffer(40, 6, new StyleState(), 20);
         var history = new TerminalOutputHistory(buffer);
-        String rule = com.jlshell.terminal.service.TerminalViewHandle.HISTORY_SEPARATOR;
-        new RestoredScrollback("first\n" + rule + "\nsecond", false).prepend(buffer);
+        String rule = "────────────────────────";
+        new RestoredScrollback(TerminalHistory.EMPTY.append("first\n" + rule + "\nsecond"), false).prepend(buffer);
+        assertFalse(RestoredScrollback.isBoundary(buffer.getLine(-3)));
         buffer.writeString(0, 1, new CharBuffer("live"));
         buffer.writeString(0, 2, new CharBuffer(rule));
         buffer.moveScreenLinesToHistory();
@@ -78,7 +80,7 @@ class RestoredScrollbackTest {
 
     @Test void aLargeTranscriptCanRewrapWithoutChangingItsContents() {
         String old = "中文abc😀".repeat(8000);
-        var restored = new RestoredScrollback(old, false);
+        var restored = new RestoredScrollback(TerminalHistory.EMPTY.append(old), false);
         for (int width : new int[]{80, 27, 132}) {
             var buffer = new TerminalTextBuffer(width, 10, new StyleState(), 5000);
             restored.prepend(buffer);
@@ -107,8 +109,8 @@ class RestoredScrollbackTest {
                 var panel = widget.getTerminalPanel();
                 terminal.writeCharacters("shell $");
                 var cursor = terminal.getCursorPosition();
-                widget.restoreScrollback("previous");
-                widget.restoreScrollback("previous");
+                widget.restoreScrollback(TerminalHistory.EMPTY.append("previous"));
+                widget.restoreScrollback(TerminalHistory.EMPTY.append("previous"));
                 assertEquals(2, buffer.getHistoryLinesCount());
                 assertEquals(cursor, terminal.getCursorPosition());
                 assertEquals(0, panel.getVerticalScrollModel().getValue());

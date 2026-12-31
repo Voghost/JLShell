@@ -5,6 +5,7 @@ import java.awt.*;
 
 /** Modeless AWT peer with explicit ownership, with asynchronous results and native popup event delivery. */
 final class SwingModalDialog extends JDialog {
+    static final String OWNER_BLOCKED = "jlshell.settingsModal";
     private boolean blocked;
     private boolean ownerWasEnabled;
     private Object previousModal;
@@ -33,8 +34,8 @@ final class SwingModalDialog extends JDialog {
         blocked = true;
         ownerWasEnabled = owner.isEnabled();
         if (owner instanceof RootPaneContainer host) {
-            previousModal = host.getRootPane().getClientProperty("jlshell.settingsModal");
-            host.getRootPane().putClientProperty("jlshell.settingsModal", true);
+            previousModal = host.getRootPane().getClientProperty(OWNER_BLOCKED);
+            host.getRootPane().putClientProperty(OWNER_BLOCKED, true);
         }
         owner.setEnabled(false);
     }
@@ -44,7 +45,7 @@ final class SwingModalDialog extends JDialog {
         blocked = false;
         Window owner = getOwner();
         if (owner instanceof RootPaneContainer host)
-            host.getRootPane().putClientProperty("jlshell.settingsModal", previousModal);
+            host.getRootPane().putClientProperty(OWNER_BLOCKED, previousModal);
         if (owner != null && owner.isDisplayable()) owner.setEnabled(ownerWasEnabled);
     }
 }

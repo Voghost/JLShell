@@ -1,5 +1,6 @@
 package com.jlshell.ui.swing;
 
+import com.jlshell.core.model.ConnectionType;
 import com.jlshell.ui.service.I18nService;
 import com.jlshell.ui.support.BundledFontLoader;
 import java.awt.Component;
@@ -52,6 +53,30 @@ public final class ConnectionIcons {
             if (override != null) return override.icon;
         }
         return detected == null || detected == ConnectionSystem.UNKNOWN ? SERVER : SYMBOLS.get(detected.key).icon;
+    }
+
+    /** Shared by the connection editor, sidebar and welcome page. */
+    public static Icon protocol(ConnectionType type, String extensionId) {
+        return switch (type) {
+            case SSH -> icon("security", null);
+            case TELNET -> icon("network", null);
+            case RSH -> new WorkbenchIcon(WorkbenchIcon.Kind.SERVER);
+            case SERIAL -> new WorkbenchIcon(WorkbenchIcon.Kind.PLUGIN);
+            case LOCAL_SHELL -> new WorkbenchIcon(WorkbenchIcon.Kind.TERMINAL);
+            case WSL -> icon("windows", null);
+            case EXTENSION -> switch (extensionId) {
+                case "rdp" -> new WorkbenchIcon(WorkbenchIcon.Kind.COMPUTER);
+                case "xdmcp" -> new WorkbenchIcon(WorkbenchIcon.Kind.LAYOUT);
+                case "vnc" -> new WorkbenchIcon(WorkbenchIcon.Kind.MONITOR);
+                case "ftp" -> icon("storage", null);
+                case "sftp" -> new WorkbenchIcon(WorkbenchIcon.Kind.SSH);
+                case "file" -> new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER);
+                case "browser" -> icon("web", null);
+                case "mosh" -> icon("network", null);
+                case "s3" -> icon("cloud", null);
+                default -> new WorkbenchIcon(WorkbenchIcon.Kind.PLUGIN);
+            };
+        };
     }
 
     public static JComboBox<String> selector(String initialKey, I18nService i18n) {

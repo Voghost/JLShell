@@ -28,6 +28,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -45,11 +47,18 @@ public final class ConnectionDialog {
 
     public static CompletableFuture<ConnectionFormData> showAsync(Object owner, I18nService i18n, ThemeService themes, ConnectionFormData initial,
             List<ProjectProfile> projects, List<FolderProfile> folders, VaultService vault, ConnectionTester tester, int timeout) {
+        return showAsync(owner, i18n, themes, initial, projects, folders, vault, tester, timeout, new ConnectionExtensions(null, i18n));
+    }
+
+    static CompletableFuture<ConnectionFormData> showAsync(Object owner, I18nService i18n, ThemeService themes, ConnectionFormData initial,
+            List<ProjectProfile> projects, List<FolderProfile> folders, VaultService vault, ConnectionTester tester, int timeout,
+            ConnectionExtensions extensions) {
+        var contributions = extensions.entries();
         return SwingFormDialog.showAsync(i18n.get(initial.id() == null ? "dialog.connection.create" : "dialog.connection.edit"),
                 "jlshell.connection", i18n, themes, () -> {
-                    Editor editor = new Editor(initial, projects, folders, vault, tester, timeout, i18n, themes);
+                    Editor editor = new Editor(initial, projects, folders, vault, tester, timeout, i18n, themes, extensions, contributions);
                     return new SwingFormDialog.Form<>(editor, editor::submit);
-                }, 780, 668);
+                }, contributions.isEmpty() ? 800 : 960, 704);
     }
 
     private static JPanel panel(LayoutManager layout) {
@@ -58,7 +67,48 @@ public final class ConnectionDialog {
         return panel;
     }
 
-    private static final class Editor extends JPanel implements AutoCloseable {
+    static JPanel helpText(String value) {
+        var text = new JTextArea(value);
+        text.setFont(UIManager.getFont("Label.font"));
+        text.setPreferredSize(new Dimension(0, text.getFontMetrics(text.getFont()).getHeight() * 4));
+        text.setEditable(false);
+        text.setFocusable(false);
+        text.setOpaque(false);
+        text.setLineWrap(true);
+        text.setWrapStyleWord(true);
+        text.setBorder(BorderFactory.createEmptyBorder());
+        text.setForeground(SwingTheme.color("secondary"));
+        text.putClientProperty("JLShell.secondaryForeground", true);
+        text.putClientProperty("jlshell.ideaForm", false);
+        var icon = new JLabel(new WorkbenchIcon(WorkbenchIcon.Kind.INFO));
+        icon.setVerticalAlignment(SwingConstants.TOP);
+        var row = panel(new BorderLayout(8, 0));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
+        row.add(icon, BorderLayout.WEST);
+        row.add(text);
+        return row;
+    }
+    static JPanel labelled(String caption, JComponent control, JComponent target) {
+        JPanel row = new JPanel(new BorderLayout(16, 0)) {
+            @Override public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
+        row.setOpaque(false);
+        JLabel label = new JLabel(caption);
+        label.putClientProperty("html.disable", true);
+        label.setPreferredSize(new Dimension(128, 30));
+        label.setLabelFor(target);
+        if (target instanceof JTextArea) label.setVerticalAlignment(SwingConstants.TOP);
+        row.add(label, BorderLayout.WEST);
+        row.add(control);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return row;
+    }
+
+    static final class Editor extends JPanel implements AutoCloseable {
         private final ConnectionFormData initial;
         private final I18nService i18n;
         private final ThemeService themes;
@@ -66,7 +116,10 @@ public final class ConnectionDialog {
         private final ConnectionTester tester;
         private final List<ProjectProfile> projects;
         private final int timeout;
-        private final JComboBox<ConnectionType> type = new JComboBox<>(ConnectionType.values());
+        private final ConnectionTypeBar type;
+        private final ConnectionExtensions extensions;
+        private final Map<ConnectionTypeBar.Choice, ProtocolFields> fields = new LinkedHashMap<>();
+        private final JButton paste;
         private final JTextField name = new JTextField();
         private final ConnectionTagEditor tags;
         private final JComboBox<String> icon;
@@ -89,24 +142,26 @@ public final class ConnectionDialog {
         private final JLabel result = new JLabel(" ");
         private final JTabbedPane tabs = new JTabbedPane();
         private final JButton test;
+        private final Component sshPage;
         private final List<JPanel> sshRows = new ArrayList<>();
-        private final JPanel passwordRow, keyRow, passphraseRow, localHelp;
+        private final JPanel passwordRow, keyRow, passphraseRow;
         private String vaultId, keyContent;
         private long vaultRevision, listRevision;
         private boolean closed, updating, loading, testing;
 
         Editor(ConnectionFormData initial, List<ProjectProfile> projects, List<FolderProfile> folders,
-               VaultService vault, ConnectionTester tester, int timeout, I18nService i18n, ThemeService themes) {
-            super(new BorderLayout(0, 16));
+               VaultService vault, ConnectionTester tester, int timeout, I18nService i18n, ThemeService themes, ConnectionExtensions extensions,
+               List<ConnectionExtensions.Entry> contributions) {
+            super(new BorderLayout(0, 12));
+            this.extensions = extensions;
             this.initial = initial; this.projects = projects; this.vault = vault; this.tester = tester;
             this.timeout = timeout; this.i18n = i18n; this.themes = themes;
             setName("dialog.content");
             setOpaque(false);
             setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
             name.setName("connection-name"); host.setName("connection-host"); port.setName("connection-port"); user.setName("connection-user");
-            type.setName("connection-type"); auth.setName("connection-auth"); credentials.setName("connection-vault");
+            auth.setName("connection-auth"); credentials.setName("connection-vault");
             password.setName("connection-password"); keyPath.setName("connection-key-path"); passphrase.setName("connection-key-passphrase");
-            labels(type, value -> value == ConnectionType.SSH ? "SSH" : i18n.get("connection.type.localShell"));
             labels(auth, value -> i18n.get("connection.auth." + value.name()));
             labels(hostKey, value -> i18n.get("connection.hostKey." + value.name()));
             var projectOptions = new ArrayList<ProjectProfile>();
@@ -119,7 +174,7 @@ public final class ConnectionDialog {
             folderOptions.stream().filter(value -> Objects.equals(value.id(), initial.folderId())).findFirst().ifPresent(folder::setSelectedItem);
             none = new VaultEntryProfile(null, i18n.get("vault.select.none"), AuthenticationType.PASSWORD, VaultEncryptionMode.SYSTEM, null, null);
             credentials.addItem(none);
-            labels(credentials, value -> value.name() + (value.id() == null ? "" : " · " + value.authenticationType().name()));
+            labels(credentials, value -> value.name() + (value.id() == null ? "" : " · " + i18n.get("connection.auth." + value.authenticationType().name())));
             host.putClientProperty("JTextField.leadingIcon", new WorkbenchIcon(WorkbenchIcon.Kind.SERVER));
             user.putClientProperty("JTextField.leadingIcon", new WorkbenchIcon(WorkbenchIcon.Kind.USER));
             icon = ConnectionIcons.selector(initial.iconKey(), i18n);
@@ -132,11 +187,29 @@ public final class ConnectionDialog {
                     iconField.getPreferredSize().height));
             identity.add(iconField, BorderLayout.EAST);
             identity.add(tags, BorderLayout.SOUTH);
-            add(identity, BorderLayout.NORTH);
+            type = new ConnectionTypeBar(i18n, initial, contributions, choice -> {
+                tabs.setSelectedIndex(0);
+                result.setText(" ");
+                result.setIcon(null);
+                updateNameIcon();
+                updateAuth();
+            });
+            var header = panel(new BorderLayout(0, 12));
+            header.add(identity);
+            header.add(type, BorderLayout.SOUTH);
+            add(header, BorderLayout.NORTH);
             JPanel general = vertical(), options = vertical(), ssh = vertical();
-            localHelp = help("connection.dialog.local.help");
-            general.add(field("connection.type", type));
-            general.add(localHelp);
+            var changes = new DocumentListener() {
+                public void insertUpdate(DocumentEvent event) { updateValidation(); }
+                public void removeUpdate(DocumentEvent event) { updateValidation(); }
+                public void changedUpdate(DocumentEvent event) { updateValidation(); }
+            };
+            for (var choice : type.choices()) {
+                if (choice.type() == ConnectionType.SSH) continue;
+                var form = new ProtocolFields(choice, choice == type.selected() ? initial : null, i18n, changes);
+                fields.put(choice, form);
+                general.add(form);
+            }
             JPanel address = panel(new BorderLayout(16, 0)); address.add(host);
             JPanel portArea = panel(new BorderLayout(8, 0));
             var portLabel = new JLabel(i18n.get("connection.port"));
@@ -164,7 +237,7 @@ public final class ConnectionDialog {
             options.add(field("connection.description", new JScrollPane(description), description));
             favorite = new JCheckBox(i18n.get("dialog.connection.favorite")); options.add(field("", favorite));
             ssh.add(field("connection.hostKeyMode", hostKey));
-            ssh.add(help("connection.dialog.ssh.help"));
+            ssh.add(helpText(i18n.get("connection.dialog.ssh.help")));
             tabs.setOpaque(false);
             tabs.setBackground(new Color(0, true));
             tabs.putClientProperty("FlatLaf.style", "tabHeight: 32; tabInsets: 0,12,0,12; tabAreaInsets: 0,0,4,0;"
@@ -174,13 +247,14 @@ public final class ConnectionDialog {
             addTab("connection.dialog.tab.general", WorkbenchIcon.Kind.SETTINGS, general);
             addTab("connection.dialog.tab.options", WorkbenchIcon.Kind.FOLDER, options);
             addTab("connection.dialog.tab.sshSsl", WorkbenchIcon.Kind.SSH, ssh);
+            sshPage = tabs.getComponentAt(2);
             add(tabs);
             test = new JButton(i18n.get("action.testConnection"), new WorkbenchIcon(WorkbenchIcon.Kind.RUN));
             test.setName("connection-test");
-            JButton paste = new JButton(i18n.get("connection.share.pasteButton"));
+            paste = new JButton(i18n.get("connection.share.pasteButton"));
             paste.setVisible(initial.id() == null);
             paste.putClientProperty("JButton.buttonType", "borderless");
-            for (var control : List.of(name, icon, type, host, port, auth, user, credentials, manage, password, keyPath,
+            for (var control : List.of(name, icon, host, port, auth, user, credentials, manage, password, keyPath,
                     passphrase, project, folder, remote, hostKey, test)) {
                 control.putClientProperty("jlshell.settingsControl", true);
             }
@@ -198,21 +272,17 @@ public final class ConnectionDialog {
             fill(initial);
             updateNameIcon();
             icon.addActionListener(event -> updateNameIcon());
-            type.addActionListener(event -> updateNameIcon());
             vaultId = initial.vaultEntryId(); keyContent = initial.keyContent();
-            type.addActionListener(event -> updateAuth()); auth.addActionListener(event -> updateAuth());
+            auth.addActionListener(event -> updateAuth());
             credentials.addActionListener(event -> { if (!updating) loadVault(); });
             project.addActionListener(event -> reloadVault(null));
             manage.addActionListener(event -> VaultManagerDialog.show(null, vault, i18n, themes, projectId(), projects, null)
                     .whenComplete((ignored, error) -> SwingUtilities.invokeLater(() -> { if (!closed) reloadVault(vaultId); })));
             paste.addActionListener(event -> showPasteShareAsync(i18n).thenAccept(value -> { if (!closed && value != null) { fill(value); selectManual(); } }));
             test.addActionListener(event -> test());
-            for (JTextField field : List.of(name, host, port, user)) field.getDocument().addDocumentListener(new DocumentListener() {
-                public void insertUpdate(DocumentEvent event) { updateValidation(); }
-                public void removeUpdate(DocumentEvent event) { updateValidation(); }
-                public void changedUpdate(DocumentEvent event) { updateValidation(); }
-            });
+            for (JTextField field : List.of(name, host, port, user)) field.getDocument().addDocumentListener(changes);
             host.setToolTipText(i18n.get("connection.host.input"));
+            host.putClientProperty("JTextField.placeholderText", i18n.get("connection.host.placeholder"));
             host.addFocusListener(new FocusAdapter() {
                 @Override public void focusLost(FocusEvent event) {
                     if (!event.isTemporary()) normalizeHost();
@@ -234,7 +304,7 @@ public final class ConnectionDialog {
             // changes restore the last control, including after a vault dialog closes.
             dialog.setFocusTraversalPolicy(new LayoutFocusTraversalPolicy() {
                 @Override public Component getInitialComponent(Window owner) {
-                    return type.getSelectedItem() == ConnectionType.SSH && tabs.getSelectedIndex() == 0 ? host : name;
+                    return sshSelected() && tabs.getSelectedIndex() == 0 ? host : name;
                 }
             });
         }
@@ -249,8 +319,8 @@ public final class ConnectionDialog {
         }
         private void updateNameIcon() {
             String key = ConnectionIcons.selectedKey(icon);
-            if (key.isBlank()) key = type.getSelectedItem() == ConnectionType.SSH ? "server" : "terminal";
-            name.putClientProperty("JTextField.leadingIcon", ConnectionIcons.icon(key, null));
+            name.putClientProperty("JTextField.leadingIcon", key.isBlank() && !sshSelected()
+                    ? type.selected().icon() : ConnectionIcons.icon(key, null));
         }
 
         private JPanel identityField(String key, JComponent field) {
@@ -262,47 +332,11 @@ public final class ConnectionDialog {
             group.add(field);
             return group;
         }
-        private JPanel help(String key) {
-            var text = new JTextArea(i18n.get(key));
-            text.setFont(UIManager.getFont("Label.font"));
-            text.setPreferredSize(new Dimension(0, text.getFontMetrics(text.getFont()).getHeight() * 4));
-            text.setEditable(false);
-            text.setFocusable(false);
-            text.setOpaque(false);
-            text.setLineWrap(true);
-            text.setWrapStyleWord(true);
-            text.setBorder(BorderFactory.createEmptyBorder());
-            text.setForeground(SwingTheme.color("secondary"));
-            text.putClientProperty("JLShell.secondaryForeground", true);
-            text.putClientProperty("jlshell.ideaForm", false);
-            var icon = new JLabel(new WorkbenchIcon(WorkbenchIcon.Kind.INFO));
-            icon.setVerticalAlignment(SwingConstants.TOP);
-            var row = panel(new BorderLayout(8, 0));
-            row.setAlignmentX(LEFT_ALIGNMENT);
-            row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
-            row.add(icon, BorderLayout.WEST);
-            row.add(text);
-            return row;
-        }
         private JPanel field(String key, JComponent control) {
             return field(key, control, control);
         }
         private JPanel field(String key, JComponent control, JComponent target) {
-            JPanel row = new JPanel(new BorderLayout(16, 0)) {
-                @Override public Dimension getMaximumSize() {
-                    return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-                }
-            };
-            row.setOpaque(false);
-            JLabel label = new JLabel(key.isEmpty() ? "" : i18n.get(key));
-            label.setPreferredSize(new Dimension(128, 30));
-            label.setLabelFor(target);
-            if (target instanceof JTextArea) label.setVerticalAlignment(SwingConstants.TOP);
-            row.add(label, BorderLayout.WEST);
-            row.add(control);
-            row.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
-            row.setAlignmentX(LEFT_ALIGNMENT);
-            return row;
+            return labelled(key.isEmpty() ? "" : i18n.get(key), control, target);
         }
         private static JPanel vertical() {
             JPanel panel = new JPanel() {
@@ -320,18 +354,31 @@ public final class ConnectionDialog {
             for (int index = 0; index < project.getItemCount(); index++) if (Objects.equals(project.getItemAt(index).id(), id)) project.setSelectedIndex(index);
         }
         private void fill(ConnectionFormData form) {
-            type.setSelectedItem(form.connectionType()); name.setText(form.displayName()); host.setText(form.host()); port.setText(String.valueOf(form.port()));
-            user.setText(form.username()); auth.setSelectedItem(form.authenticationType()); password.setText(form.password()); keyPath.setText(form.privateKeyPath());
+            name.setText(form.displayName());
+            boolean ssh = form.connectionType() == ConnectionType.SSH;
+            host.setText(ssh ? form.host() : "");
+            port.setText(ssh ? String.valueOf(form.port()) : "22");
+            user.setText(ssh ? form.username() : ""); auth.setSelectedItem(form.authenticationType()); password.setText(form.password()); keyPath.setText(form.privateKeyPath());
             passphrase.setText(form.passphrase()); hostKey.setSelectedItem(form.hostKeyVerificationMode()); remote.setText(form.defaultRemotePath());
             description.setText(form.description()); favorite.setSelected(form.favorite());
         }
+        private boolean sshSelected() { return type.selected().type() == ConnectionType.SSH; }
+
         private void updateAuth() {
-            boolean ssh = type.getSelectedItem() == ConnectionType.SSH, key = auth.getSelectedItem() == AuthenticationType.PRIVATE_KEY;
-            sshRows.forEach(row -> row.setVisible(ssh)); localHelp.setVisible(!ssh);
+            boolean ssh = sshSelected(), key = auth.getSelectedItem() == AuthenticationType.PRIVATE_KEY;
+            sshRows.forEach(row -> row.setVisible(ssh));
+            fields.forEach((choice, form) -> form.setVisible(choice == type.selected()));
+            if (!ssh) fields.get(type.selected()).onSelected();
+            paste.setVisible(ssh && initial.id() == null);
             passwordRow.setVisible(ssh && !key); keyRow.setVisible(ssh && key); passphraseRow.setVisible(ssh && key);
             auth.setEnabled(vaultId == null && !loading); password.setEnabled(vaultId == null && !key && !loading);
             keyPath.setEnabled(vaultId == null && key && !loading); passphrase.setEnabled(vaultId == null && key && !loading);
-            tabs.setEnabledAt(2, ssh); test.setVisible(ssh); test.setEnabled(!testing && !loading && tester != null);
+            if (!ssh && tabs.indexOfComponent(sshPage) >= 0) tabs.remove(sshPage);
+            if (ssh && tabs.indexOfComponent(sshPage) < 0) {
+                tabs.addTab(i18n.get("connection.dialog.tab.sshSsl"), new WorkbenchIcon(WorkbenchIcon.Kind.SSH), sshPage);
+            }
+            test.setVisible(ssh);
+            test.setEnabled(!testing && !loading && tester != null);
             updateValidation(); revalidate(); repaint();
         }
         private boolean validPort() {
@@ -341,18 +388,18 @@ public final class ConnectionDialog {
             } catch (NumberFormatException invalid) { return false; }
         }
         private boolean valid() {
-            return type.getSelectedItem() == ConnectionType.LOCAL_SHELL
-                    || (validPort() && !ConnectionHostInput.normalize(host.getText()).isEmpty() && !user.getText().isBlank());
+            return sshSelected() ? validPort() && !ConnectionHostInput.normalize(host.getText()).isEmpty() && !user.getText().isBlank()
+                    : fields.get(type.selected()).validInput();
         }
         private void updateValidation() {
-            if (closed) return;
+            if (closed || (!sshSelected() && !fields.containsKey(type.selected()))) return;
             boolean invalidHost = !host.getText().isBlank() && ConnectionHostInput.normalize(host.getText()).isEmpty();
             host.putClientProperty("JComponent.outline", invalidHost ? "error" : null);
             boolean invalidPort = !validPort();
             port.putClientProperty("JComponent.outline", invalidPort ? "error" : null);
             port.setToolTipText(invalidPort ? i18n.get("testConnection.invalidPort") : null);
             JRootPane root = getRootPane();
-            if (root != null && root.getDefaultButton() != null) root.getDefaultButton().setEnabled(valid() && !loading);
+            if (root != null && root.getDefaultButton() != null) root.getDefaultButton().setEnabled(valid() && (!sshSelected() || !loading));
         }
         private String normalizeHost() {
             String normalized = ConnectionHostInput.normalize(host.getText());
@@ -403,19 +450,34 @@ public final class ConnectionDialog {
                         passphrase.setText(Objects.toString(form.passphrase(), "")); updateAuth();
                     }));
         }
-        private ConnectionFormData submit() {
-            if (loading || !valid()) return null;
-            ProjectProfile selectedProject = (ProjectProfile) project.getSelectedItem();
+        ConnectionFormData submit() {
+            if ((sshSelected() && loading) || !valid()) return null;
             FolderProfile selectedFolder = (FolderProfile) folder.getSelectedItem();
-            boolean local = type.getSelectedItem() == ConnectionType.LOCAL_SHELL;
-            String address = local ? "" : normalizeHost();
-            String displayName = name.getText().isBlank() ? (local ? i18n.get("connection.type.localShell") : address) : name.getText().strip();
-            int sshPort = local || port.getText().isBlank() ? 22 : Integer.parseInt(port.getText().strip());
-            return new ConnectionFormData(initial.id(), displayName, address, sshPort,
+            String folderId = selectedFolder == null ? null : selectedFolder.id();
+            String title = name.getText().strip();
+            if (!sshSelected()) {
+                var choice = type.selected();
+                var form = fields.get(choice);
+                if (choice.extension() != null) {
+                    try {
+                        extensions.validate(choice.extension(), form.address(), form.port(), form.username());
+                    } catch (RuntimeException | LinkageError error) {
+                        showResult(ExceptionMessages.userMessage(error), false);
+                        return null;
+                    }
+                }
+                if (title.isEmpty()) title = choice.type() == ConnectionType.LOCAL_SHELL ? i18n.get("connection.type.localShell")
+                        : form.address().isEmpty() ? choice.label() : form.address();
+                return new ConnectionFormData(initial.id(), title, form.address(), form.port(), form.username(),
+                        null, "", "", "", HostKeyVerificationMode.STRICT, description.getText(), null, favorite.isSelected(),
+                        projectId(), choice.type(), folderId, null, null, tags.tags(), ConnectionIcons.selectedKey(icon), form.options());
+            }
+            String address = normalizeHost();
+            int sshPort = port.getText().isBlank() ? 22 : Integer.parseInt(port.getText().strip());
+            return new ConnectionFormData(initial.id(), title.isEmpty() ? address : title, address, sshPort,
                     user.getText(), (AuthenticationType) auth.getSelectedItem(), secret(password), keyPath.getText(), secret(passphrase),
                     (HostKeyVerificationMode) hostKey.getSelectedItem(), description.getText(), remote.getText(), favorite.isSelected(),
-                    selectedProject == null ? null : selectedProject.id(), (ConnectionType) type.getSelectedItem(),
-                    selectedFolder == null ? null : selectedFolder.id(), vaultId, keyContent, tags.tags(), ConnectionIcons.selectedKey(icon));
+                    projectId(), ConnectionType.SSH, folderId, vaultId, keyContent, tags.tags(), ConnectionIcons.selectedKey(icon));
         }
         private void showResult(String text, boolean success) {
             result.setIcon(new WorkbenchIcon(success ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.INFO));
@@ -423,6 +485,7 @@ public final class ConnectionDialog {
             result.setText(text);
         }
         private void test() {
+            if (!sshSelected()) return;
             ConnectionFormData form = submit();
             if (form == null || tester == null || testing) {
                 showResult(i18n.get(validPort() ? "testConnection.fillFields" : "testConnection.invalidPort"), false);
@@ -448,6 +511,7 @@ public final class ConnectionDialog {
             }).whenComplete((message, error) -> SwingUtilities.invokeLater(() -> {
                 if (closed) return;
                 testing = false; updateAuth();
+                if (!sshSelected()) return;
                 showResult(error == null ? Objects.toString(message, i18n.get("testConnection.success"))
                         : i18n.get("testConnection.failed", ExceptionMessages.userMessage(error)), error == null);
             }));
@@ -487,7 +551,7 @@ public final class ConnectionDialog {
             }, i18n.get("connection.share.fillButton"));
         }, 620, 380);
     }
-    private static <T> void labels(JComboBox<T> combo, java.util.function.Function<T, String> text) {
+    static <T> void labels(JComboBox<T> combo, java.util.function.Function<T, String> text) {
         combo.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
                 @SuppressWarnings("unchecked") T item = (T) value;

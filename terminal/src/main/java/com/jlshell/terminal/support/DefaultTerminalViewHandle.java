@@ -1,5 +1,6 @@
 package com.jlshell.terminal.support;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -21,7 +22,7 @@ public class DefaultTerminalViewHandle implements TerminalViewHandle {
     private final VisibleTerminalAccess terminalAccess;
     private final TerminalOutputHistory history;
     @Override public String historySnapshot() { return history.snapshot(); }
-    @Override public void restoreScrollback(String text) { widget.restoreScrollback(text); }
+    @Override public void restoreScrollback(TerminalHistory transcript) { widget.restoreScrollback(transcript); }
     @Override public java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.of(terminalAccess); }
     private final SessionId sessionId;
     private final String title;

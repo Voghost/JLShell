@@ -1,5 +1,6 @@
 package com.jlshell.terminal.service;
 
+import com.jlshell.terminal.model.TerminalHistory;
 import java.util.concurrent.CompletableFuture;
 
 import javax.swing.JComponent;
@@ -17,8 +18,6 @@ import java.util.function.Consumer;
  */
 public interface TerminalViewHandle extends AutoCloseable {
 
-    String HISTORY_SEPARATOR = "────────────────────────";
-
     default java.util.Optional<com.jlshell.plugin.api.host.TerminalAccess> terminalAccess() { return java.util.Optional.empty(); }
 
     default void textActions(java.util.function.Supplier<java.util.List<com.jlshell.terminal.support.RefreshableTerminalPanel.PopupAction>> actions) {}
@@ -26,8 +25,10 @@ public interface TerminalViewHandle extends AutoCloseable {
     default String selectedText() { return ""; }
     /** Bounded, read-only display transcript for workspace recovery. Private terminals opt out. */
     default String historySnapshot() { return ""; }
+    /** Local process exit, if known before workspace shutdown. */
+    default long disconnectedAtMillis() { return 0; }
     /** Prepend read-only text to scrollback. historySnapshot() still returns this session only. */
-    default void restoreScrollback(String text) {}
+    default void restoreScrollback(TerminalHistory transcript) {}
     SessionId sessionId();
 
     String title();

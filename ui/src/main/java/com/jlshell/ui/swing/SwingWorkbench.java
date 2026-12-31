@@ -244,7 +244,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private final JPanel horizontalDock = new JPanel(new BorderLayout());
     private final JPanel workspaceCards = new JPanel(new CardLayout());
     private final JPanel maximizedWorkspace = new JPanel(new BorderLayout());
-    private final JSplitPane maximizedSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final ResizeSplitPane maximizedSplit = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private JButton maximizeToolButton;
     private int dockDragGeneration;
     private final ToolDragFeedback toolDragFeedback = new ToolDragFeedback(frame);
@@ -307,7 +307,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private Component rightToolWindowOwner;
     private int rightToolPageIndex = -1;
     private final Map<Object, JPanel> tabHosts = new LinkedHashMap<>();
-    private final JSplitPane split = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final ResizeSplitPane split = new ResizeSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private final Map<Object, JComponent> tabViews = new LinkedHashMap<>();
     private Consumer<List<Object>> workspaceRestored = order -> {};
     private PendingLayout pendingLayout;
@@ -325,6 +325,9 @@ public final class SwingWorkbench implements AutoCloseable {
     private boolean rebuilding;
     private boolean selectingTab;
     private boolean sidebarVisible = true;
+    private static final int WINDOWS_SIDEBAR_MIN = 180;
+    private static final int WINDOWS_WORKSPACE_MIN = 220;
+    private static final int RIGHT_DOCK_RESERVE = 220;
     private static final String WINDOW_SIZE_SETTING = "ui.workspace.windowSize";
     private boolean windowSizeReady;
     private Dimension lastSavedWindowSize;
@@ -393,6 +396,10 @@ public final class SwingWorkbench implements AutoCloseable {
         toolStripe = button(WorkbenchIcon.Kind.MONITOR, "workspace.tools", () -> toggleDockedTool("monitor"));
         projectStripe = railButton(WorkbenchIcon.Kind.SSH, "sidebar.toggle", () -> {
             pendingLayout = null;
+            if (compactRightDock()) {
+                hideDock(ToolDockState.Anchor.RIGHT);
+                if (connectionsVisible && !optionsFor(navigationProgram).exclusive()) return;
+            }
             boolean exclusivePage = optionsFor(activeProgram).exclusive();
             boolean exclusiveNavigation = optionsFor(navigationProgram).exclusive();
             if (exclusivePage) hideProgramWorkspace();
@@ -439,13 +446,14 @@ public final class SwingWorkbench implements AutoCloseable {
         split.setRightComponent(workspace);
         split.setResizeWeight(0);
         split.setContinuousLayout(true);
-        sidebar.setMinimumSize(new Dimension(240, 0));
-        workspace.setMinimumSize(new Dimension(240, 0));
+        sidebar.setMinimumSize(new Dimension(SystemInfo.isWindows ? WINDOWS_SIDEBAR_MIN : 240, 0));
+        workspace.setMinimumSize(new Dimension(SystemInfo.isWindows ? WINDOWS_WORKSPACE_MIN : 240, 0));
         split.setBorder(BorderFactory.createEmptyBorder());
         split.setOpaque(false);
         split.setDividerSize(4);
         split.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, event -> {
             if (rightToolMaximized || !sidebarVisible || split.getDividerLocation() <= 0) return;
+            if (SystemInfo.isWindows && (layingOutTools || split.isLayingOut())) return;
             sidebarWidth = split.getDividerLocation();
         });
         buildToolDock();
@@ -461,6 +469,7 @@ public final class SwingWorkbench implements AutoCloseable {
         mainSplit.setEnabled(false);
         mainSplit.addComponentListener(new ComponentAdapter() {
             @Override public void componentResized(ComponentEvent event) {
+                fitWindowsSidebar();
                 if (activeProgram == null && !layingOutTools && mainSplit.getRightComponent() == rightDockContainer
                         && rightToolDock.isVisible()) {
                     // resizeWeight 已维持正常宽度。拖动窗口时仅校正受限尺寸，避免重走切换工具的布局。
@@ -472,6 +481,12 @@ public final class SwingWorkbench implements AutoCloseable {
         });
         horizontalDock.setOpaque(false);
         horizontalDock.add(mainSplit, BorderLayout.CENTER);
+        if (SystemInfo.isWindows) {
+            // 给吸附到屏幕四角的工作台保留终端和标签栏的高度。
+            horizontalDock.setMinimumSize(new Dimension(0, 150));
+            bottomRightDock.setMinimumSize(new Dimension(0, MIN_MONITOR_DOCK_HEIGHT));
+            bottomSplit.setMinimumSize(new Dimension(0, MIN_MONITOR_DOCK_HEIGHT));
+        }
         normalBody.add(rightRail, BorderLayout.EAST);
         vertical.setTopComponent(horizontalDock);
         vertical.setResizeWeight(1);
@@ -492,6 +507,7 @@ public final class SwingWorkbench implements AutoCloseable {
         maximizedSplit.setBorder(BorderFactory.createEmptyBorder());
         maximizedSplit.setOpaque(false);
         maximizedSplit.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, event -> {
+            if (SystemInfo.isWindows && maximizedSplit.isLayingOut()) return;
             if (!layingOutTools && rightToolMaximized && sidebarVisible && maximizedSplit.getDividerLocation() > 0) {
                 sidebarWidth = maximizedSplit.getDividerLocation();
                 toolLayout.sidebar = sidebarWidth; saveLayoutTimer.restart();
@@ -521,7 +537,7 @@ public final class SwingWorkbench implements AutoCloseable {
         }
         backdrop.setWindowBars(mainToolbar, status);
         WindowsWorkbenchBorder.install(frame);
-        frame.setMinimumSize(new Dimension(640, 480));
+        frame.setMinimumSize(minimumWindowSize(SystemInfo.isWindows));
         Rectangle screen = frame.getGraphicsConfiguration().getBounds();
         Insets screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(frame.getGraphicsConfiguration());
         Dimension usable = new Dimension(screen.width - screenInsets.left - screenInsets.right, screen.height - screenInsets.top - screenInsets.bottom);
@@ -1306,6 +1322,7 @@ public final class SwingWorkbench implements AutoCloseable {
             mainSplit.setRightComponent(null);
             mainSplit.setDividerSize(0);
             mainSplit.setEnabled(false);
+            fitWindowsSidebar();
         }
         activeProgram = id;
         programTitle.setText(page.title());
@@ -1341,7 +1358,7 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private void layoutSidebar() {
         boolean showConnections = connectionsVisible && !optionsFor(navigationProgram).exclusive();
-        projectStripe.setSelected(showConnections);
+        projectStripe.setSelected(showConnections && !compactRightDock());
         JComponent top = showConnections ? connectionSection : null;
         JComponent bottom = navigationProgram != null ? programNavigation : null;
         if (sidebarSections.getTopComponent() == top && sidebarSections.getBottomComponent() == bottom) return;
@@ -1358,6 +1375,7 @@ public final class SwingWorkbench implements AutoCloseable {
         if (both && sidebarSplitRatio > 0 && sidebarSplitRatio < 1 && sidebarSections.getHeight() > 4)
             sidebarSections.setDividerLocation(sidebarSplitRatio);
         setSidebarContainerVisible(top != null || bottom != null);
+        fitWindowsSidebar();
         sidebarSections.revalidate();
         sidebarSections.repaint();
     }
@@ -1649,6 +1667,10 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private Icon connectionIcon(String id) {
         var profile = profilesById.get(id);
+        if (profile != null && profile.iconKey().isEmpty() && profile.connectionType() != ConnectionType.SSH
+                && profile.connectionType() != ConnectionType.LOCAL_SHELL) {
+            return ConnectionIcons.protocol(profile.connectionType(), profile.options().getOrDefault("kind", ""));
+        }
         return ConnectionIcons.icon(profile == null ? "" : profile.iconKey(), systems.get(id));
     }
 
@@ -1727,7 +1749,7 @@ public final class SwingWorkbench implements AutoCloseable {
         for (var profile : profiles) {
             profilesById.put(profile.id(), profile);
             var os = detected.get(profile.id());
-            systems.put(profile.id(), os == null || profile.connectionType() == ConnectionType.LOCAL_SHELL
+            systems.put(profile.id(), os == null || profile.connectionType() != ConnectionType.SSH
                     ? ConnectionSystem.guess(profile) : os);
         }
         folderHierarchy = FolderHierarchy.from(folders);
@@ -1836,6 +1858,7 @@ public final class SwingWorkbench implements AutoCloseable {
                 .findFirst().orElse(projectChoices.getFirst());
         projects.setText(activeProject.name());
         projects.setIcon(new ProjectAvatar(activeProject.name(), activeProject.id(), 20));
+        if (SystemInfo.isWindows) updateHeaderMenuVisibility();
     }
 
     private void showProjectPopup() {
@@ -2432,6 +2455,7 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void setSidebarVisible(boolean visible) {
+        if (visible && compactRightDock()) hideDock(ToolDockState.Anchor.RIGHT);
         connectionsVisible = visible;
         projectStripe.setSelected(visible);
         layoutSidebar();
@@ -2442,13 +2466,40 @@ public final class SwingWorkbench implements AutoCloseable {
         sidebarVisible = visible;
         JSplitPane activeSplit = rightToolMaximized ? maximizedSplit : split;
         if (!visible) {
-            if (activeSplit.getDividerLocation() > 0) sidebarWidth = activeSplit.getDividerLocation();
+            if (!SystemInfo.isWindows && activeSplit.getDividerLocation() > 0) sidebarWidth = activeSplit.getDividerLocation();
             sidebar.setMinimumSize(new Dimension(0, 0));
         }
-        else sidebar.setMinimumSize(new Dimension(240, 0));
+        else sidebar.setMinimumSize(new Dimension(SystemInfo.isWindows ? WINDOWS_SIDEBAR_MIN : 240, 0));
         sidebar.setVisible(visible);
         activeSplit.setDividerSize(visible ? 4 : 0);
         activeSplit.setDividerLocation(visible ? sidebarWidth : 0);
+    }
+
+    // mainSplit 已扣除两侧入口栏。优先保留工作区和右侧已打开的工具，
+    // 宽度不足时临时收起左栏，不改变连接列表开关或用户拖动保存的宽度。
+    static int windowsSidebarWidth(int width, int preferred, boolean rightOpen) {
+        int available = width - WINDOWS_WORKSPACE_MIN - 4 - (rightOpen ? RIGHT_DOCK_RESERVE : 0);
+        if (rightOpen && available < WINDOWS_SIDEBAR_MIN) return 0;
+        return Math.max(WINDOWS_SIDEBAR_MIN, Math.min(available, preferred));
+    }
+
+    private boolean compactRightDock() {
+        return SystemInfo.isWindows && mainSplit.getRightComponent() == rightDockContainer
+                && mainSplit.getWidth() > 0 && windowsSidebarWidth(mainSplit.getWidth(), sidebarWidth, true) == 0;
+    }
+
+    private void fitWindowsSidebar() {
+        if (!SystemInfo.isWindows || mainSplit.getWidth() <= 0) return;
+        boolean previous = layingOutTools;
+        layingOutTools = true;
+        try {
+            int width = windowsSidebarWidth(mainSplit.getWidth(), sidebarWidth, mainSplit.getRightComponent() != null);
+            boolean show = width > 0 && (sidebarSections.getTopComponent() != null || sidebarSections.getBottomComponent() != null);
+            projectStripe.setSelected(show && sidebarSections.getTopComponent() == connectionSection);
+            setSidebarContainerVisible(show);
+            var active = rightToolMaximized ? maximizedSplit : split;
+            if (show && active.getDividerLocation() != width) active.setDividerLocation(width);
+        } finally { layingOutTools = previous; }
     }
 
     public void configureNotifications(boolean enabled, java.util.function.Consumer<Boolean> save) {
@@ -2550,14 +2601,27 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     static Dimension restoredWindowSize(String stored, Dimension screen) {
+        return restoredWindowSize(stored, screen, SystemInfo.isWindows);
+    }
+
+    private static Dimension minimumWindowSize(boolean windows) {
+        return windows ? new Dimension(500, 360) : new Dimension(640, 480);
+    }
+
+    static Dimension restoredWindowSize(String stored, Dimension screen, boolean windows) {
+        var minimum = minimumWindowSize(windows);
         int width = Math.min(1480, (int)(screen.width * .9));
         int height = Math.min(920, (int)(screen.height * .9));
         if (stored != null && stored.matches("[0-9]{1,5}x[0-9]{1,5}")) {
             String[] values = stored.split("x");
-            width = Integer.parseInt(values[0]); height = Integer.parseInt(values[1]);
-            if (width < 640 || height < 480) { width = Math.min(1480, (int)(screen.width * .9)); height = Math.min(920, (int)(screen.height * .9)); }
+            int savedWidth = Integer.parseInt(values[0]), savedHeight = Integer.parseInt(values[1]);
+            if (savedWidth >= minimum.width && savedHeight >= minimum.height) {
+                width = savedWidth;
+                height = savedHeight;
+            }
         }
-        return new Dimension(Math.max(640, Math.min(width, screen.width)), Math.max(480, Math.min(height, screen.height)));
+        return new Dimension(Math.max(minimum.width, Math.min(width, screen.width)),
+                Math.max(minimum.height, Math.min(height, screen.height)));
     }
 
     private void persistWindowSize() {
@@ -2632,6 +2696,13 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     private void updateHeaderMenuVisibility() {
+        if (SystemInfo.isWindows && mainToolbar.getWidth() > 0) {
+            int fixed = headerActions.getPreferredSize().width;
+            if (connectionName.getParent() == headerActions) fixed -= connectionName.getPreferredSize().width;
+            if (projects.isVisible()) fixed += menuButton.getPreferredSize().width;
+            // 预留边距和标题栏空白拖动区，长名称交给 Swing 截短，切换入口始终可点。
+            fitWindowsHeader(projects, connectionName, mainToolbar.getWidth() - fixed - 44);
+        }
         if (com.formdev.flatlaf.util.SystemInfo.isMacOS || mainMenus.isEmpty()) {
             menuButton.setVisible(appMenuBar == null && !isTerminalFocusMode());
             return;
@@ -2641,6 +2712,15 @@ public final class SwingWorkbench implements AutoCloseable {
         boolean fits = mainToolbar.getWidth() >= menuWidth + projects.getPreferredSize().width + right.getPreferredSize().width + 70;
         headerMenus.setVisible(!isTerminalFocusMode() && fits);
         menuButton.setVisible(!isTerminalFocusMode() && !fits);
+    }
+
+    static void fitWindowsHeader(JButton project, JButton session, int available) {
+        Dimension left = project.getUI().getPreferredSize(project);
+        Dimension right = session.getUI().getPreferredSize(session);
+        int projectWidth = project.isVisible() ? Math.min(left.width, Math.max(available / 2, available - right.width)) : 0;
+        int sessionWidth = Math.max(0, available - projectWidth);
+        project.setPreferredSize(projectWidth > 0 && projectWidth < left.width ? new Dimension(projectWidth, left.height) : null);
+        session.setPreferredSize(sessionWidth < right.width ? new Dimension(sessionWidth, right.height) : null);
     }
     public void setShortcuts(Map<KeyStroke, Runnable> bindings) { shortcuts.clear(); shortcuts.putAll(bindings); }
     public void setEnabled(boolean enabled) {
@@ -2652,6 +2732,7 @@ public final class SwingWorkbench implements AutoCloseable {
         try {
             frame.setVisible(true);
             split.setDividerLocation(sidebarVisible ? sidebarWidth : 0);
+            fitWindowsSidebar();
             if (vertical.getBottomComponent() != null) {
                 vertical.setDividerLocation(Math.max(150, vertical.getHeight() - dockHeight - 4));
                 vertical.doLayout();
@@ -2944,6 +3025,7 @@ public final class SwingWorkbench implements AutoCloseable {
             }
         });
         split.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, event -> {
+            if (SystemInfo.isWindows && split.isLayingOut()) return;
             if (!layingOutTools && sidebarVisible && split.getDividerLocation() > 0) {
                 toolLayout.sidebar = split.getDividerLocation(); saveLayoutTimer.restart();
             }
@@ -3154,7 +3236,10 @@ public final class SwingWorkbench implements AutoCloseable {
         if (activeProgram != null) return;
         boolean previous = layingOutTools;
         layingOutTools = true;
-        try { layoutRightDockWidth(open); }
+        try {
+            layoutRightDockWidth(open);
+            fitWindowsSidebar();
+        }
         finally { layingOutTools = previous; }
     }
 
@@ -3211,6 +3296,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private void sizeRightDock(int leftSidebarWidth, int restoreLocation) {
         int railWidth = 0; // 导航轨道在工作区分隔条之外。
         int width = mainSplit.getWidth();
+        if (SystemInfo.isWindows) leftSidebarWidth = windowsSidebarWidth(width, leftSidebarWidth, true);
         int available = Math.max(180, width - (sidebarVisible ? leftSidebarWidth : 0) - 240 - railWidth);
         int target = rightDockContainerWidth(Math.min(available, Math.max(180, rightDockWidth - railWidth)), railWidth);
         if (!rightDockContainer.isPreferredSizeSet() || rightDockContainer.getPreferredSize().width != target) {
@@ -3220,7 +3306,7 @@ public final class SwingWorkbench implements AutoCloseable {
         int location = restoreLocation >= 0 ? restoreLocation : width - target - mainSplit.getDividerSize();
         // 侧栏在铺满期间可能被拉宽；还原时给终端保留最小宽度，不能用旧的外层分隔位置挤窄侧栏。
         int minimumLeft = workspace.getMinimumSize().width + (sidebarVisible ? leftSidebarWidth + split.getDividerSize() : 0);
-        int maximumLeft = Math.max(240, width - 220);
+        int maximumLeft = Math.max(workspace.getMinimumSize().width, width - RIGHT_DOCK_RESERVE);
         int divider = Math.max(Math.min(minimumLeft, maximumLeft), Math.min(location, maximumLeft));
         if (mainSplit.getDividerLocation() != divider) mainSplit.setDividerLocation(divider);
     }
@@ -3504,7 +3590,7 @@ public final class SwingWorkbench implements AutoCloseable {
             if (items.stream().anyMatch(item -> (item instanceof SidebarItem.FolderItem) != folder)) return null;
             String ids = items.stream().filter(SidebarItem.ConnectionItem.class::isInstance)
                     .map(SidebarItem.ConnectionItem.class::cast)
-                    .filter(c -> c.connectionType() != ConnectionType.LOCAL_SHELL)
+                    .filter(c -> c.connectionType() == ConnectionType.SSH)
                     .map(c -> String.valueOf(c.id())).collect(java.util.stream.Collectors.joining("\n"));
             return new java.awt.datatransfer.Transferable() {
                 public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() {

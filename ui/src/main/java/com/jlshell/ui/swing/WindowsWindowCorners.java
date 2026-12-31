@@ -18,6 +18,9 @@ import org.slf4j.LoggerFactory;
 public final class WindowsWindowCorners extends ComponentAdapter {
     static final int RADIUS = 8;
     private static final int DIAMETER = RADIUS * 2;
+    // A binary HWND region must leave room for the glass pane's fractional edge
+    // pixels. Keep only the outermost, fully transparent tips out of hit testing.
+    private static final int GUARD_DIAMETER = RADIUS;
     private final Window window;
     private boolean nativeCorners;
     private boolean ownsRegion;
@@ -86,8 +89,18 @@ public final class WindowsWindowCorners extends ComponentAdapter {
     }
 
     static RoundRectangle2D outline(int width, int height, int state, boolean fullScreen) {
+        return outline(width, height, state, fullScreen, DIAMETER);
+    }
+
+    private static RoundRectangle2D outline(int width, int height, int state, boolean fullScreen, int diameter) {
         if (width <= 0 || height <= 0 || fullScreen || (state & Frame.MAXIMIZED_BOTH) != 0) return null;
-        return new RoundRectangle2D.Double(0, 0, width, height, DIAMETER, DIAMETER);
+        return new RoundRectangle2D.Double(0, 0, width, height, diameter, diameter);
+    }
+
+    private int nativeDiameter() {
+        return !window.isOpaque() && window instanceof JFrame frame
+                && frame.getGlassPane() instanceof WindowsWorkbenchBorder border && border.isVisible()
+                ? GUARD_DIAMETER : DIAMETER;
     }
 
     private void refresh() {
@@ -100,8 +113,8 @@ public final class WindowsWindowCorners extends ComponentAdapter {
         JRootPane root = ((RootPaneContainer) window).getRootPane();
         boolean fullAccent = !window.isOpaque() && WorkbenchGlass.active(root)
                 && root.getClientProperty(WindowsWorkbenchLayers.class) == null;
-        var shape = fullAccent ? null
-                : outline(window.getWidth(), window.getHeight(), state, device.getFullScreenWindow() == window);
+        var shape = fullAccent ? null : outline(window.getWidth(), window.getHeight(), state,
+                device.getFullScreenWindow() == window, nativeDiameter());
         boolean undecorated = window instanceof Frame frame ? frame.isUndecorated() : ((Dialog) window).isUndecorated();
         // A solid compatibility frame has no non-client area. Clip its one HWND at
         // the actual device size, without creating a layered window or a second clip.
@@ -171,7 +184,7 @@ public final class WindowsWindowCorners extends ComponentAdapter {
             if (User32.INSTANCE.SetWindowRgn(hwnd, null, true) == 0) return false;
             ownsRegion = false;
         } else {
-            if (!setRoundedRegion(window, DIAMETER, redraw)) return false;
+            if (!setRoundedRegion(window, nativeDiameter(), redraw)) return false;
             ownsRegion = true;
         }
         return true;
