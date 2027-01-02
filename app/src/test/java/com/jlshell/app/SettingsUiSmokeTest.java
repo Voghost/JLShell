@@ -2,6 +2,8 @@ package com.jlshell.app;
 
 import com.jlshell.core.service.AppSettingsService;
 import com.jlshell.ui.support.UiThread;
+import com.jlshell.ui.swing.SidebarLayout;
+import com.jlshell.ui.swing.SwingMenuBridge;
 import com.jlshell.ui.swing.SwingWorkbench;
 import com.jlshell.ui.swing.idea.IdeaListPopup;
 import com.jlshell.ui.view.MainWindow;
@@ -59,7 +61,7 @@ class SettingsUiSmokeTest {
             });
             return result.get(10, TimeUnit.SECONDS);
         }
-        static Object field(Object object, String name) throws Exception {
+        static Object field(Object object, String name) throws ReflectiveOperationException {
             var field = object.getClass().getDeclaredField(name);
             field.setAccessible(true);
             return field.get(object);
@@ -427,6 +429,39 @@ class SettingsUiSmokeTest {
             click(export,"dialog.cancel"); closed.get(10,TimeUnit.SECONDS);
         }
 
+        private static void checkLayoutMenus(SwingWorkbench workbench, SwingMenuBridge.Item viewMenu) throws ReflectiveOperationException {
+            var choices = viewMenu.children().stream().filter(row -> "连接列表布局".equals(row.text()))
+                    .findFirst().orElseThrow().children();
+            assertEquals(List.of("A · 行尾协议", "B · 双行摘要", "C · 协议分组"),
+                    choices.stream().map(SwingMenuBridge.Item::text).toList());
+            assertEquals(List.of(true, false, false), choices.stream().map(SwingMenuBridge.Item::checked).toList());
+            choices.get(1).action().run();
+
+            ((JButton) named(workbench.frame(), "connections.more")).doClick(0);
+            IdeaListPopup popup = java.util.Arrays.stream(Window.getWindows())
+                    .map(window -> named(window, "idea.listPopup"))
+                    .filter(component -> component instanceof IdeaListPopup && component.isShowing())
+                    .map(IdeaListPopup.class::cast).findFirst().orElseThrow();
+            try {
+                @SuppressWarnings("unchecked") var rows = (JList<IdeaListPopup.Row>) named(popup, "popup.list");
+                var layoutRow = rows.getModel().getElementAt(0);
+                assertEquals("连接列表布局", layoutRow.title());
+                assertEquals("排序方式", rows.getModel().getElementAt(1).title());
+                assertEquals(List.of("", "✓", ""), layoutRow.children().stream().map(IdeaListPopup.Row::shortcut).toList());
+                rows.setSelectedIndex(0);
+                rows.getActionMap().get("RIGHT").actionPerformed(null);
+                var child = (IdeaListPopup) field(popup, "child");
+                assertTrue(child.isShowing());
+                var list = (JList<?>) named(child, "popup.list");
+                assertEquals(1, list.getSelectedIndex());
+                list.setSelectedIndex(2);
+                list.getActionMap().get("ENTER").actionPerformed(null);
+                assertFalse(popup.isShowing());
+            } finally {
+                popup.setVisible(false);
+            }
+        }
+
         static void verify() throws Exception {
             java.util.Locale.setDefault(java.util.Locale.SIMPLIFIED_CHINESE);
 
@@ -448,6 +483,7 @@ class SettingsUiSmokeTest {
                     @SuppressWarnings("unchecked") var menus = (java.util.List<com.jlshell.ui.swing.SwingMenuBridge.Item>) build.invoke(main);
                     var viewMenu = menus.stream().filter(menu -> "视图".equals(menu.text())).findFirst().orElseThrow();
                     assertTrue(viewMenu.children().stream().anyMatch(item -> "恢复默认布局".equals(item.text()) && item.action() != null));
+                    checkLayoutMenus(workbench, viewMenu);
                     var settings = menus.stream().filter(menu -> "设置".equals(menu.text())).findFirst().orElseThrow();
                     assertEquals(java.util.List.of("偏好设置...", "主题…", "透明与毛玻璃…", "终端字体与配色…", "快捷键…",
                                     "账号与同步…", "插件…", "导入连接…", "外部 API…"),
@@ -508,6 +544,7 @@ class SettingsUiSmokeTest {
             });
 
             AppSettingsService persisted = (AppSettingsService) field(main, "appSettingsService");
+            assertEquals("GROUPED", fx(() -> persisted.get(SidebarLayout.SETTING, "")));
             fx(() -> { persisted.set("ui.language", "zh_CN"); return null; });
             var finished = open();
             JDialog dialog = settings();
@@ -515,6 +552,8 @@ class SettingsUiSmokeTest {
             assertFalse(applyEnabled(dialog));
             verifyPickers(dialog,"dark");
             JDialog nativeSettings=dialog;
+            assertEquals(SidebarLayout.GROUPED, edt(() ->
+                    ((JComboBox<?>) named(nativeSettings, "settings-sidebar-layout")).getSelectedItem()));
             assertNotNull(edt(() -> named(nativeSettings,"settings-size-8-24")));
             edt(() -> {
                 assertTrue(((JComponent)named(nativeSettings,"settings-theme")).getVisibleRect().height>0,
@@ -528,11 +567,16 @@ class SettingsUiSmokeTest {
                 return null;
             });
             DialogUiSmokeTest.Probe.capture(dialog,"settings-general-dark");
+            edt(() -> {
+                ((JComboBox<?>) named(nativeSettings, "settings-sidebar-layout")).setSelectedItem(SidebarLayout.COMPACT);
+                return null;
+            });
             editTimeout(dialog, "17");
             assertTrue(applyEnabled(dialog));
             click(dialog, "settings.apply");
             fx(() -> null);
             assertEquals("17", fx(() -> persisted.get("connection.timeout", "10")));
+            assertEquals("COMPACT", fx(() -> persisted.get(SidebarLayout.SETTING, "")));
             assertTrue(edt(dialog::isShowing));
             editTimeout(dialog, "29");
             click(dialog, "settings.cancel");

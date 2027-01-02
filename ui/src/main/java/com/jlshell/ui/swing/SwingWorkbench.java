@@ -21,7 +21,6 @@ import javax.swing.event.DocumentListener;
 import javax.swing.event.TreeExpansionEvent;
 import javax.swing.event.TreeExpansionListener;
 import javax.swing.tree.DefaultMutableTreeNode;
-import javax.swing.tree.DefaultTreeCellRenderer;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.*;
@@ -89,7 +88,13 @@ public final class SwingWorkbench implements AutoCloseable {
             "focusMode.enter", "focusMode.exit", "workspace.openSessions", "workspace.noOpenSessions", "tab.closeLeft", "tab.closeRight",
             "tab.closeOthersInGroup", "tab.closeAllInGroup", "tab.splitRight", "tab.splitDown", "tab.moveToGroup",
             "tab.changeSplitOrientation", "tab.unsplit", "tab.unsplitAll", "tab.emptyGroup", "tab.closeEmptyGroup", "tab.duplicateSession", "tab.groupMenu",
-            "sidebar.sortBy", "sidebar.sort.custom", "sidebar.sort.name", "sidebar.sort.type", "sidebar.sort.modifiedNewest", "sidebar.sort.modifiedOldest",
+            SidebarLayout.LABEL, "sidebar.sortBy", "sidebar.sort.custom", "sidebar.sort.name", "sidebar.sort.type", "sidebar.sort.modifiedNewest", "sidebar.sort.modifiedOldest",
+            "connection.type.serial", "connection.type.localShell", "connection.host", "connection.port", "dialog.cancel", "dialog.ok",
+            "sidebar.sort.multi", "sidebar.sort.hint", "sidebar.sort.groupHint", "sidebar.sort.manual",
+            "sidebar.sort.tag", "sidebar.sort.modified", "sidebar.sort.asc", "sidebar.sort.desc",
+            "sidebar.sort.newest", "sidebar.sort.oldest", "sidebar.sort.add", "sidebar.sort.up",
+            "sidebar.sort.down", "sidebar.sort.remove", "sidebar.sort.field", "sidebar.sort.direction",
+            "sidebar.protocol.file", "sidebar.protocol.browser", "sidebar.protocol.unknown",
             "sidebar.sort.foldersFirst", "sidebar.expandAll", "sidebar.collapseAll", "sidebar.focus");
 
     private final JFrame frame = new JFrame("JLShell");
@@ -124,11 +129,21 @@ public final class SwingWorkbench implements AutoCloseable {
     private final Map<String, String> texts;
     private String orderKey = "ui.sidebar.order.default";
     private SidebarOrder order = new SidebarOrder("");
-    private String sidebarSort = "name";
+    private SidebarSort sidebarSort;
+    private SidebarLayout sidebarLayout;
     private boolean foldersAlwaysOnTop = true;
     private final JPanel sidebar = new JPanel(new BorderLayout());
     private TreePath hoveredConnectionPath;
     private final JTree tree = new JTree(new DefaultMutableTreeNode()) {
+        @Override public void updateUI() {
+            super.updateUI();
+            // A large interface font should not consume the entire name column at three levels.
+            if (getUI() instanceof javax.swing.plaf.basic.BasicTreeUI ui
+                    && ui.getLeftChildIndent() + ui.getRightChildIndent() > 20) {
+                ui.setLeftChildIndent(6);
+                ui.setRightChildIndent(14);
+            }
+        }
         @Override public boolean getScrollableTracksViewportHeight() {
             return getParent() instanceof JViewport viewport && viewport.getHeight() >= getPreferredSize().height;
         }
@@ -148,6 +163,7 @@ public final class SwingWorkbench implements AutoCloseable {
                 }
             } finally { g.dispose(); }
             super.paintComponent(graphics);
+            if (getCellRenderer() instanceof SidebarTreeRenderer renderer) renderer.paintRowEnds(graphics);
         }
     };
     private final JTextField search = new JTextField();
@@ -155,6 +171,7 @@ public final class SwingWorkbench implements AutoCloseable {
     private List<ProjectProfile> projectChoices = List.of();
     private ProjectProfile activeProject;
     private java.util.function.Consumer<java.util.function.Consumer<List<SwingMenuBridge.Item>>> menuProvider;
+    private Supplier<SwingMenuBridge.Item> sidebarLayoutMenu;
     private final JButton settingsButton;
     private final JButton terminalFocusButton = new HeaderButton(new WorkbenchIcon(WorkbenchIcon.Kind.ENTER_FOCUS));
     private final JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
@@ -320,7 +337,8 @@ public final class SwingWorkbench implements AutoCloseable {
     private FolderHierarchy folderHierarchy = FolderHierarchy.from(List.of());
     private final Map<String, ConnectionProfile> profilesById = new HashMap<>();
     private final Map<String, ConnectionSystem> systems = new HashMap<>();
-    private Map<String, java.time.Instant> profileUpdatedAt = Map.of();
+    private final Map<String, SidebarProtocol> protocols = new HashMap<>();
+    private final Set<SidebarTree.Group> collapsedGroups = new HashSet<>();
     private final Set<String> collapsed = new HashSet<>();
     private boolean rebuilding;
     private boolean selectingTab;
@@ -386,10 +404,8 @@ public final class SwingWorkbench implements AutoCloseable {
         stripeDropSlot.setName("workspace.toolDropSlot");
         stripeDropSlot.setPreferredSize(new Dimension(30,30));stripeDropSlot.setMinimumSize(new Dimension(30,30));stripeDropSlot.setMaximumSize(new Dimension(30,30));
         stripeDropSlot.setAlignmentX(Component.CENTER_ALIGNMENT);
-        String configuredSort = texts.get("ui.sidebar.sort");
-        sidebarSort = configuredSort != null
-                && Set.of("custom", "name", "type", "modified-newest", "modified-oldest").contains(configuredSort)
-                ? configuredSort : "name";
+        sidebarSort = SidebarSort.parse(texts.get("ui.sidebar.sort"));
+        sidebarLayout = SidebarLayout.parse(texts.get(SidebarLayout.SETTING));
         foldersAlwaysOnTop = !"false".equals(texts.get("ui.sidebar.foldersFirst"));
         tabs = createTabGroup();
         workspaceSplits = new WorkspaceSplitLayout(tabs, this::createTabGroup);
@@ -771,11 +787,24 @@ public final class SwingWorkbench implements AutoCloseable {
     private void buildSidebar() {
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
-        JPanel header = new JPanel(new BorderLayout());
+        JLabel heading = new JLabel(text("sidebar.connections"));
+        var focus = sidebarButton(WorkbenchIcon.Kind.FOCUS, "sidebar.focus", this::focusSelection);
+        var expand = sidebarButton(WorkbenchIcon.Kind.EXPAND_ALL, "sidebar.expandAll", this::expandAll);
+        var collapse = sidebarButton(WorkbenchIcon.Kind.COLLAPSE_ALL, "sidebar.collapseAll", this::collapseAll);
+        JPanel header = new JPanel(new BorderLayout()) {
+            @Override public void doLayout() {
+                Insets insets = getInsets();
+                int available = getWidth() - insets.left - insets.right - heading.getPreferredSize().width;
+                focus.setVisible(available >= 4 * focus.getPreferredSize().width + 4);
+                boolean showAll = !SystemInfo.isWindows && available >= 6 * expand.getPreferredSize().width + 4;
+                expand.setVisible(showAll);
+                collapse.setVisible(showAll);
+                super.doLayout();
+            }
+        };
         header.setOpaque(false);
         header.setBorder(SystemInfo.isWindows ? BorderFactory.createEmptyBorder(4, 12, 2, 8)
                 : BorderFactory.createEmptyBorder(0, 10, 0, 4));
-        JLabel heading = new JLabel(text("sidebar.connections"));
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
         heading.setHorizontalTextPosition(SwingConstants.LEFT);
         heading.setIconTextGap(2);
@@ -783,16 +812,16 @@ public final class SwingWorkbench implements AutoCloseable {
         JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
         tools.setOpaque(false);
         tools.add(sidebarButton(WorkbenchIcon.Kind.ADD, "action.newConnection", actions.create()));
-        tools.add(sidebarButton(WorkbenchIcon.Kind.FOCUS, "sidebar.focus", this::focusSelection));
-        if (!SystemInfo.isWindows) {
-            tools.add(sidebarButton(WorkbenchIcon.Kind.EXPAND_ALL, "sidebar.expandAll", this::expandAll));
-            tools.add(sidebarButton(WorkbenchIcon.Kind.COLLAPSE_ALL, "sidebar.collapseAll", this::collapseAll));
-        }
+        tools.add(focus);
+        tools.add(expand);
+        tools.add(collapse);
         JButton more = sidebarButton(WorkbenchIcon.Kind.MORE, "menu.main", () -> {});
+        more.setName("connections.more");
         more.addActionListener(event -> {
-            var rows = new ArrayList<IdeaListPopup.Row>();
-            rows.add(new IdeaListPopup.Row(text("sidebar.sortBy"), null, null, "", null, true, sortRows(), null));
-            if (SystemInfo.isWindows) {
+            var rows = sidebarMenuRows();
+            if (!focus.isVisible())
+                rows.add(IdeaListPopup.Row.action(text("sidebar.focus"), new WorkbenchIcon(WorkbenchIcon.Kind.FOCUS), "", null, this::focusSelection));
+            if (!expand.isVisible()) {
                 rows.add(IdeaListPopup.Row.action(text("sidebar.expandAll"), new WorkbenchIcon(WorkbenchIcon.Kind.EXPAND_ALL), "", null, this::expandAll));
                 rows.add(IdeaListPopup.Row.action(text("sidebar.collapseAll"), new WorkbenchIcon(WorkbenchIcon.Kind.COLLAPSE_ALL), "", null, this::collapseAll));
             }
@@ -845,97 +874,8 @@ public final class SwingWorkbench implements AutoCloseable {
         tree.setDragEnabled(true);
         tree.setDropMode(DropMode.ON_OR_INSERT);
         tree.setTransferHandler(new SidebarTransferHandler());
-        updateTreeRowHeight();
         tree.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
-        tree.setCellRenderer(new DefaultTreeCellRenderer() {
-            { putClientProperty("html.disable", true); setIconTextGap(6); }
-            @Override public void updateUI() {
-                super.updateUI();
-                if (SystemInfo.isWindows) setUI(new WindowsTreeLabelUI(tree));
-            }
-            @Override public void setBounds(int x, int y, int width, int height) {
-                // CellRendererPane 给出节点缩进后的实际 x；限制标签宽度，让 JLabel 原生绘制省略号。
-                // 不改变树节点的名称、首选宽度及命中范围，缩放侧栏时也无需重建树模型。
-                int available = tree.getWidth() - tree.getInsets().right - x;
-                super.setBounds(x, y, tree.getWidth() > 0 && x >= 0 ? Math.min(width, Math.max(0, available)) : width, height);
-            }
-            private final Icon folderIcon = new WorkbenchIcon(WorkbenchIcon.Kind.FOLDER);
-            private final javax.swing.border.Border rowBorder = BorderFactory.createEmptyBorder(2, 0, 2, 4);
-            private SidebarItem renderedItem;
-            private List<String> tags = List.of();
-            private Font badgeBase, badge;
-
-            private Font badgeFont() {
-                if (badgeBase != getFont()) {
-                    badgeBase = getFont();
-                    badge = badgeBase.deriveFont(Math.max(10f, badgeBase.getSize2D() - 2));
-                }
-                return badge;
-            }
-            @Override public Dimension getPreferredSize() {
-                Dimension size = super.getPreferredSize();
-                if (tags != null && !tags.isEmpty()) {
-                    FontMetrics metrics = getFontMetrics(badgeFont());
-                    for (int i = 0; i < Math.min(2, tags.size()); i++) size.width += metrics.stringWidth(tags.get(i)) + 18;
-                }
-                return size;
-            }
-
-            @Override protected void paintComponent(Graphics graphics) {
-                super.paintComponent(graphics);
-                if (tags.isEmpty()) return;
-                int x = super.getPreferredSize().width + 3;
-                Graphics2D g = (Graphics2D) graphics.create();
-                try {
-                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g.setFont(badgeFont());
-                    var fm = g.getFontMetrics();
-                    int h = fm.getHeight() + 3, y = (getHeight() - h) / 2;
-                    for (int i = 0; i < Math.min(2, tags.size()); i++) {
-                        String tag = tags.get(i);
-                        int w = fm.stringWidth(tag) + 12;
-                        if (x + w > getWidth()) break;
-                        Color accent = UIManager.getColor("Component.focusColor");
-                        g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 36));
-                        g.fillRoundRect(x, y, w, h, h, h);
-                        g.setColor(getForeground());
-                        g.drawString(tag, x + 6, y + fm.getAscent() + 1);
-                        x += w + 6;
-                    }
-                } finally { g.dispose(); }
-            }
-            @Override public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded,
-                                                         boolean leaf, int row, boolean focus) {
-                Object data = ((DefaultMutableTreeNode) value).getUserObject();
-                renderedItem = data instanceof SidebarItem item ? item : null;
-                // 默认渲染器会将节点转为字符串，直接传显示名可避免每帧格式化整个连接记录。
-                super.getTreeCellRendererComponent(tree, renderedItem == null ? "" : renderedItem.displayName(),
-                        selected, expanded, leaf, row, focus);
-                setFont(tree.getFont());
-                setBackgroundNonSelectionColor(null);
-                setBorder(rowBorder);
-                tags = List.of();
-                if (renderedItem instanceof SidebarItem.ConnectionItem connection) {
-                    setIcon(connectionIcon(connection.id()));
-                    var profile = profilesById.get(connection.id());
-                    if (profile != null) tags = profile.tags();
-                } else setIcon(renderedItem == null ? null : folderIcon);
-                return this;
-            }
-
-            // JTree 收到悬停事件才查询当前行的提示。拖动侧栏时无需逐行拼 HTML 或重新注册提示监听器。
-            @Override public String getToolTipText() {
-                if (renderedItem == null) return null;
-                StringBuilder tip = new StringBuilder("<html><div width='300'>").append(escapeTip(renderedItem.displayName()));
-                if (renderedItem instanceof SidebarItem.ConnectionItem connection) {
-                    var os = systems.getOrDefault(connection.id(), ConnectionSystem.UNKNOWN);
-                    if (!os.label().isBlank()) tip.append(" · ").append(os.label());
-                    tip.append("<br>").append(escapeTip(connection.summary()));
-                    if (!tags.isEmpty()) tip.append("<br>#").append(escapeTip(String.join("  #", tags)));
-                }
-                return tip.append("</div></html>").toString();
-            }
-        });
+        installTreeRenderer();
         ToolTipManager.sharedInstance().registerComponent(tree);
         tree.addTreeSelectionListener(event -> {
             List<SidebarItem> selection = selectedItems();
@@ -952,6 +892,8 @@ public final class SwingWorkbench implements AutoCloseable {
                 if (node.getUserObject() instanceof SidebarItem.FolderItem folder) {
                     if (expanded) collapsed.remove(folder.id()); else collapsed.add(folder.id());
                     actions.collapsed().accept(Set.copyOf(collapsed));
+                } else if (node.getUserObject() instanceof SidebarTree.Group group) {
+                    if (expanded) collapsedGroups.remove(group); else collapsedGroups.add(group);
                 }
             }
         });
@@ -963,8 +905,16 @@ public final class SwingWorkbench implements AutoCloseable {
         });
         var contextMouse = new MouseAdapter() {
             public void mouseClicked(MouseEvent event) {
-                if (event.getSource() == tree && SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 2
-                        && connectionRowAt(event) != null) connectSelection();
+                if (event.getSource() != tree || !SwingUtilities.isLeftMouseButton(event)) return;
+                TreePath path = connectionRowAt(event);
+                if (path == null) return;
+                var node = (DefaultMutableTreeNode) path.getLastPathComponent();
+                if (node.getUserObject() instanceof SidebarTree.Group) {
+                    // Swing's disclosure arrow handles its own click. Also make the header text clickable.
+                    if (event.getClickCount() == 1 && event.getX() >= tree.getPathBounds(path).x) toggleGroup(path);
+                } else if (node.getUserObject() instanceof SidebarItem.ConnectionItem && event.getClickCount() == 2) {
+                    connectSelection();
+                }
             }
             public void mousePressed(MouseEvent event) { popup(event); }
             public void mouseReleased(MouseEvent event) { popup(event); }
@@ -990,7 +940,12 @@ public final class SwingWorkbench implements AutoCloseable {
         tree.addMouseListener(contextMouse);
         tree.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "connect");
         tree.getActionMap().put("connect", new AbstractAction() {
-            public void actionPerformed(java.awt.event.ActionEvent event) { connectSelection(); }
+            public void actionPerformed(java.awt.event.ActionEvent event) {
+                var path = tree.getSelectionPath();
+                if (path != null && ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject() instanceof SidebarTree.Group)
+                    toggleGroup(path);
+                else connectSelection();
+            }
         });
         JScrollPane scroll = new JScrollPane(tree);
         scroll.getViewport().addMouseListener(contextMouse);
@@ -1614,6 +1569,22 @@ public final class SwingWorkbench implements AutoCloseable {
                 profiles.stream().filter(profile -> profile.id().equals(item.id())).findFirst().ifPresent(actions.connect()));
     }
 
+    private void toggleGroup(TreePath path) {
+        if (tree.isExpanded(path)) tree.collapsePath(path);
+        else tree.expandPath(path);
+    }
+
+    public void setSidebarLayoutMenu(Supplier<SwingMenuBridge.Item> menu) {
+        sidebarLayoutMenu = menu;
+    }
+
+    private List<IdeaListPopup.Row> sidebarMenuRows() {
+        var rows = new ArrayList<IdeaListPopup.Row>();
+        if (sidebarLayoutMenu != null) rows.addAll(menuRows(List.of(sidebarLayoutMenu.get())));
+        rows.add(new IdeaListPopup.Row(text("sidebar.sortBy"), null, null, "", null, true, sortRows(), null));
+        return rows;
+    }
+
     private List<com.jlshell.ui.swing.idea.IdeaListPopup.Row> sortRows() {
         return List.of(
                 sortRow("sidebar.sort.custom", "custom"),
@@ -1621,6 +1592,10 @@ public final class SwingWorkbench implements AutoCloseable {
                 sortRow("sidebar.sort.type", "type"),
                 sortRow("sidebar.sort.modifiedNewest", "modified-newest"),
                 sortRow("sidebar.sort.modifiedOldest", "modified-oldest"),
+                new IdeaListPopup.Row(text("sidebar.sort.multi") + "…", null,
+                        sidebarSort.preset() == null ? new WorkbenchIcon(WorkbenchIcon.Kind.CHECK) : null,
+                        "", null, true, List.of(), () -> SidebarSortDialog.show(frame, sidebarSort,
+                                sidebarLayout == SidebarLayout.GROUPED, this::text, this::setSidebarSort)),
                 new com.jlshell.ui.swing.idea.IdeaListPopup.Row(text("sidebar.sort.foldersFirst"), null,
                         foldersAlwaysOnTop ? new WorkbenchIcon(WorkbenchIcon.Kind.CHECK) : null,
                         "", null, true, List.of(), () -> {
@@ -1633,18 +1608,19 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private com.jlshell.ui.swing.idea.IdeaListPopup.Row sortRow(String titleKey, String value) {
         return new com.jlshell.ui.swing.idea.IdeaListPopup.Row(text(titleKey), null,
-                value.equals(sidebarSort) ? new WorkbenchIcon(WorkbenchIcon.Kind.CHECK) : null,
-                "", null, true, List.of(), () -> setSidebarSort(value));
+                value.equals(sidebarSort.preset()) ? new WorkbenchIcon(WorkbenchIcon.Kind.CHECK) : null,
+                "", null, true, List.of(), () -> setSidebarSort(SidebarSort.parse(value)));
     }
 
-    private void setSidebarSort(String value) {
+    private void setSidebarSort(SidebarSort value) {
         sidebarSort = value;
-        actions.setSetting().accept("ui.sidebar.sort", value);
+        actions.setSetting().accept("ui.sidebar.sort", value.encode());
         rebuildTree();
     }
 
     private void expandAll() {
         collapsed.clear();
+        collapsedGroups.clear();
         actions.collapsed().accept(Set.of());
         rebuilding = true;
         try { for (int row = 0; row < tree.getRowCount(); row++) tree.expandRow(row); }
@@ -1653,6 +1629,13 @@ public final class SwingWorkbench implements AutoCloseable {
 
     private void collapseAll() {
         collapsed.clear();
+        if (sidebarLayout == SidebarLayout.GROUPED) {
+            var nodes = ((DefaultMutableTreeNode) tree.getModel().getRoot()).preorderEnumeration();
+            while (nodes.hasMoreElements()) {
+                if (((DefaultMutableTreeNode) nodes.nextElement()).getUserObject() instanceof SidebarTree.Group group)
+                    collapsedGroups.add(group);
+            }
+        }
         folders.forEach(folder -> collapsed.add(folder.id()));
         actions.collapsed().accept(Set.copyOf(collapsed));
         rebuilding = true;
@@ -1714,10 +1697,6 @@ public final class SwingWorkbench implements AutoCloseable {
         }
     }
 
-    private static String escapeTip(String value) {
-        return Objects.toString(value, "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
     public void updateSystem(ConnectionProfile profile, ConnectionSystem detected) {
         var current = profilesById.get(profile.id());
         if (current == null || !Objects.equals(profile.host(), current.host()) || profile.port() != current.port()
@@ -1734,6 +1713,7 @@ public final class SwingWorkbench implements AutoCloseable {
     }
 
     public void restoreSidebarOrder(String key, String saved) {
+        if (!Objects.equals(orderKey, key)) collapsedGroups.clear();
         orderKey = key;
         order = new SidebarOrder(saved);
     }
@@ -1746,16 +1726,17 @@ public final class SwingWorkbench implements AutoCloseable {
                                   Map<String, ConnectionSystem> detected) {
         profilesById.clear();
         systems.clear();
+        protocols.clear();
+        var kinds = new HashMap<String, SidebarProtocol>();
         for (var profile : profiles) {
             profilesById.put(profile.id(), profile);
+            protocols.put(profile.id(), kinds.computeIfAbsent(SidebarProtocol.key(profile), key -> SidebarProtocol.of(key, this::text)));
             var os = detected.get(profile.id());
             systems.put(profile.id(), os == null || profile.connectionType() != ConnectionType.SSH
                     ? ConnectionSystem.guess(profile) : os);
         }
         folderHierarchy = FolderHierarchy.from(folders);
         this.folders = folderHierarchy.folders(); this.profiles = List.copyOf(profiles);
-        this.profileUpdatedAt = profiles.stream().collect(java.util.stream.Collectors.toMap(ConnectionProfile::id,
-                profile -> profile.updatedAt() == null ? java.time.Instant.EPOCH : profile.updatedAt(), (left, right) -> left));
         this.collapsed.clear(); this.collapsed.addAll(collapsed);
         rebuildTree();
     }
@@ -1773,61 +1754,32 @@ public final class SwingWorkbench implements AutoCloseable {
                     new SidebarItem.FolderItem(folder.id(), folder.name(), folder.parentId())));
             for (var folder : folders) directory.getOrDefault(folder.parentId(), root).add(directory.get(folder.id()));
             for (var profile : profiles) directory.getOrDefault(profile.folderId(), root).add(new DefaultMutableTreeNode(
-                    new SidebarItem.ConnectionItem(profile.id(), profile.displayName(), profile.connectionType(), profile.summary())));
-            sortTree(root);
+                    new SidebarItem.ConnectionItem(profile.id(), profile.displayName(), profile.connectionType(),
+                            protocols.get(profile.id()).describe(profile, true))));
             String query = search.getText().strip().toLowerCase(Locale.ROOT);
             if (!query.isBlank()) filter(root, query);
+            new SidebarTree(sidebarSort, order, foldersAlwaysOnTop, sidebarLayout == SidebarLayout.GROUPED,
+                    profilesById, protocols).arrange(root);
             tree.setModel(new DefaultTreeModel(root));
             List<TreePath> selected = new ArrayList<>();
+            List<TreePath> folded = new ArrayList<>();
             var nodes = root.preorderEnumeration();
             while (nodes.hasMoreElements()) {
                 var node = (DefaultMutableTreeNode) nodes.nextElement();
                 TreePath path = new TreePath(node.getPath());
-                if (node.getUserObject() instanceof SidebarItem item) {
-                    if (item instanceof SidebarItem.FolderItem && (!query.isBlank() || !collapsed.contains(item.id()))) tree.expandPath(path);
-                    if (selection.contains(item.id())) selected.add(path);
+                Object data = node.getUserObject();
+                if (data instanceof SidebarItem.FolderItem || data instanceof SidebarTree.Group) {
+                    tree.expandPath(path);
+                    if (query.isBlank() && (data instanceof SidebarItem.FolderItem folder ? collapsed.contains(folder.id())
+                            : collapsedGroups.contains(data))) folded.add(path);
                 }
+                if (data instanceof SidebarItem item && selection.contains(item.id())) selected.add(path);
             }
+            // Close children before their parents. Expanding a group must never reopen a folded folder.
+            folded.reversed().forEach(tree::collapsePath);
+            selected.removeIf(path -> !tree.isVisible(path));
             tree.setSelectionPaths(selected.toArray(TreePath[]::new));
         } finally { rebuilding = false; }
-    }
-
-    private void sortTree(DefaultMutableTreeNode parent) {
-        var children = new ArrayList<DefaultMutableTreeNode>();
-        for (int i = 0; i < parent.getChildCount(); i++) children.add((DefaultMutableTreeNode) parent.getChildAt(i));
-        children.sort((left, right) -> compareTreeItems(left.getUserObject(), right.getUserObject()));
-        parent.removeAllChildren();
-        children.forEach(parent::add);
-        children.stream().filter(node -> node.getUserObject() instanceof SidebarItem.FolderItem).forEach(this::sortTree);
-    }
-
-    private int compareTreeItems(Object left, Object right) {
-        boolean leftFolder = left instanceof SidebarItem.FolderItem;
-        boolean rightFolder = right instanceof SidebarItem.FolderItem;
-        if (leftFolder != rightFolder && foldersAlwaysOnTop) return leftFolder ? -1 : 1;
-        if ("custom".equals(sidebarSort)) {
-            int byRank = Integer.compare(order.rank((SidebarItem) left), order.rank((SidebarItem) right));
-            if (byRank != 0) return byRank;
-        }
-        if ("type".equals(sidebarSort) && !leftFolder && !rightFolder) {
-            var leftItem = (SidebarItem.ConnectionItem) left;
-            var rightItem = (SidebarItem.ConnectionItem) right;
-            String leftType = leftItem.connectionType() == null ? "" : leftItem.connectionType().name();
-            String rightType = rightItem.connectionType() == null ? "" : rightItem.connectionType().name();
-            int byType = leftType.compareToIgnoreCase(rightType);
-            if (byType != 0) return byType;
-        }
-        if (sidebarSort.startsWith("modified-") && !leftFolder && !rightFolder) {
-            var leftId = ((SidebarItem.ConnectionItem) left).id();
-            var rightId = ((SidebarItem.ConnectionItem) right).id();
-            var leftUpdated = profileUpdatedAt.getOrDefault(leftId, java.time.Instant.EPOCH);
-            var rightUpdated = profileUpdatedAt.getOrDefault(rightId, java.time.Instant.EPOCH);
-            int byTime = leftUpdated.compareTo(rightUpdated);
-            if (byTime != 0) return "modified-newest".equals(sidebarSort) ? -byTime : byTime;
-        }
-        String leftName = left instanceof SidebarItem item ? item.displayName() : "";
-        String rightName = right instanceof SidebarItem item ? item.displayName() : "";
-        return leftName.compareToIgnoreCase(rightName);
     }
 
     private boolean matchesConnection(SidebarItem.ConnectionItem item, String query) {
@@ -1835,6 +1787,9 @@ public final class SwingWorkbench implements AutoCloseable {
         if (profile == null) return false;
         String tagQuery = query.startsWith("#") ? query.substring(1) : query;
         return item.summary().toLowerCase(Locale.ROOT).contains(query)
+                || protocols.get(item.id()).key().contains(query)
+                || profile.connectionType() == ConnectionType.LOCAL_SHELL
+                    && text("connection.type.localShell").toLowerCase(Locale.ROOT).contains(query)
                 || systems.get(item.id()).label().toLowerCase(Locale.ROOT).contains(query)
                 || profile.tags().stream().anyMatch(tag -> tag.toLowerCase(Locale.ROOT).contains(tagQuery));
     }
@@ -2772,10 +2727,24 @@ public final class SwingWorkbench implements AutoCloseable {
         frame.revalidate(); frame.repaint();
     }
 
+    public void setSidebarLayout(SidebarLayout layout) {
+        if (sidebarLayout == layout) return;
+        sidebarLayout = layout;
+        installTreeRenderer();
+        rebuildTree();
+        if (tree.getSelectionPath() != null) tree.scrollPathToVisible(tree.getSelectionPath());
+    }
+
+    private void installTreeRenderer() {
+        tree.setCellRenderer(new SidebarTreeRenderer(tree, sidebarLayout, profilesById, protocols, systems, this::connectionIcon));
+        updateTreeRowHeight();
+    }
+
     private void updateTreeRowHeight() {
-        // 按实际字体度量行高，避免系统字体回退或用户放大字体后相邻行文字相互覆盖。
-        int line = tree.getFontMetrics(tree.getFont()).getHeight();
-        tree.setRowHeight(SystemInfo.isWindows ? Math.max(28, line + 10) : Math.max(24, line + 8));
+        // Only the two-line layout needs variable heights. Keep large-model caching for the compact views.
+        var renderer = (SidebarTreeRenderer) tree.getCellRenderer();
+        tree.setLargeModel(sidebarLayout != SidebarLayout.DETAIL);
+        tree.setRowHeight(renderer.rowHeight());
     }
 
     private void clearConnectionSearch() {
@@ -2858,6 +2827,7 @@ public final class SwingWorkbench implements AutoCloseable {
             "settings.quick.import", WorkbenchIcon.Kind.FOLDER, "settings.quick.api", WorkbenchIcon.Kind.SERVER);
 
     private Icon menuIcon(String title) {
+        if (text(SidebarLayout.LABEL).equals(title)) return new WorkbenchIcon(WorkbenchIcon.Kind.LAYOUT);
         for (var entry : MENU_ICONS.entrySet())
             if (text(entry.getKey()).equals(title)) return new WorkbenchIcon(entry.getValue());
         return null;
@@ -3610,6 +3580,7 @@ public final class SwingWorkbench implements AutoCloseable {
 
         private record Target(DefaultMutableTreeNode parent, int index) {
             String folder() {
+                if (parent.getUserObject() instanceof SidebarTree.Group group) return group.folderId();
                 return parent.getUserObject() instanceof SidebarItem.FolderItem f ? f.id() : null;
             }
         }
@@ -3637,6 +3608,9 @@ public final class SwingWorkbench implements AutoCloseable {
                 Object data = support.getTransferable().getTransferData(flavor);
                 if (!(data instanceof List<?> list) || !list.stream().allMatch(SidebarItem.class::isInstance)) return false;
                 var items = list.stream().map(SidebarItem.class::cast).toList();
+                if (target.parent().getUserObject() instanceof SidebarTree.Group group &&
+                        items.stream().anyMatch(item -> !(item instanceof SidebarItem.ConnectionItem)
+                                || !group.protocol().equals(protocols.get(item.id())))) return false;
                 if (!folderHierarchy.canMove(items, target.folder())) return false;
                 support.setDropAction(MOVE);
                 if (!commit) return true;
@@ -3648,7 +3622,7 @@ public final class SwingWorkbench implements AutoCloseable {
                     foldersAlwaysOnTop = false;
                     actions.setSetting().accept("ui.sidebar.foldersFirst", "false");
                 }
-                setSidebarSort("custom");
+                setSidebarSort(SidebarSort.parse("custom"));
                 if (!move.reparent().isEmpty()) actions.move().accept(move.reparent(), target.folder());
                 return true;
             } catch (java.awt.datatransfer.UnsupportedFlavorException | java.io.IOException error) {

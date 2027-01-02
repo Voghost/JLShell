@@ -9,13 +9,37 @@ public final class SwingSettingsGeneralPage {
     private SwingSettingsGeneralPage() {}
 
     public record Values(String language, String theme, com.jlshell.ui.theme.AccentColor accent, String fontFamily,
-                         int fontSize, int timeout, int keepAlive, boolean autoUpdate, String channel, String baseUrl) {}
+                         int fontSize, int timeout, int keepAlive, boolean autoUpdate, String channel, String baseUrl,
+                         SidebarLayout sidebarLayout) {
+        public Values(String language, String theme, com.jlshell.ui.theme.AccentColor accent, String fontFamily,
+                      int fontSize, int timeout, int keepAlive, boolean autoUpdate, String channel, String baseUrl) {
+            this(language, theme, accent, fontFamily, fontSize, timeout, keepAlive, autoUpdate, channel, baseUrl,
+                    SidebarLayout.COMPACT);
+        }
+    }
 
     public static JComponent create(Values initial, java.util.List<String> fontNames, I18nService i18n,
                                      com.jlshell.ui.service.MemoryReclaimService memory, java.util.function.Consumer<Values> changed) {
         JComboBox<String> language = new JComboBox<>(new String[]{"English", "中文 (简体)"});
         language.setName("settings-language");
         language.setSelectedIndex("zh_CN".equals(initial.language()) ? 1 : 0);
+        var layout = new JComboBox<>(SidebarLayout.values()) {
+            @Override public Dimension getPreferredSize() {
+                var preferred = super.getPreferredSize();
+                return new Dimension(Math.max(200, preferred.width), Math.max(30, getFontMetrics(getFont()).getHeight() + 12));
+            }
+        };
+        layout.setName("settings-sidebar-layout");
+        layout.setSelectedItem(initial.sidebarLayout());
+        layout.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                                     boolean selected, boolean focus) {
+                String title = value instanceof SidebarLayout mode ? i18n.get(mode.labelKey()) : "";
+                return super.getListCellRendererComponent(list, title, index, selected, focus);
+            }
+        });
+        JLabel layoutLabel = label(i18n, SidebarLayout.LABEL);
+        layoutLabel.setLabelFor(layout);
         JComboBox<String> theme = new JComboBox<>(new String[]{"Dark", "Light"}); theme.setName("settings-theme");
         theme.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
@@ -64,11 +88,12 @@ public final class SwingSettingsGeneralPage {
             Values values = new Values(language.getSelectedIndex() == 1 ? "zh_CN" : "en", theme.getSelectedIndex() == 1 ? "LIGHT" : "DARK",
                     (com.jlshell.ui.theme.AccentColor) accent.getSelectedItem(), family, ((Number) size.getValue()).intValue(),
                     lastValidTimeout[0], lastValidKeepAlive[0], autoUpdate.isSelected(),
-                    (String) channel.getSelectedItem(), url.getText().isBlank() ? com.jlshell.ui.service.update.UpdateService.DEFAULT_BASE_URL : url.getText().strip());
+                    (String) channel.getSelectedItem(), url.getText().isBlank() ? com.jlshell.ui.service.update.UpdateService.DEFAULT_BASE_URL : url.getText().strip(),
+                    (SidebarLayout) layout.getSelectedItem());
             preview.update(values);
             changed.accept(values);
         };
-        for (JComboBox<?> combo : java.util.List.of(language, theme, accent, font, channel)) combo.addActionListener(event -> publish.run());
+        for (JComboBox<?> combo : java.util.List.of(language, theme, accent, font, channel, layout)) combo.addActionListener(event -> publish.run());
         size.addChangeListener(event -> publish.run());
         autoUpdate.addActionListener(event -> publish.run());
         for (JTextField field : java.util.List.of(url, timeout, keepAlive)) field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
@@ -92,6 +117,7 @@ public final class SwingSettingsGeneralPage {
                 group(label(i18n, "preferences.general.theme"), sized(theme, 200)),
                 gap(12), group(new JLabel(i18n.get("preferences.general.accentColor")), sized(accent, 132))), 0);
         add(form, row++, SettingsStyle.row(label(i18n, "preferences.general.language"), sized(language, 200)), 6);
+        add(form, row++, SettingsStyle.row(layoutLabel, layout), 6);
 
         add(form, row++, SettingsStyle.section(i18n.get("preferences.general.fontSection")), 20);
         add(form, row++, SettingsStyle.row(

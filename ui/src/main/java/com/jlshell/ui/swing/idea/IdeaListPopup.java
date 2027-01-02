@@ -314,6 +314,22 @@ public final class IdeaListPopup extends JPanel {
         }
     }
 
+    /** A single-choice submenu should open on its current value, including for keyboard users. */
+    private void focusCheckedChoice() {
+        int checked = -1;
+        for (int i = 0; i < model.size(); i++) {
+            Row option = model.get(i);
+            if (!option.children().isEmpty() || option.group() != null) return;
+            if (!"✓".equals(option.shortcut())) continue;
+            if (checked >= 0 || !option.enabled()) return;
+            checked = i;
+        }
+        if (checked >= 0) {
+            list.setSelectedIndex(checked);
+            list.ensureIndexIsVisible(checked);
+        }
+    }
+
     private void openChild(int index, boolean focus) {
         if (!isShowing() || index < 0 || index >= model.size()) return;
         Row row = model.get(index);
@@ -335,6 +351,7 @@ public final class IdeaListPopup extends JPanel {
             anchor.x = list.getLocationOnScreen().x - child.getPreferredSize().width + 2;
         }
         child.showAt(invoker, anchor);
+        child.focusCheckedChoice();
         if (!focus) SwingUtilities.invokeLater(() -> list.requestFocusInWindow());
     }
 

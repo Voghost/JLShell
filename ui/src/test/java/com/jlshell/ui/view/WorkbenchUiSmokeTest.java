@@ -3,6 +3,7 @@ package com.jlshell.ui.view;
 import com.jlshell.core.model.ConnectionType;
 import com.jlshell.ui.model.ConnectionProfile;
 import com.jlshell.ui.model.FolderProfile;
+import com.jlshell.ui.swing.SidebarLayout;
 import com.jlshell.ui.swing.SwingWorkbench;
 import com.jlshell.ui.swing.SwingTheme;
 import com.jlshell.ui.theme.AppTheme;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import javax.swing.*;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Collectors;
@@ -30,6 +32,52 @@ class WorkbenchUiSmokeTest {
         try { var field = source.getClass().getDeclaredField(name); field.setAccessible(true); return type.cast(field.get(source)); }
         catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
+    @Test void switchingLayoutsKeepsSelectionAndSearchUsesActualPluginProtocol() throws Exception {
+        SwingWorkbench view = SwingExecutors.supplyOnEdtAsync(() -> {
+            var workbench = workbench();
+            var profiles = List.of("rdp", "vnc").stream().map(kind -> new ConnectionProfile(kind, "设计工作站",
+                    "192.0.2.12", kind.equals("rdp") ? 3389 : 5900, "", null, null, "", "", false, null,
+                    ConnectionType.EXTENSION, "dev", null, java.time.Instant.EPOCH, List.of("共享"), "windows",
+                    Map.of("kind", kind))).toList();
+            workbench.updateConnections(List.of(new FolderProfile("dev", "研发", null, null, 0)), profiles, Set.of());
+            workbench.show();
+            return workbench;
+        }).get(15, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            SwingExecutors.runOnEdtAsync(() -> {
+                var tree = field(view, "tree", JTree.class);
+                assertEquals(3, tree.getRowCount());
+                view.focusConnection("vnc");
+                int compact = tree.getRowBounds(2).height;
+                view.setSidebarLayout(SidebarLayout.DETAIL);
+                assertTrue(tree.getRowBounds(2).height > compact);
+                assertEquals(compact, tree.getRowBounds(0).height);
+                view.setSidebarLayout(SidebarLayout.GROUPED);
+                assertEquals(5, tree.getRowCount());
+                assertEquals(4, tree.getLeadSelectionRow());
+                tree.collapseRow(1);
+                assertEquals(4, tree.getRowCount());
+                field(view, "search", JTextField.class).setText("RDP");
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            awaitRows(view, 3);
+            SwingExecutors.runOnEdtAsync(() -> {
+                var tree = field(view, "tree", JTree.class);
+                assertEquals("RDP", tree.getPathForRow(1).getLastPathComponent().toString());
+                field(view, "search", JTextField.class).setText("");
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            awaitRows(view, 4);
+            SwingExecutors.runOnEdtAsync(() -> {
+                var tree = field(view, "tree", JTree.class);
+                assertTrue(tree.isCollapsed(1));
+                view.focusConnection("rdp");
+                assertEquals(2, tree.getLeadSelectionRow());
+                view.setSidebarLayout(SidebarLayout.COMPACT);
+                assertEquals(1, tree.getLeadSelectionRow());
+                assertEquals(3, tree.getRowCount());
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally { SwingExecutors.runOnEdtAsync(view::close).get(5, java.util.concurrent.TimeUnit.SECONDS); }
+    }
+
     @Test
     void largeNativeConnectionTreeFiltersAndReusesCellRenderer() throws Exception {
         SwingWorkbench view = SwingExecutors.supplyOnEdtAsync(() -> {

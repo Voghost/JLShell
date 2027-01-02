@@ -10,6 +10,7 @@ import com.jlshell.terminal.service.ColorSchemeRegistry;
 import com.jlshell.core.support.MutableValue;
 import com.jlshell.plugin.api.ui.ObservableValue;
 import com.jlshell.ui.support.UiThread;
+import com.jlshell.ui.swing.SidebarLayout;
 import java.util.Locale;
 
 /**
@@ -24,6 +25,7 @@ public class ThemeService {
 
     public record UiFont(String family, int size) {}
     private final MutableValue<UiFont> uiFont = new MutableValue<>(null);
+    private final MutableValue<SidebarLayout> sidebarLayout;
 
     private final MutableValue<AppTheme> currentTheme = new MutableValue<>(AppTheme.DARK);
     private final MutableValue<AccentColor> accentColor = new MutableValue<>(AccentColor.SKY);
@@ -51,6 +53,7 @@ public class ThemeService {
 
     public ThemeService(AppSettingsService appSettings, ColorSchemeRegistry registry, ExecutorService executor) {
         this.appSettings = appSettings;
+        sidebarLayout = new MutableValue<>(SidebarLayout.parse(appSettings.get(SidebarLayout.SETTING, "")));
         this.terminalHighlights = new com.jlshell.terminal.service.TerminalHighlightService(appSettings);
         refreshUiFont();
         this.registry = registry;
@@ -186,6 +189,18 @@ public class ThemeService {
     }
 
     public UiFont uiFont() { return uiFont.get(); }
+
+    public SidebarLayout sidebarLayout() { return sidebarLayout.get(); }
+
+    public void setSidebarLayout(SidebarLayout layout) {
+        if (layout == sidebarLayout()) return;
+        appSettings.set(SidebarLayout.SETTING, layout.name());
+        sidebarLayout.set(layout);
+    }
+
+    public com.jlshell.plugin.api.lifecycle.Registration onSidebarLayoutChanged(java.util.function.Consumer<SidebarLayout> listener) {
+        return sidebarLayout.subscribe(listener);
+    }
 
     /** Publish one complete preference after both family and size have been saved. Swing EDT. */
     public void refreshUiFont() {

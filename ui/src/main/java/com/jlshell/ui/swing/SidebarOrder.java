@@ -25,6 +25,19 @@ final class SidebarOrder {
     record Move(SidebarOrder order, List<SidebarItem> reparent, boolean mixedOrder) {}
 
     static Move insert(DefaultMutableTreeNode parent, int index, List<SidebarItem> selected) {
+        // Group headers are a view of a folder, never a destination or a persisted rank.
+        var folder = parent.getUserObject() instanceof SidebarTree.Group ? (DefaultMutableTreeNode) parent.getParent() : parent;
+        var original = new ArrayList<SidebarItem>();
+        int insertion = 0;
+        for (int i = 0; i < folder.getChildCount(); i++) {
+            var child = (DefaultMutableTreeNode) folder.getChildAt(i);
+            if (child == parent) insertion = original.size() + index;
+            if (child.getUserObject() instanceof SidebarTree.Group) {
+                for (int j = 0; j < child.getChildCount(); j++)
+                    original.add((SidebarItem) ((DefaultMutableTreeNode) child.getChildAt(j)).getUserObject());
+            } else original.add((SidebarItem) child.getUserObject());
+            if (parent == folder && i < index) insertion = original.size();
+        }
         var moving = new HashSet<>(selected);
         var ordered = new ArrayList<SidebarItem>();
         var reparent = new ArrayList<SidebarItem>();
@@ -35,30 +48,31 @@ final class SidebarOrder {
         while (nodes.hasMoreElements()) {
             var node = (DefaultMutableTreeNode) nodes.nextElement();
             if (!(node.getUserObject() instanceof SidebarItem item)) continue;
+            var owner = (DefaultMutableTreeNode) node.getParent();
+            if (owner.getUserObject() instanceof SidebarTree.Group) owner = (DefaultMutableTreeNode) owner.getParent();
             if (moving.contains(item)) {
                 ordered.add(item);
-                if (node.getParent() != parent) reparent.add(item);
-            } else if (node.getParent() != parent) {
+                if (owner != folder) reparent.add(item);
+            } else if (owner != folder) {
                 result.ranks.put(key(item), result.ranks.size());
             }
         }
         if (ordered.size() != moving.size()) return null;
-        for (int i = 0; i < parent.getChildCount(); i++) {
-            var item = (SidebarItem) ((DefaultMutableTreeNode) parent.getChildAt(i)).getUserObject();
+        for (int i = 0; i < original.size(); i++) {
+            var item = original.get(i);
             if (!moving.contains(item)) {
                 siblings.add(item);
-                if (i < index) slot++;
+                if (i < insertion) slot++;
             }
         }
         siblings.addAll(slot, ordered);
-        boolean connection = false, mixed = false, changed = !reparent.isEmpty();
-        for (int i = 0; i < siblings.size(); i++) {
-            var item = siblings.get(i);
-            changed |= i >= parent.getChildCount() || !item.equals(((DefaultMutableTreeNode) parent.getChildAt(i)).getUserObject());
+        if (siblings.equals(original)) return null;
+        boolean connection = false, mixed = false;
+        for (var item : siblings) {
             if (item instanceof SidebarItem.ConnectionItem) connection = true;
             else if (connection) mixed = true;
             result.ranks.put(key(item), result.ranks.size());
         }
-        return changed ? new Move(result, List.copyOf(reparent), mixed) : null;
+        return new Move(result, List.copyOf(reparent), mixed);
     }
 }

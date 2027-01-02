@@ -220,6 +220,7 @@ public class MainWindow {
             for (String key : List.of("ui.workspace.toolLayout", "ui.workspace.windowSize"))
                 texts.put(key, appSettingsService.get(key, ""));
             texts.put("ui.sidebar.sort", appSettingsService.get("ui.sidebar.sort", "name"));
+            texts.put(SidebarLayout.SETTING, themeService.sidebarLayout().name());
             texts.put("ui.sidebar.foldersFirst", appSettingsService.get("ui.sidebar.foldersFirst", "true"));
             var actions = new com.jlshell.ui.swing.SwingWorkbench.Actions(
                     () -> createConnection(owner), () -> createFolder(owner), () -> editSelectedConnection(owner),
@@ -266,6 +267,7 @@ public class MainWindow {
                     })));
             view.setMenuBar(SwingMenuBridge.create(this::buildMenuBar));
             view.setMenuProvider(reply -> reply.accept(buildMenuBar()));
+            view.setSidebarLayoutMenu(this::sidebarLayoutMenu);
             registrations.add(viewModel.statusMessageProperty().subscribe(value -> UiThread.run(() -> view.setStatus(value))));
             registrations.add(workspaceTabs.selectionProperty().subscribe(page -> UiThread.run(() -> { view.selectTab(page, false); updateWindowTitle(); com.jlshell.plugin.loader.HostExtensionRegistry.activeSession(selectedApiSessionId()); })));
             registrations.add(themeService.onThemeChanged(theme -> UiThread.run(() -> {
@@ -276,6 +278,7 @@ public class MainWindow {
             })));
             registrations.add(themeService.onAccentColorChanged(accent -> UiThread.run(this::applyUiFontSettings)));
             registrations.add(themeService.onUiFontChanged(font -> UiThread.run(this::applyUiFontSettings)));
+            registrations.add(themeService.onSidebarLayoutChanged(layout -> UiThread.run(() -> view.setSidebarLayout(layout))));
             registrations.add(themeService.onGlassStyleChanged(style ->
                     UiThread.run(() -> view.setGlassStyle(style))));
             registrations.add(themeService.onColorSchemeChanged(scheme -> UiThread.run(() -> {
@@ -521,6 +524,15 @@ public class MainWindow {
         withSwing(view -> view.selectTab(page));
     }
 
+    private Item sidebarLayoutMenu() {
+        var current = themeService.sidebarLayout();
+        var choices = java.util.Arrays.stream(SidebarLayout.values())
+                .map(layout -> SwingMenuBridge.checked(i18nService.get(layout.labelKey()), layout == current,
+                        () -> themeService.setSidebarLayout(layout)))
+                .toList();
+        return SwingMenuBridge.submenu(i18nService.get(SidebarLayout.LABEL), choices);
+    }
+
     private List<Item> buildMenuBar() {
         List<Item> projects = new ArrayList<>();
         projects.add(SwingMenuBridge.checked(i18nService.get("project.label.default"), activeProjectId == null, () -> switchProjectWithConfirm(DEFAULT_PROJECT)));
@@ -541,7 +553,7 @@ public class MainWindow {
         var light = SwingMenuBridge.checked(i18nService.get("theme.light"), themeService.currentTheme() == AppTheme.LIGHT,
                 () -> themeService.setTheme(AppTheme.LIGHT));
         var theme = SwingMenuBridge.submenu(i18nService.get("settings.quick.theme"), List.of(dark, light));
-        var view = List.of(action("sidebar.toggle", this::toggleSidebar),
+        var view = List.of(action("sidebar.toggle", this::toggleSidebar), sidebarLayoutMenu(),
                 SwingMenuBridge.checked(i18nService.get("terminal.statusBar.toggle"), Boolean.parseBoolean(appSettingsService.get(TerminalWorkspaceView.STATUS_BAR_VISIBLE_KEY, "true")),
                         () -> setTerminalStatusBarVisible(!Boolean.parseBoolean(appSettingsService.get(TerminalWorkspaceView.STATUS_BAR_VISIBLE_KEY, "true")))),
                 SwingMenuBridge.checked(i18nService.get("focusMode.toggle"), focused, this::toggleFocusMode), SwingMenuBridge.separator(),
